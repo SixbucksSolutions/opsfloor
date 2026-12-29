@@ -15,13 +15,29 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
   covers both places.
 - **P0 to P3 are for the MVP alone.** Terry, 2026-12-29: "P0-P3 are reserved for MVP critical path". A `#postmvp` card MUST be P4 or
   lower, and every `#mvp` card MUST stand under the epic of a sprint.
-- **An epic is a sprint, and each sprint ends in a demo.** The epic's card is `MVPSprint01: ` and a description, and its demo is
-  `MVPDemo01: ` and three or four words. The demo is Terry's to run, and only his pass ends the sprint.
-- **A story MUST be named `E_MVPSprint01-T01-S01: ` and a description.** E is the epic, T the turn and S the story, which counts from 01
-  again in each turn. The story's card stands right under the epic's, and a turn has no card, as on agentspace's and Xpired's boards.
 - **Knowledge that outlives a card MUST be here:** a decision in `docs/adr/`, a finding about a tool in
   `docs/existing-tools.md`, and a change of what Terry wants in `docs/vision.md`.
 - **A fact that an agent keeps in its private memory MUST also be here,** in the same piece of work.
+
+## Laying out a sprint
+
+- **An epic is a sprint, and each sprint ends in a demo.** The epic's card is `MVPSprint01: ` and a description, and its demo is
+  `MVPDemo01: ` and three or four words. The demo is Terry's to run, and only his pass ends the sprint.
+- **A story MUST be named `E_MVPSprint01-T01-S01: ` and one to four words.** E is the epic, T the turn and S the story, which counts from
+  01 again in each turn. The story's card stands right under the epic's, and a turn has no card, as on agentspace's and Xpired's boards.
+- **All stories of a turn are independent.** Terry, 2026-12-29: "all stories in a turn are by definition independent and can be started
+  at the exact same moment in parallel". So a story MUST NOT wait on one of its own turn, and two of them SHOULD NOT change the same file.
+- **Each turn is a gate.** Terry, 2026-12-29: "set blocks dependencies so all T01 tickest block all T02 tickest, on up". So in localswim,
+  every story of a turn MUST block every story of the next turn.
+- **A story MUST be in the earliest turn it can be:** the one after the last story that it waits on.
+- **The demo is S01 of the sprint's final turn.** Its card gets that name when the sprint is split, and keeps `MVPDemo01` in it.
+- **The epic's card MUST have a staffing plan:** how many agents each ticket gets, each with its model and effort.
+- **It MUST have an AWS resource plan too.** Terry, 2026-12-29: "Time >> money, >> for "much greater than", so create an AWS resource plan
+  to aggressively but no RECKLESSLY optimzie for time. If you need more EBS, if you need on host NVMe, if you need S3, if you need 40
+  test EC2, put it in the resourcing plan".
+  - It MUST say what sets the pace, and what each machine buys. A machine that buys no time MUST NOT be in it.
+  - It MUST be sized from measured use where there is some, and MUST say where there is none.
+  - It MUST give a difference in price as a percent. agentspace's own rules for sizes and test hosts apply.
 
 ## Rules for the design
 

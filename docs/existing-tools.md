@@ -83,7 +83,7 @@ on the SDK to use API keys. They do not say whether a page that one person build
 
 ## Hooks: how an app can say that it waits
 
-Read, and none tried. `#0002` tests them. Both labs also report a waiting agent with no hook: see `claude agents --json` and
+Read, and none tried. `#0002` looks at prompts in the Claude app, and tries its hook only if they cannot be seen without one. Both labs also report a waiting agent with no hook: see `claude agents --json` and
 `waitingOnApproval` above.
 
 | | Claude Code | Codex |
