@@ -39,7 +39,7 @@ The second comes in two steps: an architect of one lab drives a dev lead of the 
 | Part | Holds | Cards |
 |---|---|---|
 | **Left: who** | The projects in play, each with its tree of agents. All other projects wait in one folded "Inactive" folder | `#0010`, `#0012` |
-| **Middle: talk** | The chat with the agent that Terry picked, whichever lab it is from | `#0025` |
+| **Middle: talk** | The chat with the agent that Terry picked, whichever lab it is from. Terry types in chats that he started from the page, and reads the others ([ADR 0005](adr/0005-chat-is-in-the-mvp.md)) | `#0025`, `#0027` |
 | **Right: watch** | N3T on top, then one line for each project, then the cards in motion | `#0009`, `#0026` |
 
 It has to work on Terry's desk, a 34-inch 21:9 ultrawide, beside other windows. It has a light and a dark mode, a font that can be
@@ -79,6 +79,20 @@ This is the part that matters most. It has three tests.
 
 It lights for a card in the Needs Terry lane of any localswim board, and for an agent that calls
 ([call-button.md](call-button.md)). It never lights for finished work or an unread message.
+
+## Agents that talk to each other
+
+The best that Terry has seen so far:
+
+> "opus started a convo with fable and relayed messages back and forth. It was workable but painful"
+
+What would be enough:
+
+> "if one owned the chat and just posted "from opus" and "from fable" that would be fine"
+
+So Terry reads one chat, and each message says who it is from. An agent SHOULD NOT have to retell another one's words, because each
+retelling costs tokens and can lose detail. OpsFloor could pass the messages on itself when it has started both agents. Nobody has
+tried that (`#0020`, `#0022`).
 
 ## What came before
 
