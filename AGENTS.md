@@ -39,6 +39,23 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
   - It MUST be sized from measured use where there is some, and MUST say where there is none.
   - It MUST give a difference in price as a percent. agentspace's own rules for sizes and test hosts apply.
 
+## The development host
+
+OpsFloor is a project in agentspace since 2026-12-29, for `linux/arm64`. This line takes its host, and is to be copied from here each
+time, since a mistyped disk name makes a second disk:
+
+```
+agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --memory 128 --disk opsfloor-git-repo:64 --label 0028 --wait
+```
+
+- **It is run on Terry's laptop,** by the session that keeps OpsFloor's lease. `--label` is the ticket that the host is for.
+- **A session MUST read agentspace's guide for projects, `docs/using-agentspace.md`, before it takes a lease.** A session MUST NOT run
+  `agentspace-operator` or `aws`, and MUST NOT read agentspace's state files.
+- **A host with no work for an hour is given back by itself.** The disk stays, and so does the repository on it, at
+  `/data/opsfloor-git-repo/opsfloor`.
+- **The disk MUST be asked for at 64 GiB until it is too small.** It can grow and never shrink.
+- **What cannot be made again MUST be pushed.** agentspace keeps no copy of a project's data.
+
 ## Rules for the design
 
 - **Look before you build.** Terry often finds that a tool he has can already do it. Check the existing tools first, and say what
