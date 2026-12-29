@@ -28,4 +28,4 @@ accelerator and then we go our own way based on what we learned". Until he decid
 
 The architect recommends the last two, and T3 Code as a place to look up how a hard case is solved. The first recommendation was to copy its
 adapters, before their size was known. [existing-tools.md](../existing-tools.md) has what was tried. The tests of `#0024`
-worked on the labs' own interfaces with about 60 lines for each lab, which is a test and not a product.
+worked on the labs' own interfaces with about 60 lines for both labs together, which is a test and not a product.
