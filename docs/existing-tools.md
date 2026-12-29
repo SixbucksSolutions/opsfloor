@@ -4,7 +4,8 @@ RFC 2119 keywords; the capitals are load-bearing. Checked on 2026-12-29. **Tried
 tool's documentation or repository says so, and nobody has tried it. These tools change every week, so check again before you
 build on a line here.
 
-Versions on the laptop that day: Claude Code 2.1.237 as a command, Codex 0.154.0, T3 Code 0.1.18 (installed, never opened).
+Versions on the laptop that day: Claude Code 2.1.358 as a command, Codex 0.180.0, T3 Code 0.1.18 (installed, never opened). The two
+commands were updated during the day. The tests of a shared Codex chat ran on 0.154.0, and those of Claude on 2.1.358.
 
 ## In short
 
@@ -41,7 +42,19 @@ own ([ADR 0001](adr/0001-use-what-exists-first.md)).
 - `claude --desktop --resume` and an ID does the same, and needs Claude Code 2.1.285.
 
 **Joining a chat, read:** the [Agent SDK](https://code.claude.com/docs/en/agent-sdk/sessions) lists the sessions on a machine, reads
-their messages, resumes one by ID and streams the answer. It does not say what happens when the app has the same session open.
+their messages, resumes one by ID and streams the answer.
+
+**Two programs in one chat lose messages, tried** with two `claude -p` programs on one throwaway session:
+- Both could write. Nothing stopped or warned either of them, and neither saw what the other one wrote.
+- When a third program opened the session later, it knew only one side. The other side's message was missing from the chat.
+- Not tried with a chat that the Claude app has open. We expect the same, so a test of it MUST use a throwaway chat.
+
+**`claude agents --json` says who is open and who waits, tried:**
+- It lists the open sessions on the machine with their ID, folder, name and status, and the Claude app's sessions are among them.
+- A session that was stopped at a permission prompt had the status `waiting`, for `permission prompt`. One that had asked a question waited for
+  `input needed`. Both were throwaway sessions. A prompt in the Claude app itself is not tried.
+
+**A prompt and a question can be answered from outside, tried:** the program that started the session got both, and its answers were used.
 
 **Whose subscription, read:** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) tell people who build products
 on the SDK to use API keys. They do not say whether a page that one person builds for himself is a product.
@@ -66,7 +79,8 @@ on the SDK to use API keys. They do not say whether a page that one person build
 
 ## Hooks: how an app can say that it waits
 
-Read, and none tried. `#0002` tests them.
+Read, and none tried. `#0002` tests them. Both labs also report a waiting agent with no hook: see `claude agents --json` and
+`waitingOnApproval` above.
 
 | | Claude Code | Codex |
 |---|---|---|

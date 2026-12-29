@@ -23,5 +23,6 @@ A decision MUST NOT be deleted. The status here MUST match the one in the file.
 
 - Language, framework and where data is kept (`#0003`).
 - How a collector on an AWS host sends what it sees (`#0011`).
+- Who may write in a chat that another app has open, and whether the page starts agents ([0005](0005-chat-is-in-the-mvp.md)).
 - Whether a fork of T3 Code gets us to the MVP sooner ([0001](0001-use-what-exists-first.md)).
 - Whether moving a card to Needs Terry is the call button ([0004](0004-needs-terry-is-an-active-signal.md)).

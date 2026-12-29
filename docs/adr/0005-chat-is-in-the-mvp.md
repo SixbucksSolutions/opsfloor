@@ -17,7 +17,18 @@ dashboard, and not one piece of glass.
 - May a page that only he uses run on his own subscriptions? Anthropic's terms do not settle it, and OpenAI's have not been checked.
 
 **So far, 2026-12-29.** Codex on the laptop passes, on one condition: OpsFloor and the other app MUST share one Codex server. With a
-server each, the second one can read a thread and cannot write to it. Not tested: a thread that the Codex app has open, an AWS host,
-and all of Claude, whose command is signed out on the laptop.
+server each, the second one can read a thread and cannot write to it.
+
+Claude passes when OpsFloor's own program is the only one in the chat: messages, permission prompts and questions all work. **It fails
+when two programs are in one chat.** Both can write, nothing warns, and one side's messages are lost.
+
+Not tested: a chat that the labs' own apps have open, and an AWS host.
+
+**Proposed, and Terry has not decided:**
+- One program at a time MUST own a chat, and OpsFloor MUST NOT write to a chat that another program has open.
+- OpsFloor MUST ask the lab first who has it open: `claude agents --json` for Claude, and the writer lock for Codex.
+- A chat that is open elsewhere is shown to read, with a button that opens it in the app that has it.
+- So a chat that Terry wants to type into from the page has to be started by OpsFloor. That changes "the page does not start new agents"
+  above.
 
 **If a lab fails the test,** a click on its agent opens the chat in that lab's own app. The tree and the N3T light do not depend on it.
