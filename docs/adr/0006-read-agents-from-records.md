@@ -1,11 +1,11 @@
 # 0006: Agents are read from what their apps record, never from their chats
 
-**Status: Proposed** by the architect, 2026-12-29.
+**Status: Accepted.** The architect proposed it on 2026-12-29, and Terry accepted it on 2026-12-29.
 
 **Why.** Both labs' apps write a file for each session on the machine where it runs, with its subagents. agentspace already has a
 reader for both, `agentspace-agents`. So who runs, under whom and with which model can be read, with no guess by a model.
 
-**Proposal.**
+**Decision.**
 - A collector on each machine reads those records and sends a list of agents to the API.
 - It sends no text of a conversation, apart from a session's title.
 - A host that stops reporting is shown as unknown, and never as calm.
