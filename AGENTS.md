@@ -13,6 +13,8 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
 - **Work is on the OpsFloor board in localswim,** and not in this repository. A card is written as `#` and four digits: `#0012`.
 - **Every card MUST say `#mvp` or `#postmvp`** in its description or in a comment. localswim has no field for tags, and its search
   covers both places.
+- **P0 to P3 are for the MVP alone.** Terry, 2026-12-29: "P0-P3 are reserved for MVP critical path". A `#postmvp` card MUST be P4 or
+  lower, and every `#mvp` card MUST stand under the epic of a sprint.
 - **An epic is a sprint, and each sprint ends in a demo.** The epic's card is `MVPSprint01: ` and a description, and its demo is
   `MVPDemo01: ` and three or four words. The demo is Terry's to run, and only his pass ends the sprint.
 - **A story MUST be named `E_MVPSprint01-T01-S01: ` and a description.** E is the epic, T the turn and S the story, which counts from 01
