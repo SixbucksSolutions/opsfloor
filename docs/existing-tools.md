@@ -48,8 +48,15 @@ on the SDK to use API keys. They do not say whether a page that one person build
 
 ## Codex
 
-- **Another program can join a thread, read:** [`codex app-server`](https://learn.chatgpt.com/docs/app-server) lets a client resume a
-  thread by its ID, start a turn and stream the answer. The command calls itself experimental.
+- **Two programs can share one live chat, tried:** two clients on one [`codex app-server`](https://learn.chatgpt.com/docs/app-server)
+  joined the same thread. A message from one was answered in both, at the same time. The command calls itself experimental.
+- **Two servers cannot share one, tried:** while one server has a thread open, a second one can list and read it, and gets "already has an
+  active writer" when it tries to join. After the first one closes, it can join.
+- **A permission prompt can be answered from outside, tried:** both clients were asked, one said yes, and the command ran. The thread's
+  status was `waitingOnApproval` until then, which is an active signal for N3T with no hook.
+- **Not tried:** whether the Codex app can share its server with us. If not, a thread that is open there can only be read.
+- **An old `codex` command loses models, tried:** 0.154.0 was refused every GPT-6 model that we tried, Astra 6.3 included. A newer copy on the same
+  laptop and account was offered them. So keep the command up to date, on the AWS hosts too.
 - **A thread has a link, read:** [`codex://threads/`](https://learn.chatgpt.com/docs/reference/commands) and its ID opens it in the Codex
   app. A thread that `codex exec` made may be missing from the app's sidebar.
 - **A Claude architect can drive a Codex dev lead by command, read:** `codex exec` starts it, with a model, a folder and a worktree, and
@@ -71,9 +78,22 @@ Read, and none tried. `#0002` tests them.
 - **`UserPromptSubmit` in Claude Code is no proof that Terry wrote.** It also fires for turns that Claude starts itself.
 - **Codex's `notify` setting on the laptop is taken** by Codex's own computer-use program.
 
+## ACP, the Agent Client Protocol
+
+[ACP](https://agentclientprotocol.com) is an open protocol between a client, such as an editor, and a coding agent. Zed started it. It is
+not hosted by the labs: the client starts an adapter as a program on the same machine. All of this is read.
+
+- **The ACP project has an adapter for each,** both under Apache-2.0: one for [Claude](https://github.com/agentclientprotocol/claude-agent-acp) and
+  one for [Codex](https://github.com/agentclientprotocol/codex-acp).
+- **They sit on the labs' own interfaces:** the Agent SDK for Claude and `codex app-server` for Codex. So they have the same limits, such as one
+  writer for a Codex thread.
+- **Both list permission requests and subagents** among what they support.
+
 ## T3 Code
 
-[T3 Code](https://github.com/pingdotgg/t3code) is under the MIT license. It drives the installed Claude Code and Codex. All of this is read.
+[T3 Code](https://github.com/pingdotgg/t3code) is under the MIT license. It drives the installed Claude Code and Codex, through the
+Agent SDK and `codex app-server`, and other agents through ACP. It does not read text off a terminal. All of this is read, the first part in
+its source.
 
 - **Its strength is mixed teams:** an agent of one lab can hand a task to the other, also on another machine over SSH.
 - **It has a needs-input status, light and dark, and a choice of font.**

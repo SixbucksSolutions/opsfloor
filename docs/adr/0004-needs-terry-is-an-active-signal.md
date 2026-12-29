@@ -18,7 +18,8 @@ text in session".
 **Open: is the lane the call button?** Terry, on a card in Needs Terry: "maybe STILL is the call button". The architect recommends
 it for the MVP: an agent moves its card and says in one line what it needs, and there is nothing new to build. Two cases stay
 uncovered: an agent that is frozen on a permission prompt, and one that has no card. The hook test (`#0002`) says whether a hook can
-cover the first. The draft of a separate button is in [call-button.md](../call-button.md).
+cover the first. For Codex there may be a simpler way: its server reports `waitingOnApproval` for a thread that is stopped at a
+permission prompt, which was tried on 2026-12-29. The draft of a separate button is in [call-button.md](../call-button.md).
 
 **To watch.** An old card in Needs Terry keeps the light on for good, and then nobody trusts it. That day, two of the three cards
 that would light it had not been touched since 2026-11-12.
