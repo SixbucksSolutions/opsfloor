@@ -25,6 +25,11 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
   ([ADR 0004](docs/adr/0004-needs-terry-is-an-active-signal.md)).
 - **Nothing in the API or on the page MAY depend on one lab** ([ADR 0003](docs/adr/0003-no-lab-is-special.md)).
 - **The web page MUST use only the public REST API** ([ADR 0002](docs/adr/0002-web-page-first-on-one-rest-api.md)).
+- **New code SHOULD follow Terry's order of languages.** Terry, 2026-12-29: "I like TS for web, Svelte when needed. Rust is #1 with go #2,
+  python distant #3". And: "I like TS for web, layers above TS when justified but as lightweight as possible". A design that picks another
+  one MUST say why.
+- **News SHOULD be pushed, and not polled.** Terry, 2026-12-29: "yeah I prefer push based tech to polling". A stream MUST have a heartbeat,
+  so that silence is never read as calm. Where a source offers only polling, the design MUST say so.
 - **What agentspace manages on its hosts MUST NOT be changed from here.** Ask that project's keeper.
 
 ## Rules for writing

@@ -21,7 +21,7 @@ A decision MUST NOT be deleted. The status here MUST match the one in the file.
 
 ## Still open
 
-- Language, framework and where data is kept (`#0003`).
-- How a collector on an AWS host sends what it sees (`#0011`).
+- The [design of the MVP](../design.md) is proposed (`#0003`): language, framework, storage, the schema and the API.
+- What agentspace has to add for the AWS hosts (`#0011`).
 - Whether a fork of T3 Code gets us to the MVP sooner ([0001](0001-use-what-exists-first.md)).
 - Whether moving a card to Needs Terry is the call button ([0004](0004-needs-terry-is-an-active-signal.md)).

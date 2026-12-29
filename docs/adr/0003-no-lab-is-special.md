@@ -7,7 +7,7 @@
 - Each lab is an adapter. A third lab MUST fit without a change of the schema or the page.
 - A parent and its child MAY be of different labs, and the schema MUST allow it from the first day. An Opus architect with an Astra
   dev lead is the case that Terry wants most (`#0022`).
-- The MVP watches agents and talks to them, and does not start them. The API MUST leave room for starting, redirecting and
-  stopping agents without a new version of what is there (`#0023`).
+- The MVP watches agents, starts them on the laptop, and talks to those ([ADR 0005](0005-chat-is-in-the-mvp.md)). The API MUST leave room
+  for tasking agents on other machines without a new version of what is there (`#0023`).
 
 **The adapters are the architect's design** for what Terry asked, and `#0003` settles them.

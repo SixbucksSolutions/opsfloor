@@ -53,6 +53,10 @@ their messages, resumes one by ID and streams the answer.
 - It lists the open sessions on the machine with their ID, folder, name and status, and the Claude app's sessions are among them.
 - A session that was stopped at a permission prompt had the status `waiting`, for `permission prompt`. One that had asked a question waited for
   `input needed`. Both were throwaway sessions. A prompt in the Claude app itself is not tried.
+- The fields and the status values are [documented](https://code.claude.com/docs/en/agent-view). Subagents are not in the list.
+
+**The same status can be pushed, tried:** Claude Code keeps a small file for each running session in `~/.claude/sessions`. A program that
+watched the folder saw the change to `waiting` 0.02 seconds after Claude asked. The files are not documented.
 
 **A prompt and a question can be answered from outside, tried:** the program that started the session got both, and its answers were used.
 
@@ -132,5 +136,8 @@ small, and its README says that parts of its Windows support are untested. Read,
 
 - **localswim** forbids other pages to embed it. Every agentspace host already has its command.
 - **swimcoach's** command and token are on the laptop alone, so an agent on AWS cannot report to it directly.
-- **agentspace** has a reader for both labs' session files, `agentspace-agents`, and plans one page of hosts, holders and costs as its
-  own `#0645`. OpsFloor SHOULD NOT build that twice.
+- **localswim pushes its changes, read in its code:** one stream of live events covers up to 100 boards, with a heartbeat every 15 seconds.
+- **agentspace** plans one page of hosts, holders and costs as its own `#0645`. OpsFloor SHOULD NOT build that twice.
+- **agentspace's `agentspace-agents` is no live list, read:** it divides the tool calls of a recording among its agents, afterwards.
+- **An SSH connection to an agentspace host can cost money, read:** it starts a stopped host while a lease is live, and it can count as a sign
+  of life that keeps the host up. `AGENTSPACE_NO_START` and `AGENTSPACE_NO_PROOF` are its switches against both.
