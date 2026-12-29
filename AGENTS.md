@@ -13,6 +13,10 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
 - **Work is on the OpsFloor board in localswim,** and not in this repository. A card is written as `#` and four digits: `#0012`.
 - **Every card MUST say `#mvp` or `#postmvp`** in its description or in a comment. localswim has no field for tags, and its search
   covers both places.
+- **An epic is a sprint, and each sprint ends in a demo.** The epic's card is `MVPSprint01: ` and a description, and its demo is
+  `MVPDemo01: ` and three or four words. The demo is Terry's to run, and only his pass ends the sprint.
+- **A story MUST be named `E_MVPSprint01-T01-S01: ` and a description.** E is the epic, T the turn and S the story, which counts from 01
+  again in each turn. The story's card stands right under the epic's, and a turn has no card, as on agentspace's and Xpired's boards.
 - **Knowledge that outlives a card MUST be here:** a decision in `docs/adr/`, a finding about a tool in
   `docs/existing-tools.md`, and a change of what Terry wants in `docs/vision.md`.
 - **A fact that an agent keeps in its private memory MUST also be here,** in the same piece of work.

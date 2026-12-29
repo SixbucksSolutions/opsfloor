@@ -2,8 +2,8 @@
 
 RFC 2119 keywords; the capitals are load-bearing. Draft for Terry, 2026-12-29. Nothing here is built.
 
-**Open: this button may not be needed at first.** Terry, 2026-12-29, on a card in Needs Terry: "maybe STILL is the call button".
-[ADR 0004](adr/0004-needs-terry-is-an-active-signal.md) recommends that lane for the MVP. This draft then stays for the two cases
+**Not in the MVP.** The Needs Terry lane is the call button there. Terry, 2026-12-29, on a card in Needs Terry: "maybe STILL is the call button".
+[ADR 0004](adr/0004-needs-terry-is-an-active-signal.md) says why. This draft then stays for the two cases
 that the lane misses: an agent that is frozen on a permission prompt, and one that has no card.
 
 **An agent that cannot go on without Terry presses a button, and a light comes on where Terry already looks.** It works like

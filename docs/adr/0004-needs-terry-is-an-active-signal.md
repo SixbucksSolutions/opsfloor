@@ -1,6 +1,6 @@
 # 0004: "Needs Terry" is an active signal, never inferred
 
-**Status: Accepted, with one open question.** Terry, 2026-12-29: "I want it to be an active signal, rather than AI inferred from
+**Status: Accepted.** Terry, 2026-12-29: "I want it to be an active signal, rather than AI inferred from
 text in session".
 
 **Decision.**
@@ -15,8 +15,9 @@ text in session".
   and swimcoach was red.
 - Xpired's session stayed yellow for a question that had been withdrawn. Nothing there needed him.
 
-**Open: is the lane the call button?** Terry, on a card in Needs Terry: "maybe STILL is the call button". The architect recommends
-it for the MVP: an agent moves its card and says in one line what it needs, and there is nothing new to build. Two cases stay
+**In the MVP, the lane is the call button.** The accepted design ([0009](0009-the-design-of-the-mvp.md)) needs no change in localswim, so a
+separate button waits until after the MVP (`#0004`). Terry, on a card in Needs Terry: "maybe STILL is the call button". It works like
+this: an agent moves its card and says in one line what it needs, and there is nothing new to build. Two cases stay
 uncovered: an agent that is frozen on a permission prompt, and one that has no card. Tests on
 2026-12-29 found a way to cover the first with no hook, because both labs report it as a status: `claude agents --json` says that a
 session waits, and for what, and Codex's server says `waitingOnApproval`. Not tested: a prompt inside the labs' own apps, and an AWS

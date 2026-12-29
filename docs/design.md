@@ -1,8 +1,8 @@
 # The design of the MVP
 
-**Status: Proposed, 2026-12-29 (`#0003`).** Terry has not said yes. RFC 2119 keywords; the capitals are load-bearing.
+**Status: Accepted** ([ADR 0009](adr/0009-the-design-of-the-mvp.md)). Terry, 2026-12-29: "I approve the design, don't build yet". RFC 2119 keywords; the capitals are load-bearing.
 
-## What Terry says yes to
+## In short
 
 1. **One Rust program on the laptop** does everything behind the page.
 2. **The page is TypeScript with Svelte,** and no other layer on top.
@@ -105,13 +105,21 @@ Terry, 2026-12-29: "I own localswim and agentspace so we can get releases slotte
 
 ## The order of work
 
-1. **See the laptop:** Claude's agents and the API (`#0006`, `#0008`), then the tree and the light (`#0010`, `#0009`). Useful from here on.
-2. **See the rest:** Codex (`#0007`) and the AWS hosts (`#0011`), side by side. agentspace hears about its part on the first day.
-3. **Talk:** start an agent and chat with it (`#0027`, `#0025`).
-4. **Watch the work:** the right side, and the Inactive folder (`#0026`, `#0012`).
-5. **One week of real use** (`#0014`).
+Terry, 2026-12-29: "Each sprint ends in a demo". A sprint is done when Terry has passed its demo, and not before.
+
+| Sprint | Demo | Can start after |
+|---|---|---|
+| `#0028` MVPSprint01: See every Claude agent on the laptop | `#0029` Live Claude agent list | Terry's word |
+| `#0030` MVPSprint02: The tree, and the light that says who needs Terry | `#0031` N3T light turns on | Demo 01 |
+| `#0032` MVPSprint03: Codex joins the tree | `#0033` Both labs, one tree | Demo 02 |
+| `#0034` MVPSprint04: AWS hosts join the tree | `#0035` AWS agents join in | Demo 02, and the agentspace release |
+| `#0036` MVPSprint05: A Claude architect leads a Codex dev lead | `#0037` Opus drives Astra | Demo 03 |
+| `#0038` MVPSprint06: Start an agent from the page | `#0039` Start agents from page | Demo 03 |
+| `#0040` MVPSprint07: Talk to any agent in the middle of the page | `#0041` Chat with both labs | Demo 06 |
+| `#0042` MVPSprint08: The work on the right, and only what is in play | `#0043` Whole floor, one screen | Demo 07 |
+| `#0044` MVPSprint09: A week of real use | `#0045` One real work week | Demos 04, 05 and 08 |
 
 ## Not known yet
 
-- Whether a prompt inside the Claude or Codex app itself shows up as `waiting`. Step 1 tests it, because the light depends on it.
+- Whether a prompt inside the Claude or Codex app itself shows up as `waiting`. MVPDemo01 tests it, because the light depends on it.
 - Whether Terry's own subscriptions may be used this way ([ADR 0005](adr/0005-chat-is-in-the-mvp.md)).
