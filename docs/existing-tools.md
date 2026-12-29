@@ -140,4 +140,6 @@ small, and its README says that parts of its Windows support are untested. Read,
 - **agentspace** plans one page of hosts, holders and costs as its own `#0645`. OpsFloor SHOULD NOT build that twice.
 - **agentspace's `agentspace-agents` is no live list, read:** it divides the tool calls of a recording among its agents, afterwards.
 - **An SSH connection to an agentspace host can cost money, read:** it starts a stopped host while a lease is live, and it can count as a sign
-  of life that keeps the host up. `AGENTSPACE_NO_START` and `AGENTSPACE_NO_PROOF` are its switches against both.
+  of life that keeps the host up. `AGENTSPACE_NO_START` and `AGENTSPACE_NO_PROOF` are its switches against both. agentspace's keeper confirmed it from its docs and
+  code on 2026-12-29, and named a gap: a token that is due is sent over a second connection, which counts as a sign of life. An open
+  connection alone holds no host up, and Windows hosts count no connection at all. None of this is tried.

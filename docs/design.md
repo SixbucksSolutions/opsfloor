@@ -100,8 +100,12 @@ Terry, 2026-12-29: "I own localswim and agentspace so we can get releases slotte
 1. **News of a host that starts or stops,** pushed to the laptop. Without it, OpsFloor would have to connect to find out.
 2. **A place for the collector** on each host, installed and updated by agentspace.
 3. **The link from a keeper to its architect,** which crosses two machines.
-4. **Its word on two switches it has.** An SSH connection starts a stopped host, and can count as a sign of life. Both cost money.
-   `AGENTSPACE_NO_START` and `AGENTSPACE_NO_PROOF` look like the answer (read, not tried).
+4. **A connection that never costs money.** An SSH connection starts a stopped host, and can count as a sign of life. agentspace's keeper
+   says that `AGENTSPACE_NO_START` and `AGENTSPACE_NO_PROOF` prevent both, with one gap: on connecting, agentspace sometimes sends a token
+   over a second connection, which does count. That gap needs closing on its side.
+
+So the collector MUST NOT write anything that agentspace takes for a sign of life, and OpsFloor MUST NOT reconnect in a tight loop. An
+idle host then stops as usual, and the connection drops with it.
 
 ## The order of work
 
