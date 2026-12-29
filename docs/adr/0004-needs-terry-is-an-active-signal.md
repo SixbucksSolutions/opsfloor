@@ -1,0 +1,24 @@
+# 0004: "Needs Terry" is an active signal, never inferred
+
+**Status: Accepted, with one open question.** Terry, 2026-12-29: "I want it to be an active signal, rather than AI inferred from
+text in session".
+
+**Decision.**
+- The light MUST come from a deliberate act or a fixed event: a card moved to Needs Terry, a command, or a hook of the agent's app.
+- No program MAY raise or clear it by having a model read a chat.
+- A card in the Needs Terry lane of any localswim board lights it. Terry on swimcoach: "Red is "a card in needs terry"".
+- OpsFloor reads that lane from localswim itself.
+- When OpsFloor cannot tell, the light is gray, and MUST NOT look calm.
+
+**Why not the Claude app's own yellow dot.** On 2026-12-29 it was wrong in both directions at the same time:
+- MileageDollarTracker had a card in Needs Terry, a demo that only he can do. The Claude app showed nothing yellow for that project,
+  and swimcoach was red.
+- Xpired's session stayed yellow for a question that had been withdrawn. Nothing there needed him.
+
+**Open: is the lane the call button?** Terry, on a card in Needs Terry: "maybe STILL is the call button". The architect recommends
+it for the MVP: an agent moves its card and says in one line what it needs, and there is nothing new to build. Two cases stay
+uncovered: an agent that is frozen on a permission prompt, and one that has no card. The hook test (`#0002`) says whether a hook can
+cover the first. The draft of a separate button is in [call-button.md](../call-button.md).
+
+**To watch.** An old card in Needs Terry keeps the light on for good, and then nobody trusts it. That day, two of the three cards
+that would light it had not been touched since 2026-11-12.

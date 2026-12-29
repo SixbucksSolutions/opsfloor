@@ -1,0 +1,102 @@
+# What existing tools can and cannot do
+
+RFC 2119 keywords; the capitals are load-bearing. Checked on 2026-12-29. **Tried** means that we saw it work. **Read** means that a
+tool's documentation or repository says so, and nobody has tried it. These tools change every week, so check again before you
+build on a line here.
+
+Versions on the laptop that day: Claude Code 2.1.237 as a command, Codex 0.154.0, T3 Code 0.1.18 (installed, never opened).
+
+## In short
+
+| Tool | One tree of all agents, both labs | Subagents in the tree | Chat with both labs |
+|---|---|---|---|
+| **Claude app** | No, Claude alone | No, in a separate pane | No |
+| **T3 Code** | Groups of threads, both labs | No, in the chat and a side panel | Yes |
+| **CodexHost** | Yes, across machines | No | Yes, also several agents in one chat |
+| **AgentPulse** | Status of both labs' sessions | Not checked | Not checked |
+
+The Claude app's row is from use, and the other three are only read. No app has all three, and that is why OpsFloor has a view of its
+own ([ADR 0001](adr/0001-use-what-exists-first.md)).
+
+## The Claude app
+
+**Sidebar, tried:**
+- **Sessions that an agent starts nest under it.** Subagents and background commands do not: they are in the Background tasks pane, mixed
+  together. We found no setting for it.
+- **Sections are the way to an Inactive folder.** A section holds sessions, folds, and takes nested sessions along when their parent
+  moves. New sessions stay outside until somebody files them.
+- **A folded section still shows a yellow dot** when a session inside waits for Terry.
+- **A section cannot hold folders.** It groups by date or status only. So each project in play has a section of its own, with Inactive
+  below them.
+- **A new section goes below the others,** and an agent cannot reorder them. To get another order, it swaps their names and contents.
+
+**Its yellow dot is not a safe N3T light.** It stayed on for a withdrawn question, and it stayed off for a card in Needs Terry
+([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)).
+
+**Requests at Anthropic, read:** [an agent tree](https://github.com/anthropics/claude-code/issues/24537) is open.
+[Subagents in the sidebar](https://github.com/anthropics/claude-code/issues/105682) was closed for inactivity.
+
+**Opening a session from outside, read:**
+- The app gives each session a link, `claude://claude.ai/epitaxy/` and its ID, also for sessions on AWS hosts. Nobody has clicked one yet.
+- `claude --desktop --resume` and an ID does the same, and needs Claude Code 2.1.285.
+
+**Joining a chat, read:** the [Agent SDK](https://code.claude.com/docs/en/agent-sdk/sessions) lists the sessions on a machine, reads
+their messages, resumes one by ID and streams the answer. It does not say what happens when the app has the same session open.
+
+**Whose subscription, read:** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) tell people who build products
+on the SDK to use API keys. They do not say whether a page that one person builds for himself is a product.
+
+## Codex
+
+- **Another program can join a thread, read:** [`codex app-server`](https://learn.chatgpt.com/docs/app-server) lets a client resume a
+  thread by its ID, start a turn and stream the answer. The command calls itself experimental.
+- **A thread has a link, read:** [`codex://threads/`](https://learn.chatgpt.com/docs/reference/commands) and its ID opens it in the Codex
+  app. A thread that `codex exec` made may be missing from the app's sidebar.
+- **A Claude architect can drive a Codex dev lead by command, read:** `codex exec` starts it, with a model, a folder and a worktree, and
+  `codex exec resume` with the ID sends the next message. It has nobody to ask, so an approval is refused at once, and its permissions
+  MUST be settled first. The commands and options are in its own help on the laptop. The hand-off itself is not tried (`#0022`).
+- **Terry signs Codex in by hand, once for each new AWS host.**
+
+## Hooks: how an app can say that it waits
+
+Read, and none tried. `#0002` tests them.
+
+| | Claude Code | Codex |
+|---|---|---|
+| **Waits for permission** | `Notification` with `permission_prompt`, after about 6 seconds | `PermissionRequest`, just before it asks |
+| **Asks a question** | `PreToolUse` on `AskUserQuestion` | No documented event |
+| **Is interrupted** | `Interrupt`, from Claude Code 2.1.335 | `Interrupt` |
+
+- **Codex runs a hook only after somebody has trusted it.**
+- **`UserPromptSubmit` in Claude Code is no proof that Terry wrote.** It also fires for turns that Claude starts itself.
+- **Codex's `notify` setting on the laptop is taken** by Codex's own computer-use program.
+
+## T3 Code
+
+[T3 Code](https://github.com/pingdotgg/t3code) is under the MIT license. It drives the installed Claude Code and Codex. All of this is read.
+
+- **Its strength is mixed teams:** an agent of one lab can hand a task to the other, also on another machine over SSH.
+- **It has a needs-input status, light and dark, and a choice of font.**
+- **Subagents have no place in its sidebar.** A [change that would nest them](https://github.com/pingdotgg/t3code/pull/20976) was closed
+  without being merged.
+- **Several agents in one chat** was closed as not planned.
+- **The trial is parked** (`#0021`): the missing tree answered its main question.
+
+## CodexHost
+
+[CodexHost](https://github.com/BytePioneer-AI/codex-host) 0.68.0 is under LGPL-3.0. All of this is read.
+
+- **It has a tree of threads across machines and labs,** built from who delegated to whom. A lab's own subagents stay out of it.
+- **It has group chats across labs and machines.** That makes it the first thing to try for `#0020`.
+
+## AgentPulse
+
+[AgentPulse](https://github.com/jstuart0/agentpulse) shows Working, Waiting, Idle or Error for sessions of both labs, from hooks. It is
+small, and its README says that parts of its Windows support are untested. Read, not tried.
+
+## Terry's own tools
+
+- **localswim** forbids other pages to embed it. Every agentspace host already has its command.
+- **swimcoach's** command and token are on the laptop alone, so an agent on AWS cannot report to it directly.
+- **agentspace** has a reader for both labs' session files, `agentspace-agents`, and plans one page of hosts, holders and costs as its
+  own `#0645`. OpsFloor SHOULD NOT build that twice.
