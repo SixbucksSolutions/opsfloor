@@ -10,7 +10,7 @@ A decision MUST NOT be deleted. The status here MUST match the one in the file.
 
 | ADR | Decision | Status |
 |---|---|---|
-| [0001](0001-use-what-exists-first.md) | Use what exists first, and build only the missing view | Accepted, with one question reopened |
+| [0001](0001-use-what-exists-first.md) | Use what exists first, and build only the missing view | Accepted |
 | [0002](0002-web-page-first-on-one-rest-api.md) | A web page first, on one REST API that a native client can use later | Accepted |
 | [0003](0003-no-lab-is-special.md) | No lab is special | Accepted |
 | [0004](0004-needs-terry-is-an-active-signal.md) | "Needs Terry" is an active signal, never inferred | Accepted |
@@ -24,4 +24,3 @@ A decision MUST NOT be deleted. The status here MUST match the one in the file.
 
 - When building starts. Terry says so.
 - What agentspace has to add for the AWS hosts (`#0011`).
-- Whether a fork of T3 Code gets us to the MVP sooner ([0001](0001-use-what-exists-first.md)).

@@ -1,6 +1,6 @@
 # 0001: Use what exists first, and build only the missing view
 
-**Status: Accepted,** with one question reopened. Terry, 2026-12-29.
+**Status: Accepted.** Terry, 2026-12-29.
 
 **Why.** Terry hoped for an integration project: "What I'm hoping: we don't have to make a Special Snowflake skin for Terry". He also
 said that he is not good at finding what his tools can already do, and may be "holding it wrong". And: "my vision for what I want
@@ -15,9 +15,10 @@ feels hard to meet, hence the custom OpsFloor data presentation may become a thi
 apps has been used yet: this rests on their documentation. One wish needed no code: the Claude app's sidebar sections gave Terry
 his Inactive folder on the same day.
 
-**Reopened: a fork of T3 Code, to get to the MVP sooner.** Later the same day, Terry: "T3 is MIT as well so we can fork it for our
+**Looked at again: a fork of T3 Code, to get to the MVP sooner.** Later the same day, Terry: "T3 is MIT as well so we can fork it for our
 needs as one possible avenue of exploration. Forks scare me about staying current with upstream but calling it out maybe as an MVP
-accelerator and then we go our own way based on what we learned". Until he decides, "MUST NOT be a fork" stands.
+accelerator and then we go our own way based on what we learned". The design that he then approved
+([0009](0009-the-design-of-the-mvp.md)) is a program of our own, so "MUST NOT be a fork" stands.
 
 | Way | Gives | Costs |
 |---|---|---|
