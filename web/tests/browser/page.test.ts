@@ -34,6 +34,7 @@ import {
   open,
   overhang,
   part,
+  placeOf,
   row,
   see,
 } from "./setup.ts";
@@ -143,6 +144,21 @@ async function stepBack(page: Page): Promise<Stop[]> {
 const longList: readonly Agent[] = Array.from({ length: 40 }, (_, place) =>
   agent(`many-${String(place).padStart(2, "0")}`, { status: "working" }),
 );
+
+/** Where everything is that a person could be about to click. */
+const placesOf = async (page: Page): Promise<number[][]> =>
+  page.locator("header, [data-agent], [data-light] li").evaluateAll((shown) =>
+    shown.map((one) => {
+      const { x, y, height } = one.getBoundingClientRect();
+      return [x, y, height];
+    }),
+  );
+
+/** Whether a click in the middle of a link hits it. It runs in the page. */
+function isFree(link: Element): boolean {
+  const { x, y, width, height } = link.getBoundingClientRect();
+  return document.elementFromPoint(x + width / 2, y + height / 2) === link;
+}
 
 const isOfApi = (name: string): boolean => name.startsWith("/api/");
 /** Neither the API nor a file of the page. */
@@ -277,27 +293,22 @@ describe("The page in a browser", () => {
         floor: [at(laptop()), ...all(busyFloor), lit(busyLight)],
       });
       await row(page, "silent").waitFor();
-      const edges = await page.evaluate(() =>
-        ["header", "main > .light"].map((name) => {
-          const { right } =
-            document.querySelector(name)?.getBoundingClientRect() ??
-            new DOMRect();
-          return document.documentElement.clientWidth - right;
-        }),
-      );
-      expect(edges).toStrictEqual([0, 16]);
+      const header = await placeOf(page.getByRole("banner"));
+      expect(header.x + header.width).toBe(width);
+      const light = await placeOf(part(page, "light"));
+      expect(light.x + light.width).toBe(width - 16);
     },
   );
 
   it.for([
-    [400, 0],
-    [400, 300],
-    [860, 0],
-    [1280, 0],
-    [1920, 300],
-  ] as const)(
-    "A connection that is lost and comes back moves nothing, at %i pixels, scrolled by %i",
-    async ([width, scrolled]) => {
+    { width: 400, scrolled: 0, isInView: true },
+    { width: 400, scrolled: 300, isInView: false },
+    { width: 860, scrolled: 0, isInView: true },
+    { width: 1280, scrolled: 0, isInView: true },
+    { width: 1920, scrolled: 300, isInView: true },
+  ])(
+    "A connection that is lost and comes back moves nothing, at $width pixels, scrolled by $scrolled",
+    async ({ width, scrolled, isInView }) => {
       const { page, standIn } = await open({
         viewport: { width, height: 700 },
         losesConnection: true,
@@ -309,31 +320,17 @@ describe("The page in a browser", () => {
       await page.evaluate((top) => {
         scrollTo(0, top);
       }, scrolled);
-      const places = async (): Promise<unknown> =>
-        page
-          .locator("header, [data-agent], [data-light] li")
-          .evaluateAll((shown) =>
-            shown.map((one) => {
-              const { x, y, height } = one.getBoundingClientRect();
-              return [x, y, height];
-            }),
-          );
-      const before = await places();
+      const before = await placesOf(page);
       standIn.refuse("Made up by the test");
       standIn.drop();
       await notice(page).getByText("Made up by the test").waitFor();
-      await expect(places()).resolves.toStrictEqual(before);
-      // Whoever is about to answer a call still sees its link.
-      const isFree = await answer.evaluate((link) => {
-        const { x, y, width: wide, height } = link.getBoundingClientRect();
-        const there = document.elementFromPoint(x + wide / 2, y + height / 2);
-        return there === link;
-      });
-      expect(isFree).toBe(scrolled === 0 || width >= 1200);
+      await expect(placesOf(page)).resolves.toStrictEqual(before);
+      // Whoever is about to answer a call still can, if the light was in view.
+      await expect(answer.evaluate(isFree)).resolves.toBe(isInView);
       standIn.refuse();
       const back = page.getByRole("banner").getByText("Live again since");
       await back.waitFor();
-      await expect(places()).resolves.toStrictEqual(before);
+      await expect(placesOf(page)).resolves.toStrictEqual(before);
     },
   );
 
@@ -349,9 +346,9 @@ describe("The page in a browser", () => {
     await page.evaluate(() => {
       scrollTo(0, document.documentElement.scrollHeight);
     });
-    const last = await page.locator("[data-agent]").last().boundingBox();
-    const over = await notice(page).boundingBox();
-    expect((last?.y ?? 0) + (last?.height ?? 0)).toBeLessThan(over?.y ?? 0);
+    const { y, height } = await placeOf(page.locator("[data-agent]").last());
+    const over = await placeOf(notice(page));
+    expect(y + height).toBeLessThan(over.y);
   });
 
   it("Notices a silence while the browser holds up the page's own timers", async () => {
@@ -364,8 +361,8 @@ describe("The page in a browser", () => {
       for (let timer = 1; timer < 1000; timer += 1) {
         clearInterval(timer);
       }
-      const now = Date.now.bind(Date);
-      Date.now = (): number => now() + 46_000;
+      const real = Date.now.bind(Date);
+      Date.now = (): number => real() + 46_000;
     });
     standIn.mute(true);
     await lost(page).waitFor({ timeout: 10_000 });

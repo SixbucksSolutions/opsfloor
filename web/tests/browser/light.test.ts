@@ -33,6 +33,7 @@ import {
   now,
   open,
   part,
+  placeOf,
   row,
   type Setup,
   see,
@@ -123,17 +124,6 @@ const entry = (page: Page, id: string): Locator =>
 
 /** The part of the light that has its color. */
 const sign = (page: Page): Locator => page.locator("[data-light] .sign");
-
-/** Where something is. */
-async function placeOf(
-  within: Locator,
-): Promise<{ x: number; y: number; width: number; height: number }> {
-  const box = await within.boundingBox();
-  if (box === null) {
-    throw new Error("Nobody can see it");
-  }
-  return box;
-}
 
 const chat = "https://example.com/made-up-chat";
 
