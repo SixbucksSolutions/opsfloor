@@ -96,6 +96,17 @@ These came with the first task or from Terry, and hold until Terry says otherwis
 
 - **`codex://threads/` and the thread's ID is read in the documentation, and not tried.** One click by Terry settles it.
 
+**A chance to look at real Codex agents:**
+
+- **agentspace runs its own sprint with a Claude architect and Codex dev leads.** Terry, 2026-12-30: "BTW for funs I am having agentspace run its sprint with Opus/high architect and Astra/high
+  dev leads. May be a good test opportunity for us".
+- **Not known yet:** where those dev leads run, on the laptop or on an AWS host, and what starts them: the Codex app, `codex exec` or something else. Ask `Agentspace Inception keeper (laptop)`
+  early, since that sprint does not wait for us.
+- **What it can tell us:** what the records of a working Codex agent look like, how one ends, what its subagents leave behind, and how a prompt shows. For `#0022` in sprint 05, it also shows
+  how Opus hands work to Astra.
+- **What it cannot stand for:** if they run on AWS, the tree shows them only from sprint 04 on. And agents that `codex exec` started say nothing about a prompt in the Codex app, which is step 4.
+- **We only look.** Nothing of agentspace's MAY be changed or slowed down, and a recording of its chats MUST NOT come into this repository, which is public.
+
 **Also weigh:**
 
 - **`#0080`, model names as Terry writes them,** is `#postmvp`. On the laptop the names are cut off now, and a second lab brings more names. Ask Terry with the plan whether it should come in.
