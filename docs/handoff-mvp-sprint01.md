@@ -58,7 +58,12 @@ Terry said on 2026-12-29 that work on the sprint starts with the architect's ses
 - **Where:** `#0046` and `#0052` run on the host. `#0002` and `#0047` run on the laptop, and `#0047` also makes recordings on the host. Each session
   has a worktree of its own.
 - **Each story is a branch and a pull request.** The architect merges it when its reviewer has passed it.
-- **Move a card to In Progress when its story starts.** An agent's move to Ready For Review was refused on 2026-12-29. Do not work around that.
+- **The sprint runs through without a stop, up to the demo.** Terry, 2026-12-29: "work all cards _except_ sprint demo to RFR in one turn unless you
+  hit an issue that needs to be raised to me. That moves the card to Needs Terry and I'll come check in". RFR is Ready For Review.
+- **The architect alone moves cards:** to In Progress when the story starts, and to Ready For Review when its pull request is merged. A story that
+  cannot go on without Terry goes to Needs Terry, with a comment that says in its first line what he has to do. The other stories go on.
+- **A move to Ready For Review was refused to an agent once, on 2026-12-29,** before Terry asked for it. If it is refused again, tell him, and do
+  not work around it.
 - **Builds on the host go into memory:** `CARGO_TARGET_DIR` in `/dev/shm`, one folder for each worktree. It has 62 GiB, and is empty after a stop.
 - **Measure in T01,** and write it on `#0028`: cores, memory and build times. If more than 64 GiB is in use, T02's lease asks for 256.
 - **T02 starts when all of T01 is merged,** and T03 when all of T02 is. The sprint stops at `#0029`, which is Terry's.
