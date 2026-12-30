@@ -96,19 +96,11 @@ impl Credential {
     }
 
     /// Without a slash at the end.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "What asks localswim is built beside this")
-    )]
     pub(crate) fn base(&self) -> &str {
         &self.base
     }
 
     /// The only way to it. It is for the header of a request, and MUST NOT go anywhere else.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "What asks localswim is built beside this")
-    )]
     pub(crate) fn token(&self) -> &str {
         &self.token
     }

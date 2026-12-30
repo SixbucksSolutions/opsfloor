@@ -8,7 +8,6 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
-# What the story that fills this crate can be seen to need. It MAY take out what it does not use.
 [dependencies]
 futures.workspace = true
 jiff.workspace = true
@@ -30,7 +29,8 @@ windows-dpapi.workspace = true
 # For a made-up localswim.
 axum.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+# For the example, and for the tests that look at the log.
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true
