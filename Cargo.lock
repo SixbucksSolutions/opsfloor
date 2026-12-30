@@ -787,12 +787,14 @@ name = "opsfloor"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "jiff",
  "opsfloor-api",
  "opsfloor-claude-details",
  "opsfloor-claude-sessions",
  "opsfloor-core",
  "opsfloor-guard",
  "rust-embed",
+ "thiserror",
  "tokio",
  "tracing",
  "tracing-subscriber",

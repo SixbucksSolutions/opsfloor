@@ -44,7 +44,7 @@ pub(crate) fn router(asker: Asker) -> Router {
 
 impl IntoResponse for Stopped {
     fn into_response(self) -> Response {
-        let message = "OpsFloor lost track of who runs. Start OpsFloor again.".to_owned();
+        let message = "OpsFloor does not know who runs right now. If this is still here in a minute, start OpsFloor again.".to_owned();
         (StatusCode::SERVICE_UNAVAILABLE, Json(Problem { message })).into_response()
     }
 }

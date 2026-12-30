@@ -5,6 +5,7 @@
 
 mod clock;
 mod description;
+mod end;
 mod live;
 mod page;
 

@@ -8,16 +8,18 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
-# What the story that fills this crate can be seen to need. It MAY take out what it does not use.
 [dependencies]
 axum.workspace = true
+jiff.workspace = true
 opsfloor-api.workspace = true
 opsfloor-claude-details.workspace = true
 opsfloor-claude-sessions.workspace = true
 opsfloor-core.workspace = true
 opsfloor-guard.workspace = true
 rust-embed.workspace = true
-tokio.workspace = true
+thiserror.workspace = true
+# `process` is for opening the browser.
+tokio = { workspace = true, features = ["process"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
