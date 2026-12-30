@@ -20,7 +20,7 @@ use opsfloor_core::{
     },
 };
 use tokio::{
-    sync::mpsc::Receiver,
+    sync::{mpsc::Receiver, oneshot},
     task::JoinSet,
     time::{Instant, sleep_until, timeout},
 };
@@ -270,6 +270,61 @@ async fn what_happened_in_the_silence_arrives_and_nothing_that_is_over_comes_bac
         ));
         rig.pass(Duration::from_secs(600)).await;
         assert_eq!(rig.gaps(), [""; 0]);
+    }
+}
+
+/// A source that lets the test speak in its place, so that its word lies there unread when an order comes.
+struct Lent(oneshot::Sender<Reporter>);
+
+impl Source for Lent {
+    fn info(&self) -> SourceInfo {
+        SourceInfo::new("agents", laptop())
+    }
+
+    fn run(self: Box<Self>, reporter: Reporter) -> Running {
+        Box::pin(async move {
+            self.0.send(reporter.clone()).unwrap();
+            reporter.closed().await;
+            Ok(())
+        })
+    }
+}
+
+/// Otherwise the page would show a call that is over for a moment more. It is so too for a source that was late to speak.
+#[tokio::test(start_paused = true)]
+async fn what_is_over_does_not_come_back_for_a_moment_when_its_end_is_still_unread() {
+    for is_late in [false, true] {
+        let (lend, lent) = oneshot::channel();
+        let mut rig = Rig::new(vec![Box::new(Lent(lend))]);
+        let source = lent.await.unwrap();
+        let waits = agent("asked", State::Waiting(None));
+        source.send(Report::Snapshot(vec![waits])).await.unwrap();
+        rig.pass(MOMENT).await;
+        rig.set(AGENTS, true).await;
+        rig.pass(Duration::from_secs(60)).await;
+        if is_late {
+            rig.set(AGENTS, false).await;
+            rig.pass(MOMENT).await;
+            assert_eq!(rig.count(AGENTS), 1);
+        } else {
+            source.send(Report::Heartbeat).await.unwrap();
+            rig.pass(MOMENT).await;
+        }
+
+        // Nothing here lets the drill run in between.
+        let new = Report::Changed(Box::new(agent("new", State::Idle)));
+        source.send(new).await.unwrap();
+        source
+            .send(Report::Gone(key("lab", "asked")))
+            .await
+            .unwrap();
+        if !is_late {
+            rig.set(AGENTS, false).await;
+        }
+        rig.pass(MOMENT).await;
+        let after: Vec<_> = rig.from(AGENTS).skip(1).collect();
+        let all = Report::Snapshot(vec![agent("new", State::Idle)]);
+        assert_eq!(after, [&all], "Late: {is_late}");
     }
 }
 

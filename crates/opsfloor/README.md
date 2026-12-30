@@ -19,7 +19,10 @@ A drill makes one of OpsFloor's sources silent on purpose, to see that the page 
 - **Several sources go into one command:** `--silence <source> --silence <source>`. When one name is wrong, nothing changes.
 - **On Windows, the other window MUST be of the same kind as OpsFloor's.** What the Claude app starts has an `AppData` folder of its own, and so
   another secret. The command then says so, and nothing changes.
-- **A source that really hangs stays silent** when its silence ends. A drill never makes one look alive.
+- **A source that hangs stays silent when its silence ends,** if it last spoke more than 15 seconds before. One that began to hang later than that counts as alive for up to 15
+  seconds longer than without the drill.
+- **Give an order only while OpsFloor runs.** When another program has its port, the command sends it the secret, and can say "Silenced" although nothing is. That is the
+  third case in [the guard's README](../opsfloor-guard/README.md#what-it-does-not-stop), and the secret stays good until its file is deleted.
 
 ### Who can silence a source
 
@@ -28,7 +31,7 @@ A drill makes one of OpsFloor's sources silent on purpose, to see that the page 
 - **In a drill, whoever has the guard's secret.** The command reads it from the guard's folder and goes through the guard like the page does. So a website, another
   user and another machine cannot, apart from what [the guard's README](../opsfloor-guard/README.md#what-it-does-not-stop) lists.
 - **An agent that runs as Terry can,** since it can read the secret, and it could start OpsFloor for a drill too. No secret stops such an agent. But it shows:
-  the page says that this is a drill, and OpsFloor's window writes down each order with its time.
+  the page says that this is a drill, and OpsFloor's window writes down each order with its time, unless `RUST_LOG` is set to `error` or `off`.
 
 ### For a new source
 

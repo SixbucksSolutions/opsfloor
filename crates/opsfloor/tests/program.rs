@@ -9,6 +9,7 @@
 )]
 
 use std::{
+    cell::Cell,
     fs,
     io::{self, BufRead as _, BufReader, Read as _},
     net::{Ipv4Addr, TcpListener},
@@ -25,16 +26,21 @@ use tempfile::TempDir;
 /// Folders for a program that has nothing to do with this computer's own.
 struct Place {
     folder: TempDir,
-    port: u16,
+    /// It can change at a start: see [`Self::start_with`].
+    port: Cell<u16>,
+}
+
+/// A port that nobody has right now. It is free again right after this, so another program can take it before ours does.
+fn free_port() -> u16 {
+    let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    free.local_addr().unwrap().port()
 }
 
 impl Place {
     fn new() -> Self {
         let folder = TempDir::new().unwrap();
         fs::create_dir_all(folder.path().join("claude/sessions")).unwrap();
-        // It is free again right after this. Another program could take it in between, and then the test fails and says so.
-        let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = free.local_addr().unwrap().port();
+        let port = Cell::new(free_port());
         Self { folder, port }
     }
 
@@ -49,7 +55,7 @@ impl Place {
     fn other_window(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_opsfloor"));
         command
-            .args(["--port", &self.port.to_string()])
+            .args(["--port", &self.port.get().to_string()])
             // Where the guard's folder is, on Windows and elsewhere.
             .env("LOCALAPPDATA", self.folder.path())
             .env("XDG_STATE_HOME", self.folder.path())
@@ -66,7 +72,7 @@ impl Place {
         self.folder
             .path()
             .join("OpsFloor")
-            .join(format!("guard-{}", self.port))
+            .join(format!("guard-{}", self.port.get()))
     }
 
     fn secret(&self) -> String {
@@ -123,18 +129,27 @@ impl Place {
         self.start_with(&[])
     }
 
+    /// When another program was faster and has the port, it starts again at another one. That happens: a program that a test beside this one
+    /// starts holds a copy of our listener for a moment, and so its port. A test that wants the port taken MUST use [`Self::command`].
     fn start_with(&self, options: &[&str]) -> Program {
-        let mut child = self.command().args(options).spawn().unwrap();
-        let mut said = BufReader::new(child.stdout.take().unwrap());
-        let mut text = String::new();
-        while !text.contains("open.html") {
-            let is_over = said.read_line(&mut text).unwrap() == 0;
+        let mut tries = 0;
+        let (child, mut said) = loop {
+            let mut child = self.command().args(options).spawn().unwrap();
+            let mut said = BufReader::new(child.stdout.take().unwrap());
+            let mut text = String::new();
+            while !text.contains("open.html") && said.read_line(&mut text).unwrap() > 0 {}
+            if text.contains("open.html") {
+                break (child, said);
+            }
+            let why = io::read_to_string(child.stderr.take().unwrap()).unwrap();
+            child.wait().unwrap();
+            tries += 1;
             assert!(
-                !is_over,
-                "It ended at its start. If its page is missing, `npm run check` builds it: {}",
-                io::read_to_string(child.stderr.take().unwrap()).unwrap()
+                why.contains("is taken on") && tries < 5,
+                "It ended at its start. If its page is missing, `npm run check` builds it: {why}"
             );
-        }
+            self.port.set(free_port());
+        };
         // Somebody has to read the rest, or the program would wait for that.
         let rest = thread::spawn(move || {
             let mut rest = String::new();
@@ -144,7 +159,7 @@ impl Place {
         Program {
             child,
             rest: Some(rest),
-            port: self.port,
+            port: self.port.get(),
             // The answer of the door leads on to the page, and its own headers are looked at here.
             client: Client::builder().redirect(Policy::none()).build().unwrap(),
         }
@@ -350,7 +365,9 @@ fn a_second_one_ends_at_once_and_touches_nothing() {
 #[test]
 fn without_the_port_there_is_no_guard() {
     let place = Place::new();
-    let _other = TcpListener::bind((Ipv4Addr::LOCALHOST, place.port)).unwrap();
+    // One that is held from the start. A port that was free a moment ago can be taken again by now.
+    let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    place.port.set(other.local_addr().unwrap().port());
     let output = place.command().output().unwrap();
     let said = String::from_utf8(output.stderr).unwrap();
     assert_eq!(output.status.code(), Some(1), "{said}");
@@ -371,8 +388,8 @@ async fn it_answers_at_both_addresses_of_this_computer() {
         }
         let answer = program
             .client
-            .get(format!("http://{address}:{}/", place.port))
-            .header("host", format!("opsfloor.localhost:{}", place.port))
+            .get(format!("http://{address}:{}/", place.port.get()))
+            .header("host", format!("opsfloor.localhost:{}", place.port.get()))
             .send()
             .await;
         assert_eq!(answer.unwrap().status(), 200, "{address}");

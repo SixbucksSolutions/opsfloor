@@ -8,10 +8,14 @@ use opsfloor_core::{
     agent::AgentKey,
     card::CardFacts,
     source::{
-        Facts, FloorClosed, HEARTBEAT_EVERY, Report, Reporter, Running, Source, SourceInfo, reports,
+        Facts, FloorClosed, HEARTBEAT_EVERY, Report, Reporter, Running, Source, SourceInfo,
+        SourceReport, reports,
     },
 };
-use tokio::{sync::watch, time::Instant};
+use tokio::{
+    sync::{mpsc, watch},
+    time::Instant,
+};
 
 /// A source that can be silenced from outside.
 ///
@@ -36,10 +40,11 @@ impl Source for Mouth {
     fn run(self: Box<Self>, reporter: Reporter) -> Running {
         let Self { source, silent } = *self;
         Box::pin(async move {
-            let (sender, mut said) = reports();
+            let (sender, said) = reports();
             let mut speaker = Speaker {
                 reporter,
                 silent,
+                said,
                 known: Known::Nothing,
                 heard: None,
                 owes: false,
@@ -51,10 +56,10 @@ impl Source for Mouth {
                     biased;
                     () = speaker.reporter.closed() => Err(FloorClosed),
                     Ok(()) = speaker.silent.changed() => speaker.switched().await,
-                    Some(report) = said.recv() => speaker.hear(report.report).await,
+                    Some(report) = speaker.said.recv() => speaker.hear(report.report).await,
                     ended = &mut work => {
                         // What it said right before its end counts too.
-                        while let Ok(report) = said.try_recv() {
+                        while let Ok(report) = speaker.said.try_recv() {
                             if speaker.hear(report.report).await.is_err() {
                                 break;
                             }
@@ -64,7 +69,7 @@ impl Source for Mouth {
                 };
                 if passed_on == Err(FloorClosed) {
                     // By this the source hears that it is over, and ends by itself.
-                    drop(said);
+                    drop(speaker);
                     return work.await;
                 }
             }
@@ -76,6 +81,8 @@ impl Source for Mouth {
 struct Speaker {
     reporter: Reporter,
     silent: watch::Receiver<bool>,
+    /// What the source said, and what is not passed on yet.
+    said: mpsc::Receiver<SourceReport>,
     known: Known,
     /// When the source itself last said something, in a silence too.
     heard: Option<Instant>,
@@ -86,17 +93,13 @@ struct Speaker {
 impl Speaker {
     /// Takes in what the source says.
     async fn hear(&mut self, report: Report) -> Result<(), FloorClosed> {
-        self.heard = Some(Instant::now());
-        self.known.take(&report);
+        self.keep(&report);
         if *self.silent.borrow() {
             self.owes = true;
             return Ok(());
         }
-        if self.owes
-            && let Some(everything) = self.known.everything()
-        {
-            self.owes = false;
-            // The report is in there already.
+        // The report is in there already.
+        if let Some(everything) = self.owed() {
             return self.reporter.send(everything).await;
         }
         self.reporter.send(report).await
@@ -108,18 +111,34 @@ impl Speaker {
             self.owes = true;
             return Ok(());
         }
-        // A source that hangs MUST NOT look alive because a silence ended. So one that is late speaks for itself first.
-        let is_alive = self
-            .heard
-            .is_some_and(|heard| heard.elapsed() <= HEARTBEAT_EVERY);
-        if self.owes
-            && is_alive
-            && let Some(everything) = self.known.everything()
-        {
-            self.owes = false;
+        if let Some(everything) = self.owed() {
             return self.reporter.send(everything).await;
         }
         Ok(())
+    }
+
+    fn keep(&mut self, report: &Report) {
+        self.heard = Some(Instant::now());
+        self.known.take(report);
+    }
+
+    /// Everything that the source knows, once after each silence.
+    fn owed(&mut self) -> Option<Report> {
+        if !self.owes {
+            return None;
+        }
+        // It may have said already that something is over. Without that, the page would show it for a moment more.
+        while let Ok(report) = self.said.try_recv() {
+            self.keep(&report.report);
+        }
+        // A source that hangs MUST NOT look alive because a silence ended. So one that is late speaks for itself first.
+        let heard = self.heard?;
+        if heard.elapsed() > HEARTBEAT_EVERY {
+            return None;
+        }
+        let everything = self.known.everything()?;
+        self.owes = false;
+        Some(everything)
     }
 }
 
