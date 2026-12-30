@@ -34,6 +34,8 @@ export interface Options {
   readonly cwd?: string;
   readonly env?: Readonly<Record<string, string>>;
   readonly input?: Uint8Array;
+  /** Stops the program. */
+  readonly signal?: AbortSignal;
 }
 
 /** Colors would be noise in a log, and Python on Windows does not write UTF-8 by itself. */
@@ -48,13 +50,14 @@ function environment(
 export async function run(
   program: string,
   words: readonly string[],
-  { cwd = root, env, input }: Options = {},
+  { cwd = root, env, input, signal }: Options = {},
 ): Promise<Result> {
   const { promise, resolve } = Promise.withResolvers<Result>();
   const child = spawn(program, words, {
     cwd,
     env: environment(env),
     windowsHide: true,
+    ...(signal && { signal }),
   });
   const all: Buffer[] = [];
   const out: Buffer[] = [];
@@ -75,8 +78,8 @@ export async function run(
   child.on("error", (error) => {
     end(-1, `Could not start ${program}: ${error.message}\n`);
   });
-  child.on("close", (status, signal) => {
-    end(status ?? 1, signal === null ? "" : `Stopped by ${signal}\n`);
+  child.on("close", (status, stoppedBy) => {
+    end(status ?? 1, stoppedBy === null ? "" : `Stopped by ${stoppedBy}\n`);
   });
   // A program that ends before it has read everything is no fault of ours. Its status says what happened.
   child.stdin.on("error", () => {

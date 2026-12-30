@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { statSync } from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { builtProgram } from "../cargo.ts";
 import { buildPage } from "../page.ts";
 import { root } from "../run.ts";
-import { builtProgram } from "../start.ts";
 
 describe("The program that Cargo built", () => {
   it("Is where Cargo says, and not where it usually is", () => {

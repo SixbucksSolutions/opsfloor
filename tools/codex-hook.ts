@@ -1,0 +1,262 @@
+// Keeps the program up to date that Codex runs before it asks for permission. Terry puts it at its place, and docs/codex-hook.md says how.
+//
+// RFC 2119 keywords; the capitals are load-bearing. Codex trusts what stands at that place and never checks it again. So nothing MAY get there
+// that nobody has reviewed, and nothing MAY get there while Terry has none there.
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
+import { rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+import { performance } from "node:perf_hooks";
+import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
+import { builtProgram } from "./cargo.ts";
+import { isRunning } from "./install.ts";
+import { type Options, type Result, root, run } from "./run.ts";
+
+const cargoName = "opsfloor-codex-hook";
+const fileName = process.platform === "win32" ? `${cargoName}.exe` : cargoName;
+
+/** Only there does `main` hold what a reviewer has passed. */
+const reviewed =
+  /^(?:https:\/\/|ssh:\/\/git@|git@)github\.com[/:]SixbucksSolutions\/opsfloor(?:\.git)?\/?$/iu;
+
+/** How long it tries to replace a program that Codex runs right now. A run takes some milliseconds, and 3 seconds when it hangs. */
+const triesFor = 1000;
+
+/** How long OpsFloor's start waits for this when OpsFloor itself is built. Only what hangs gets there. */
+const waitsFor = 10_000;
+
+export interface Settings {
+  readonly repository?: string;
+  /** The person's home folder. */
+  readonly home?: string;
+  /** Builds the program, and says where it is. */
+  readonly build?: (options: Options) => Promise<string>;
+  readonly waitsFor?: number;
+}
+
+/** Where the program stands. It is the same place for every version, since Codex ties its trust to it. */
+export function placeIn(home: string): string {
+  return path.join(home, ".opsfloor", "bin", fileName);
+}
+
+/** What stands there, or `undefined` when there is no program. A link is none: somebody made it for a reason. */
+function standing(place: string): Buffer | undefined {
+  return lstatSync(place, { throwIfNoEntry: false })?.isFile() === true
+    ? readFileSync(place)
+    : undefined;
+}
+
+/** What git says of a checkout: the commit that it stands on, or why its code is not known to be reviewed. */
+async function look(
+  options: Options,
+): Promise<{ commit: string } | { why: string }> {
+  const git = async (...words: readonly string[]): Promise<Result> =>
+    run("git", words, options);
+  const [about, changes, origin, onGitHub] = await Promise.all([
+    git(
+      "rev-parse",
+      "--path-format=absolute",
+      "--show-prefix",
+      "--git-dir",
+      "--git-common-dir",
+      "HEAD",
+      "--symbolic-full-name",
+      "HEAD",
+    ),
+    // A person's own settings can hide files that nobody has committed
+    git("status", "--porcelain", "--untracked-files=all"),
+    git("remote", "get-url", "origin"),
+    git("merge-base", "--is-ancestor", "HEAD", "refs/remotes/origin/main"),
+  ]);
+  if (about.status !== 0 || changes.status !== 0) {
+    return { why: "git cannot say what this folder holds" };
+  }
+  const [inside, own, common, commit = "", branch] = about.stdout
+    .toString()
+    .split(/\r?\n/u);
+  if (inside !== "") {
+    return { why: "this folder is only a part of another repository" };
+  }
+  if (own !== common) {
+    return { why: "this checkout is a worktree" };
+  }
+  if (branch !== "refs/heads/main") {
+    return { why: "this checkout is not on main" };
+  }
+  if (changes.stdout.length > 0) {
+    return { why: "this checkout has changes that are not committed" };
+  }
+  if (!reviewed.test(origin.stdout.toString().trim())) {
+    return { why: "this checkout does not come from OpsFloor's GitHub" };
+  }
+  if (onGitHub.status !== 0) {
+    return { why: "main has commits here that are not on GitHub's main" };
+  }
+  return { commit };
+}
+
+/** Builds it in the folder of this checkout alone. In one that is shared, Cargo can take what another checkout made for its own. */
+async function buildHook(options: Options): Promise<string> {
+  const { output, status, stdout } = await run(
+    "cargo",
+    [
+      "build",
+      "--release",
+      "--locked",
+      "--package",
+      cargoName,
+      "--message-format=json-render-diagnostics",
+      "--target-dir",
+      path.join(options.cwd ?? root, "target"),
+    ],
+    options,
+  );
+  const program = builtProgram(stdout.toString());
+  if (status !== 0 || program === undefined) {
+    const lines = output.split(/\r?\n/u);
+    const said = lines.find((line) => /^(?:error|Could not)/u.test(line));
+    throw new Error(said ?? `Cargo ended with ${status}`);
+  }
+  return program;
+}
+
+/** Whether Windows refuses only for now: the program runs, or something has it open to look for viruses. */
+function isInUse(error: unknown): boolean {
+  return (
+    process.platform === "win32" &&
+    error instanceof Error &&
+    "code" in error &&
+    ["EACCES", "EBUSY", "EPERM"].includes(String(error.code))
+  );
+}
+
+/** Takes away what a start left behind that was stopped in the middle. */
+async function tidy(folder: string): Promise<void> {
+  const left = readdirSync(folder).filter((name) => {
+    const pid = /^opsfloor-codex-hook(?:\.exe)?\.(?<pid>\d+)\.new$/u.exec(name)
+      ?.groups?.["pid"];
+    return pid !== undefined && !isRunning(Number(pid));
+  });
+  await Promise.all(
+    left.map(async (name) => rm(path.join(folder, name), { force: true })),
+  );
+}
+
+/**
+ * Puts the new program there in one step, so that Codex finds the old one or the new one, and never a part of one or none. Moving the old one aside
+ * would work on Windows even while it runs, but then none would stand there for a moment, and a copy that runs could not be taken away.
+ */
+async function replace(
+  place: string,
+  program: Uint8Array,
+): Promise<"done" | "gone" | "in use"> {
+  const beside = `${place}.${process.pid}.new`;
+  const until = performance.now() + triesFor;
+  try {
+    // To the disk itself, before it gets the name. Otherwise a computer that loses its power could keep the name and not the program.
+    await writeFile(beside, program, { mode: 0o755, flush: true });
+    for (;;) {
+      if (standing(place) === undefined) {
+        return "gone";
+      }
+      try {
+        await rename(beside, place);
+        return "done";
+      } catch (error) {
+        if (!isInUse(error)) {
+          throw error;
+        }
+        if (performance.now() > until) {
+          return "in use";
+        }
+      }
+      await sleep(50);
+    }
+  } finally {
+    // A virus scanner can hold it for a moment. The next start takes it away then.
+    await rm(beside, { force: true }).catch(() => {
+      // Nothing to do now
+    });
+  }
+}
+
+const stays = "The hook's program for Codex stays as it is";
+
+async function bringUpToDate(
+  opsFloorIsBuilt: Promise<boolean>,
+  options: Required<Pick<Options, "cwd" | "signal">>,
+  { home = homedir(), build = buildHook }: Settings,
+): Promise<string | undefined> {
+  const place = placeIn(home);
+  if (standing(place) === undefined) {
+    return undefined;
+  }
+  await tidy(path.dirname(place));
+  const before = await look(options);
+  if ("why" in before) {
+    return `${stays}, since ${before.why}.`;
+  }
+  const program = readFileSync(await build(options));
+  // Without OpsFloor's own program there is no start, and then nothing else changes either
+  if (!(await opsFloorIsBuilt)) {
+    return undefined;
+  }
+  if (standing(place)?.equals(program) !== false) {
+    return undefined;
+  }
+  // The checkout can have moved while Cargo read it
+  const after = await look(options);
+  if (!("commit" in after) || after.commit !== before.commit) {
+    return `${stays}, since this checkout changed during the build. The next start tries again.`;
+  }
+  options.signal.throwIfAborted();
+  const done = await replace(place, program);
+  return {
+    done: "Replaced the hook's program for Codex with the one of main. Codex runs it from now on.",
+    gone: undefined,
+    "in use": `${stays}, since it is in use right now. The next start tries again.`,
+  }[done];
+}
+
+async function isDone(work: Promise<unknown>): Promise<boolean> {
+  try {
+    await work;
+    return true;
+  } catch {
+    // Whoever builds OpsFloor says what went wrong
+    return false;
+  }
+}
+
+/**
+ * Brings the program up to date if it stands at its place, and gives the line to print, if there is one. It never fails, and works while OpsFloor is
+ * built, so that a start in which nothing changed takes no longer.
+ */
+export async function keepHookUpToDate(
+  opsFloor: Promise<unknown>,
+  settings: Settings = {},
+): Promise<string | undefined> {
+  const stop = new AbortController();
+  const options = { cwd: settings.repository ?? root, signal: stop.signal };
+  const opsFloorIsBuilt = isDone(opsFloor);
+  const work = async (): Promise<string | undefined> => {
+    try {
+      return await bringUpToDate(opsFloorIsBuilt, options, settings);
+    } catch (error) {
+      return `${stays}, since something went wrong: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  };
+  const limit = async (): Promise<string | undefined> => {
+    if (!(await opsFloorIsBuilt)) {
+      return undefined;
+    }
+    await sleep(settings.waitsFor ?? waitsFor, undefined, { ref: false });
+    return `${stays}, since looking after it took too long.`;
+  };
+  try {
+    return await Promise.race([work(), limit()]);
+  } finally {
+    stop.abort();
+  }
+}
