@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { agent, call, card } from "../../tests/made-up.ts";
 import type { Agent } from "../api/types.ts";
-import { callerOf, headings, summaryOf, titleOf, whatOf } from "./words.ts";
+import {
+  callWords,
+  callerOf,
+  headings,
+  summaryOf,
+  tabTitle,
+  titleOf,
+  whatOf,
+} from "./words.ts";
 
 describe("What the light says", () => {
   it("Has other words for each state", () => {
@@ -9,10 +17,53 @@ describe("What the light says", () => {
   });
 
   it("Says that there may be more calls when it cannot see everything", () => {
-    expect(summaryOf("on", 1, true)).toBe("1 call waits for you.");
-    expect(summaryOf("on", 2, true)).toBe("2 calls wait for you.");
-    expect(summaryOf("on", 2, false)).toBe(
+    expect(summaryOf("on", 1, true, false)).toBe("1 call waits for you.");
+    expect(summaryOf("on", 2, true, false)).toBe("2 calls wait for you.");
+    expect(summaryOf("on", 2, false, false)).toBe(
       "2 calls wait for you, and there may be more.",
+    );
+  });
+
+  it("Speaks of the past once there is no news", () => {
+    expect(summaryOf("unknown", 0, true, true)).toBe(
+      "The news stopped. Somebody may need you.",
+    );
+    expect(summaryOf("unknown", 1, true, true)).toBe(
+      "The news stopped. 1 call waited for you then.",
+    );
+  });
+
+  it("Begins the title of the tab with what a narrow one still shows", () => {
+    expect([
+      tabTitle("on", 1, true),
+      tabTitle("on", 1, false),
+      tabTitle("on", 12, true),
+      tabTitle("calm", 0, true),
+      tabTitle("unknown", 0, false),
+      // On a lost page the calls are the last ones, and nobody knows whether they still wait.
+      tabTitle("unknown", 3, true),
+    ]).toStrictEqual([
+      "1 needs you | OpsFloor",
+      "1+ need you | OpsFloor",
+      "12 need you | OpsFloor",
+      "Nobody needs you | OpsFloor",
+      "Cannot tell | OpsFloor",
+      "Cannot tell | OpsFloor",
+    ]);
+  });
+
+  it("Tells a screen reader who calls for what, and only how many when they are many", () => {
+    const agents = new Map([["a", agent("a", { title: "Lamp dev lead" })]]);
+    const known = call("1", { agent: "a", what: "Choose the color" });
+    // A newer OpsFloor could leave out what this page counts on.
+    const broken = call("2");
+    Reflect.deleteProperty(broken, "card");
+    expect(callWords([known, call("3")], agents)).toBe(
+      "Lamp dev lead needs you: Choose the color. An agent that is not known needs you: Card #0001.",
+    );
+    expect(callWords([broken], agents)).toBe("A new call cannot be shown.");
+    expect(callWords([known, known, known, known], agents)).toBe(
+      "4 new calls.",
     );
   });
 
@@ -33,9 +84,9 @@ describe("What the light says", () => {
     expect(names).toStrictEqual([
       { name: "Lamp dev lead", isKnown: true },
       { name: "An agent with no title", isKnown: true },
-      { name: "Agent not known, since nobody signed the card", isKnown: false },
-      { name: "Agent not known, since it is not in the list", isKnown: false },
-      { name: "Agent not known, since it is not in the list", isKnown: false },
+      { name: "Agent not known, card not signed", isKnown: false },
+      { name: "Agent not known, not in the list", isKnown: false },
+      { name: "Agent not known, not in the list", isKnown: false },
     ]);
   });
 

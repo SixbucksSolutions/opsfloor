@@ -1,13 +1,17 @@
 <!--
-  One call: for what, who calls, on which card, since when, and the link that goes there.
+  One call: for what, who calls, on which card, since when, and the link that goes there. All text here comes from agents and cards, so it goes into
+  the page only as `{text}`, which Svelte puts there as text.
 -->
 <script lang="ts">
   import type { Agent, AgentId, Call } from "../api/types.ts";
   import { cardLink, safeLink, targetOf, timeWords } from "../words.ts";
+  import type { Presence } from "./places.ts";
   import { callerOf, whatOf } from "./words.ts";
 
   interface Props {
     readonly call: Call;
+    /** Whether it still calls, as far as OpsFloor can see. */
+    readonly presence: Presence;
     readonly agents: ReadonlyMap<AgentId, Agent>;
     /** Whether the page has lost its connection, so that this may be over. */
     readonly isOld: boolean;
@@ -15,79 +19,148 @@
     readonly today: string;
   }
 
-  const { call, agents, isOld, today }: Props = $props();
+  const { call, presence, agents, isOld, today }: Props = $props();
 
   const caller = $derived(callerOf(call, agents));
-  const answer = $derived(safeLink(call.answer_url));
-  const card = $derived(cardLink(call.card?.url ?? null));
   const what = $derived(whatOf(call, isOld));
+  /** Where a click goes. It is one link whatever it opens, so that no news takes it away between the press of a button and its release. */
+  const way = $derived.by(() => {
+    if (presence === "over") {
+      return undefined;
+    }
+    const answer = safeLink(call.answer_url);
+    if (answer !== undefined) {
+      return { to: answer, word: "Answer", whom: caller.name };
+    }
+    const board = cardLink(call.card?.url ?? null);
+    return board === undefined
+      ? undefined
+      : { to: board, word: "Open card", whom: call.card?.number };
+  });
+
+  /** The news that could not be drawn, and what draws the entry again. */
+  let failure:
+    | {
+        readonly call: Call;
+        readonly presence: Presence;
+        readonly again: () => void;
+      }
+    | undefined;
+  /** For the console of the browser, since a boundary keeps the mistake to itself. */
+  function note(mistake: unknown, again: () => void): void {
+    failure = { call, presence, again };
+    reportError(mistake);
+  }
+  // Once there is other news about it.
+  $effect(() => {
+    const now = { call, presence };
+    if (
+      failure !== undefined &&
+      (failure.call !== now.call || failure.presence !== now.presence)
+    ) {
+      const { again } = failure;
+      failure = undefined;
+      again();
+    }
+  });
 </script>
 
-<li data-call={call.id}>
-  <div class="what" title={what}><bdi>{what}</bdi></div>
-  <div class={["who", { missing: !caller.isKnown }]} title={caller.name}>
-    <bdi>{caller.name}</bdi>
-  </div>
-  <div class="card">
-    {#if call.card !== null}
-      <span title={call.card.title}>
+<!-- The entry itself is outside of the boundary. So it keeps its place and its height when nothing in it can be drawn. -->
+<li
+  class={presence}
+  data-call={presence === "here" ? call.id : undefined}
+  data-gone={presence === "here" ? undefined : call.id}
+>
+  <svelte:boundary onerror={note}>
+    <div class="what" title={what}><bdi>{what}</bdi></div>
+    <div class={["who", { missing: !caller.isKnown }]} title={caller.name}>
+      <bdi>{caller.name}</bdi>
+    </div>
+    <div class="card" title={call.card?.title}>
+      {#if call.card !== null}
         <bdi>{call.card.number}</bdi> on
-        <bdi>{call.card.board.name}</bdi>, <bdi>{call.card.title}</bdi>
+        <bdi>{call.card.board.name}</bdi>{#if what !== call.card.title}, <bdi>
+            {call.card.title}
+          </bdi>{/if}
+      {/if}
+    </div>
+    <div class="end">
+      <span class="since">
+        {#if presence === "over"}
+          No longer needs you
+        {:else if presence === "unseen"}
+          May still need you
+        {:else}
+          Since {timeWords(call.began_at, today)}
+        {/if}
       </span>
-    {/if}
-  </div>
-  <div class="end">
-    <span>Since {timeWords(call.began_at, today)}</span>
-    {#if answer !== undefined}
-      <a
-        href={answer}
-        rel="noopener noreferrer"
-        target={targetOf(answer)}
-        aria-label="Answer {caller.name}: {what}"
-      >
-        Answer
-      </a>
-    {:else if card !== undefined}
-      <a
-        href={card}
-        rel="noopener noreferrer"
-        target={targetOf(card)}
-        aria-label="Open card {call.card?.number}: {what}"
-      >
-        Open card
-      </a>
-    {/if}
-  </div>
+      {#if way !== undefined}
+        <a
+          href={way.to}
+          rel="noopener noreferrer"
+          target={targetOf(way.to)}
+          aria-label="{way.word} {way.whom}: {what}"
+        >
+          {way.word}
+        </a>
+      {/if}
+    </div>
+
+    {#snippet failed()}
+      <div class="what">This call cannot be shown</div>
+      <div class="who">
+        {#if presence === "over"}
+          No longer needs you
+        {:else if presence === "unseen"}
+          May still need you
+        {:else}
+          Somebody needs you
+        {/if}
+      </div>
+      <div class="card">Reload the page to see who it is.</div>
+    {/snippet}
+  </svelte:boundary>
 </li>
 
 <style>
-  /* As in the tree, every line has a fixed height and is there when it is empty. So news about one call moves no other one. */
+  /* Every line has a fixed height and is there when it is empty. So news about one call moves no other one. */
   li {
-    border-block-start: 1px solid var(--line);
+    border-block-end: 1px solid var(--line);
+    border-inline-start: 0.5rem solid var(--call);
     display: grid;
-    grid-template-rows: 2.7rem 1.35rem 1.35rem 1.35rem;
-    padding: 0.5rem 0.75rem;
+    grid-template-rows: 3rem 1.35rem 1.35rem 2.5rem;
+    padding: 0.625rem 0.75rem;
+    row-gap: 0.125rem;
   }
 
   .what {
+    /* A short one stands beside who says it, and leaves its empty line above. */
+    align-self: end;
     display: -webkit-box;
     -webkit-box-orient: vertical;
-    font-weight: 600;
+    font-size: 1.125rem;
+    font-weight: 700;
     -webkit-line-clamp: 2;
     line-clamp: 2;
+    line-height: 1.5rem;
     overflow: hidden;
     overflow-wrap: anywhere;
   }
 
   .who,
-  .card {
+  .card,
+  .since {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
+  .who {
+    font-weight: 600;
+  }
+
   .card,
-  .end > span,
+  .since,
   .missing {
     color: var(--quiet);
   }
@@ -97,13 +170,72 @@
   }
 
   .end {
+    align-items: center;
     display: flex;
     gap: 1rem;
     justify-content: space-between;
   }
 
   a {
-    color: var(--link);
-    font-weight: 600;
+    background: var(--call);
+    border: 2px solid var(--call);
+    border-radius: 0.25rem;
+    box-sizing: border-box;
+    color: var(--on-call);
+    flex: none;
+    font-weight: 700;
+    line-height: 1.5rem;
+    min-inline-size: 7rem;
+    padding: 0.25rem 0.75rem;
+    text-align: center;
+    text-decoration: none;
+  }
+
+  a:hover {
+    border-color: var(--on-call);
+    text-decoration: underline;
+  }
+
+  a:focus-visible {
+    outline: 3px solid var(--text);
+    outline-offset: 2px;
+  }
+
+  /* It holds its place, and does not call. */
+  .over,
+  .unseen {
+    border-inline-start-color: var(--line);
+  }
+
+  .over > div,
+  .unseen > div {
+    color: var(--quiet);
+  }
+
+  .over .what {
+    font-weight: 400;
+    text-decoration: line-through;
+  }
+
+  /* It is no call that OpsFloor knows of, so it has no yellow. */
+  .unseen a {
+    background: var(--ground);
+    border-color: var(--quiet);
+    color: var(--text);
+  }
+
+  @media (forced-colors: active) {
+    a {
+      border-color: LinkText;
+    }
+
+    li {
+      border-inline-start-color: Highlight;
+    }
+
+    .over,
+    .unseen {
+      border-inline-start-color: Canvas;
+    }
   }
 </style>
