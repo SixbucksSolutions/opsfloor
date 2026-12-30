@@ -106,10 +106,23 @@ not say which agent it was.
 | **An agent without a link** | It calls with no signature. The light says what is needed, and names no agent |
 
 - **A signature does not run out.** Whether the work still goes on is for the card's lane to say, and an archived card has nobody who works on it.
-- **"Newest" and "after" go by the number `revision` in the board's activity,** and not by the time. It counts comments and moves in one row, and times are in whole seconds. Tried on
-  2026-12-30 with six comments, three in each of two seconds: `localswim comment list` had them in the right order too, the newest first.
 - **`localswim comment list` gives 50 comments unless told otherwise.** The reader MUST go on with `next_cursor` until it has what it looks for, or the list ends.
 - **What is needed is plain text,** and the page MUST show it as such.
+
+### Which comment is the newest
+
+**The number `revision` in the board's activity says it, and the time does not.** Times are in whole seconds, and an agent can post its start and its call within one. Both
+comments of the trial on the laptop have the same `created_at`.
+
+1. **Each comment and each move has an entry in the activity,** with a `revision` that only grows. The `resource_id` of a comment's entry is the comment's `id`. The higher number is the
+   newer one, also between a comment and a move.
+2. **The reader MUST NOT order by `created_at` or by `id`.** To compare comments with each other, it MAY use the order of `localswim comment list` instead, which has the
+   newest first. To say whether a call came after the card left Needs Terry, it MUST use `revision`.
+3. **When a comment has no entry, the reader reads the activity once more,** since the comment can be newer than what it has read. If there is still none, the order is not known. Then the
+   card's title says what is needed, there is no agent to answer, and nobody is known to work on the card. The reader MUST NOT guess, and MUST say so in its log.
+
+**How we know it, tried on 2026-12-30:** we read all 9,229 comments on 27 open boards. Every one had its entry. 38 times, two comments that follow each other on a card had the same
+second, and the list had them in the order of `revision` each time. The `id` was in no order. We have not found this order of the list in localswim's help beyond the words "newest comments".
 
 ## Whose link an agent finds
 
@@ -531,6 +544,216 @@ the card. `needs` and `answer` are `null` while the card is not in Needs Terry.
     ],
     "needs": "Pick a color.",
     "answer": "claude://claude.ai/epitaxy/local_a-1",
+    "works": null
+  }
+]
+```
+
+### Within one second
+
+Here a test gets what localswim gives: comments with their `id` and time, and the activity. `comments` are in no order that means anything, and every time is the same. In
+`activity`, `comment` stands for the `resource_id` of a comment's entry, and `lane` for the role of the lane that the card moves to. The results mean the same as above.
+
+```json
+[
+  {
+    "case": "One agent starts and calls",
+    "comments": [
+      {
+        "id": "1",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "id": "2",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Needs Terry: Pick a name.\nSigned: claude://claude.ai/epitaxy/local_a-1"
+      }
+    ],
+    "activity": [
+      {
+        "revision": 549,
+        "at": "2026-12-30 08:15:25+00:00",
+        "comment": "1"
+      },
+      {
+        "revision": 550,
+        "at": "2026-12-30 08:15:25+00:00",
+        "comment": "2"
+      },
+      {
+        "revision": 551,
+        "at": "2026-12-30 08:15:25+00:00",
+        "lane": "needs_input"
+      }
+    ],
+    "needs": "Pick a name.",
+    "answer": "claude://claude.ai/epitaxy/local_a-1",
+    "works": "claude://claude.ai/epitaxy/local_a-1"
+  },
+  {
+    "case": "Two agents sign: the higher revision counts, and not the higher ID",
+    "comments": [
+      {
+        "id": "9",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "id": "1",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Signed: claude://claude.ai/epitaxy/local_b-2"
+      }
+    ],
+    "activity": [
+      {
+        "revision": 9,
+        "at": "2026-12-30 08:15:25+00:00",
+        "comment": "9"
+      },
+      {
+        "revision": 10,
+        "at": "2026-12-30 08:15:25+00:00",
+        "comment": "1"
+      }
+    ],
+    "needs": null,
+    "answer": null,
+    "works": "claude://claude.ai/epitaxy/local_b-2"
+  },
+  {
+    "case": "Two agents call",
+    "comments": [
+      {
+        "id": "9",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Needs Terry: Pick a name.\nSigned: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "id": "1",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Needs Terry: Pick a color.\nSigned: claude://claude.ai/epitaxy/local_b-2"
+      }
+    ],
+    "activity": [
+      {
+        "revision": 9,
+        "at": "2026-12-30 08:15:25+00:00",
+        "comment": "9"
+      },
+      {
+        "revision": 10,
+        "at": "2026-12-30 08:15:25+00:00",
+        "comment": "1"
+      },
+      {
+        "revision": 11,
+        "at": "2026-12-30 08:15:25+00:00",
+        "lane": "needs_input"
+      }
+    ],
+    "needs": "Pick a color.",
+    "answer": "claude://claude.ai/epitaxy/local_b-2",
+    "works": null
+  },
+  {
+    "case": "A call just before the card leaves Needs Terry: it is answered",
+    "comments": [
+      {
+        "id": "1",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Needs Terry: Pick a name.\nSigned: claude://claude.ai/epitaxy/local_a-1"
+      }
+    ],
+    "activity": [
+      {
+        "revision": 1,
+        "at": "2026-12-30 08:15:25+00:00",
+        "lane": "needs_input"
+      },
+      {
+        "revision": 2,
+        "at": "2026-12-30 08:15:25+00:00",
+        "comment": "1"
+      },
+      {
+        "revision": 3,
+        "at": "2026-12-30 08:15:25+00:00",
+        "lane": "ordinary"
+      },
+      {
+        "revision": 4,
+        "at": "2026-12-30 08:15:25+00:00",
+        "lane": "needs_input"
+      }
+    ],
+    "needs": "title",
+    "answer": null,
+    "works": null
+  },
+  {
+    "case": "A call just after the card left Needs Terry: it counts",
+    "comments": [
+      {
+        "id": "1",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Needs Terry: Pick a name.\nSigned: claude://claude.ai/epitaxy/local_a-1"
+      }
+    ],
+    "activity": [
+      {
+        "revision": 1,
+        "at": "2026-12-30 08:15:25+00:00",
+        "lane": "needs_input"
+      },
+      {
+        "revision": 2,
+        "at": "2026-12-30 08:15:25+00:00",
+        "lane": "ordinary"
+      },
+      {
+        "revision": 3,
+        "at": "2026-12-30 08:15:25+00:00",
+        "comment": "1"
+      },
+      {
+        "revision": 4,
+        "at": "2026-12-30 08:15:25+00:00",
+        "lane": "needs_input"
+      }
+    ],
+    "needs": "Pick a name.",
+    "answer": "claude://claude.ai/epitaxy/local_a-1",
+    "works": null
+  },
+  {
+    "case": "A comment has no entry, also after a second reading",
+    "comments": [
+      {
+        "id": "1",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "id": "2",
+        "created_at": "2026-12-30 08:15:25+00:00",
+        "text": "Needs Terry: Pick a name.\nSigned: claude://claude.ai/epitaxy/local_b-2"
+      }
+    ],
+    "activity": [
+      {
+        "revision": 1,
+        "at": "2026-12-30 08:15:25+00:00",
+        "comment": "1"
+      },
+      {
+        "revision": 2,
+        "at": "2026-12-30 08:15:25+00:00",
+        "lane": "needs_input"
+      }
+    ],
+    "needs": "title",
+    "answer": null,
     "works": null
   }
 ]
