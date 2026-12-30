@@ -154,12 +154,18 @@ Codex runs no hook for these, and OpsFloor does not see them, so the light stays
 
 - **A question from a connected tool,** such as an MCP server that asks you to fill something in, or an app that you have to sign in to again.
 - **A plugin that Codex suggests to install,** and an MCP server that a skill needs and that is missing.
-- **A script that asks for something after it went into the background.**
+- **A script that asks for something while the model does not wait for it.**
 
 **These run no hook either, and OpsFloor sees them all the same,** since the chat's own file names them (tried on Linux on 2026-12-30):
 
 - **Codex asks for more access than its sandbox gives,** such as for a file outside of its folder.
 - **The model asks you a question,** in Plan mode too.
+
+For these two, the light is not always on time (tried on Linux on 2026-12-30):
+
+- **It can stay yellow for nothing after your answer,** when the same script goes on to work. It goes calm when the script gives something back, and the model picks when that is: 20 to 50 seconds in our trials, and it can be longer. After a no, or when nothing is left to do, it goes calm at once.
+- **It can be yellow for nothing before you are asked,** when the script works first. It is on from the script's start.
+- **A second prompt of the same script can come late,** when your first answer took more than about 30 seconds, or longer than the time that the model picked. The light goes calm with your answer, and comes on again after about 2 seconds when the script does nothing else than ask. When it does other work too, the light waits for as long as the model said it would wait, and 2 seconds more: that was 3 to 33 seconds in our trials, and it can be a minute and more. When you answer within that time, it stays calm for all of that prompt.
 
 What the hook cannot say:
 

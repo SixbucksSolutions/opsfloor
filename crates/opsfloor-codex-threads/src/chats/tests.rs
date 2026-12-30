@@ -1153,6 +1153,7 @@ fn asking_for(what: AsksFor, thread: Thread, called_at: i64) -> Thread {
             id: format!("call-{called_at}"),
             asked_at: at(called_at),
             what,
+            sure_after: SignedDuration::ZERO,
         }],
         ..thread
     }
@@ -1350,4 +1351,76 @@ fn a_question_that_codex_refuses_never_flashes() {
     world.until(20_000);
     let seen = &world.seen[&id(LEAD).to_string()];
     assert_eq!(seen.as_slice(), [(1000, Some(WORKS))]);
+}
+
+/// A `wait` for a script that does more than to ask gives back what there is after 11 seconds, and longer only while a person is asked.
+#[test]
+fn a_wait_that_outlasts_its_time_is_a_call_and_one_that_does_not_never_flashes() {
+    let waits = || {
+        let mut thread = asking(chat(vec![turn(100, None)]), 1000);
+        for call in &mut thread.asking {
+            call.sure_after = SignedDuration::from_secs(11);
+        }
+        thread
+    };
+    let mut world = World::new(1000);
+    world.open(LEAD, Some(7));
+    world.write(&waits());
+    // Nobody waits with the first report for that
+    assert!(!world.settle().is_settling);
+    // Its output comes with the end of its time, and the line a moment later
+    world.until(12_400);
+    world.write(&chat(vec![turn(100, None)]));
+    world.until(40_000);
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+
+    let news: [News<'_>; 2] = [&|world| world.open(LEAD, Some(7)), &|world| {
+        world.write(&waits());
+    }];
+    in_every_order(1010, 40, &news, |mut world| {
+        world.until(60_000);
+        assert_eq!(world.does(LEAD), Some(CALLS));
+        let (since, _) = *world.seen[&id(LEAD).to_string()].last().unwrap();
+        assert_eq!(since, 13_000, "{:?}", world.seen);
+        world.write(&chat(vec![turn(100, None)]));
+        assert_eq!(world.does(LEAD), Some(WORKS));
+    });
+}
+
+#[test]
+fn one_review_that_fails_among_others_of_a_script_is_a_call() {
+    // One that passed before it, one that passed after it, and one that still goes on
+    for others in [
+        vec![turn(1006, Some(3000))],
+        vec![turn(6100, Some(7000))],
+        vec![turn(1006, Some(3000)), turn(6100, None)],
+    ] {
+        let mut world = World::new(1000);
+        world.open(LEAD, Some(7));
+        world.open(REVIEWER, Some(7));
+        world.write(&asking(chat(vec![turn(100, None)]), 1000));
+        let mut turns = others;
+        turns.push(failed(3100, 6000));
+        turns.sort_by_key(|turn| turn.began_at);
+        world.until(1010);
+        world.write(&reviewer(LEAD, turns.clone()));
+        world.until(7010);
+        assert_eq!(world.does(LEAD), Some(CALLS), "{turns:?}");
+        world.write(&chat(vec![turn(100, None)]));
+        assert_eq!(world.does(LEAD), Some(WORKS));
+    }
+}
+
+#[test]
+fn a_review_from_before_the_wait_that_is_open_answers_for_it() {
+    let mut world = World::new(31_000);
+    world.open(LEAD, Some(7));
+    world.open(REVIEWER, Some(7));
+    // The script went on without its first call while the reviewer was at work
+    world.write(&reviewer(LEAD, vec![turn(25_000, None)]));
+    world.write(&asking(chat(vec![turn(100, None)]), 31_000));
+    world.until(40_000);
+    world.write(&reviewer(LEAD, vec![turn(25_000, Some(40_000))]));
+    world.until(60_000);
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
 }

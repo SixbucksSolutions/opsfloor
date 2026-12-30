@@ -216,7 +216,7 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 | **A change to files needs a yes** | Yes | An open call | Yes, by the hook | Read |
 | **A call of a connected tool needs a yes** | Yes | An open call | Yes, by the hook | Read |
 | **The model asks for more access,** `request_permissions` | No | An open call that names it | Yes, by the file since `#0091` | Tried |
-| **The same, by a script that runs in the background** | No | An open `wait`, or no open call | **No** | Tried once |
+| **The same, by a script that has given back output and runs on,** such as for its second prompt after a late answer | No | An open `wait` for that script | Yes, by the file since `#0091`, once the model waits for it. Late when the script does more than ask | Tried |
 | **A question that the chat goes on with,** `request_user_input_async` | No | The question, on a line of its own | Yes, by the file | Tried |
 | **A question inside the turn,** `request_user_input`, in Plan mode | No | An open call that names it | Yes, by the file since `#0091` | Tried |
 | **A connected tool asks for something itself** (an elicitation) | No | An open call | **No** | Tried |
@@ -228,9 +228,9 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 
 - **`request_permissions` is switched off as Codex comes** (`request_permissions_tool`, "under development"), and the Codex app had it on Windows on 2026-12-30. So what the app does cannot be told from Codex's defaults.
 - **In Plan mode a model can ask in both ways.** GPT-6 Luna asked with `request_user_input_async` and then slept until the answer, although it was told to use the other one. GPT-5.6 Luna used `request_user_input` by itself (each tried once on 2026-12-30). Outside of Plan mode Codex refuses that one at once.
-- **Most of what OpsFloor does not see could be told by the time, and that is not built.** `exec` and `wait` give back what they have after a time that is known: what the call asks for, else 30 seconds and 10 seconds, and 1 second more from 10 seconds on. Codex holds them back beyond that only while a person is asked (read), and
-  a review does not. So a call that is open for longer would mean that somebody is asked, whatever for, but only after that time, and by a conclusion and not by a signal ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). It would catch these, all concluded and only the first one measured:
-  - **Caught:** a script that asks from the background once the model waits for it, a question of a connected tool, a sign-in, and a plugin.
+- **Most of what OpsFloor does not see could be told by the time.** That is built for one case alone, a `wait` for a script that asks by the name of a tool, where the time only says when to believe it ([the rule](contract.md#a-call-that-asks-by-its-name)). `exec` and `wait` give back what they have after a time that is known: what the call asks for, else 30 seconds and 10 seconds, and 1 second more from 10 seconds on. Codex holds them back beyond that only while a person is asked (read), and
+  a review does not. So a call that is open for longer would mean that somebody is asked, whatever for, but only after that time, and by a conclusion and not by a signal ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). It would catch these, all concluded and none measured:
+  - **Caught:** a question of a connected tool, a sign-in, and a plugin.
   - **Not caught:** a skill's missing server, since no call is open, and a proposal of settings, since Codex holds nothing back for it. For a tool of an app it depends on whether that app tells Codex that it asks.
   - **Nor for a model without scripts,** whose calls give nothing back before they are done.
 

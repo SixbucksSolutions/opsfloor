@@ -19,7 +19,7 @@ use opsfloor_codex::{
     read::{Prompt, Unreadable},
     thread::{
         Asking, Asks as AsksFor, HOOK_SPEAKS_WITHIN, REVIEW_BEGINS_WITHIN, Sort, Thread,
-        access_asked_at, asks_a_person_since, was_reviewed,
+        access_asks_a_person_since, asks_a_person_since, was_reviewed,
     },
 };
 use opsfloor_codex_hook::{Kind, Note};
@@ -216,18 +216,17 @@ impl Sign {
         let own = || reviewers.iter().copied();
         match self {
             Self::Note(note) => asks_a_person_since(id, note.at, own()),
-            Self::Access(at) => asks_a_person_since(id, access_asked_at(id, at, own()), own()),
+            Self::Access(at) => access_asks_a_person_since(id, at, own()),
             Self::Question(at) => Some(at),
         }
     }
 
-    /// Whether Codex's reviewer has answered it.
+    /// Whether Codex's reviewer has answered it for good. A call can still ask for more, so it is never over by that.
     fn was_reviewed(self, id: &str, reviewers: &[&Thread]) -> bool {
         let own = || reviewers.iter().copied();
         match self {
             Self::Note(note) => was_reviewed(id, note.at, own()),
-            Self::Access(at) => was_reviewed(id, access_asked_at(id, at, own()), own()),
-            Self::Question(_) => false,
+            Self::Access(_) | Self::Question(_) => false,
         }
     }
 }
@@ -235,8 +234,10 @@ impl Sign {
 /// What is known of a prompt.
 #[derive(Clone, Copy, Debug)]
 struct Asked {
-    /// When a reviewer has had its time to begin.
+    /// When a reviewer has had its time to begin, and the call has been open for long enough.
     due: Instant,
+    /// How long the call has to be open for that. The first report MUST NOT wait for it.
+    sure_after: SignedDuration,
     /// Whether another look at the files was asked for after that.
     is_checked: bool,
     /// Whether that look is done, and every file was seen. A thread that is opened later MUST NOT take a call back while nobody has read it.
@@ -246,9 +247,10 @@ struct Asked {
 }
 
 impl Asked {
-    fn new(at: Timestamp, now: Now) -> Self {
+    fn new(at: Timestamp, sure_after: SignedDuration, now: Now) -> Self {
         Self {
-            due: due(at, REVIEW_BEGINS_WITHIN, now),
+            due: due(at, sure_after + REVIEW_BEGINS_WITHIN, now),
+            sure_after,
             is_checked: false,
             is_settled: false,
             is_reviewed: false,
@@ -579,7 +581,7 @@ impl Chats {
                         if let Some(chat) = self.chats.get_mut(&thread) {
                             chat.want(now.instant);
                         }
-                        Asked::new(note.at, now)
+                        Asked::new(note.at, SignedDuration::ZERO, now)
                     });
                     asked.entry(thread).or_default().insert(sign, known);
                 }
@@ -651,13 +653,14 @@ impl Chats {
                     chat.hook_due = Some((turn.id.clone(), due));
                 }
                 let calls = thread.iter().flat_map(|thread| &thread.asking);
-                let calls: BTreeMap<Sign, Timestamp> = calls
-                    .map(|call| (Sign::of_a_call(call), call.asked_at))
-                    .collect();
+                let calls: BTreeMap<Sign, &Asking> =
+                    calls.map(|call| (Sign::of_a_call(call), call)).collect();
                 let asked = self.asked.entry(done.thread.clone()).or_default();
                 asked.retain(|sign, _| matches!(sign, Sign::Note(_)) || calls.contains_key(sign));
-                for (sign, at) in calls {
-                    asked.entry(sign).or_insert_with(|| Asked::new(at, now));
+                for (sign, call) in calls {
+                    asked
+                        .entry(sign)
+                        .or_insert_with(|| Asked::new(call.asked_at, call.sure_after, now));
                 }
                 chat.known = thread;
                 chat.is_broken_off = false;
@@ -879,7 +882,7 @@ impl Chats {
                 continue;
             };
             if !alarm.is_past(asked.due) {
-                is_open = true;
+                is_open |= asked.sure_after.is_zero();
                 continue;
             }
             let is_sure =

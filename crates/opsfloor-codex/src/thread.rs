@@ -78,8 +78,8 @@ pub struct Question {
     pub asked_at: Timestamp,
 }
 
-/// A call that asks a person by its name and has no output yet. While a person is asked, Codex holds that output back (tried on 2026-12-30 with 0.180.0
-/// on Linux), so the thread waits. No hook runs for it.
+/// A call that asks a person by its name and has no output yet, or a `wait` for a script that does. While a person is asked, Codex holds that output
+/// back (tried on 2026-12-30 with 0.180.0 on Linux), so the thread waits. No hook runs for it.
 ///
 /// That is a fixed name in the code of the call, and no reading of the chat (docs/adr/0004).
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -90,6 +90,9 @@ pub struct Asking {
     pub asked_at: Timestamp,
     /// What it asks for.
     pub what: Asks,
+    /// How long it has to be open before it is sure that a person is asked. It is zero for a call that can hardly be open for another reason. A `wait` for a
+    /// script that does other things too gives back what there is after a time of its own, and is held back for longer only while a person is asked.
+    pub sure_after: SignedDuration,
 }
 
 /// What a call can ask for by its name.
@@ -334,19 +337,26 @@ pub fn asks_a_person_since<'threads>(
     Some(since)
 }
 
-/// When a call for more access asked, one of [`Thread::asking`], for [`asks_a_person_since`] and [`was_reviewed`]. The script around it can do other things first, so when a
-/// review began later than the call, it is when the first of those did. `called_at` is the time of the call.
+/// Since when a person has to answer a call for more access that is open since `called_at`, one of [`Thread::asking`]. `None` while Codex's reviewer
+/// answers it. As [`asks_a_person_since`], and for a script, which can do other things before it asks, and ask several times: every review counts that
+/// began while the call is open, and one that [failed for good](Failure::ForGood) is enough. Nothing on file says which prompt a review was for.
 #[must_use]
-pub fn access_asked_at<'threads>(
+pub fn access_asks_a_person_since<'threads>(
     asking: &str,
     called_at: Timestamp,
     threads: impl IntoIterator<Item = &'threads Thread>,
-) -> Timestamp {
-    reviews(asking, threads)
-        .map(|turn| turn.began_at)
-        .filter(|began_at| *began_at >= called_at)
-        .min()
-        .unwrap_or(called_at)
+) -> Option<Timestamp> {
+    let turns: Vec<&Turn> = reviews(asking, threads).collect();
+    let mut during = turns
+        .iter()
+        .filter(|turn| turn.began_at >= called_at || is_about(turn, called_at))
+        .peekable();
+    if during.peek().is_none() {
+        return Some(called_at);
+    }
+    during
+        .filter_map(|turn| failed_for_good_at(turn, &turns))
+        .max()
 }
 
 /// Whether the reviewer has answered what the thread `asking` asked at this moment. Then [`asks_a_person_since`] stays `None`, whatever comes later,

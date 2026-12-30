@@ -19,7 +19,7 @@ from all that is known.
 |---|---|
 | **Is there an agent?** | Its thread is open, and its file's first line is whole. A subagent has to be in a turn too, or to ask something |
 | **Does it call for permission?** | The hook noted a prompt, the thread's turn is still open, the file says no answer, and no turn of Codex's reviewer answers it, one that failed not counted. Then, one second after the note, the files are read once more. If nobody has taken the prompt by then, it is a call |
-| **Does it ask by the name of a call?** | An open call asks for more access, or a question on which the turn waits. The file alone tells that, and no hook runs for it. The rest is as for a noted prompt, apart from a question, which no reviewer answers |
+| **Does it ask by the name of a call?** | An open call asks for more access, or a question on which the turn waits. The file alone tells that, and no hook runs for it. A `wait` for a script that does so counts too, and when the script does more than ask, only once it is open for longer than its own time. The rest is as for a noted prompt, apart from two things: no reviewer answers a question, and one review that failed is enough for a call, since a script can ask several times |
 | **Was it opened again?** | Turns from before that are over: by the closing and opening that we saw, and by the start of the program that has it open. A thread that was made while we watched and never closed keeps all of its turns, however late the news of its opening comes |
 | **Would a prompt be missed?** | Its hook has not spoken 5 seconds after the last turn that a person started. Or the hook's notes cannot be read |
 

@@ -10,7 +10,7 @@ use serde::{
     de::{Error, IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
 
-use super::script;
+use super::script::{self, Uses};
 use crate::thread::Failure;
 
 /// How many characters of a title are kept.
@@ -88,9 +88,13 @@ pub(super) struct Payload {
     pub(super) name: Option<String>,
     #[serde(deserialize_with = "loose")]
     pub(super) namespace: Option<String>,
-    /// The script of an `exec`, or what another tool was given.
+    /// The script of an `exec`.
     #[serde(deserialize_with = "loose")]
-    pub(super) input: Script,
+    pub(super) input: Uses,
+    #[serde(deserialize_with = "loose")]
+    pub(super) arguments: Waits,
+    #[serde(deserialize_with = "loose")]
+    pub(super) output: Running,
 
     /// What is finished, in a thread of today.
     #[serde(deserialize_with = "loose")]
@@ -192,12 +196,24 @@ pub(super) struct Spawn {
     pub(super) agent_path: Option<String>,
 }
 
-/// What the script of a call does. Its text is not kept.
-#[derive(Clone, Copy, Default)]
-pub(super) struct Script {
-    pub(super) asks_for_access: bool,
-    pub(super) asks_a_question: bool,
+/// What a `wait` was given. For every other call it is empty.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Waits {
+    /// The script that it waits for.
+    #[serde(deserialize_with = "loose")]
+    pub(super) cell_id: Option<String>,
+    /// How long it waits.
+    #[serde(deserialize_with = "loose")]
+    pub(super) yield_time_ms: Option<u64>,
 }
+
+/// The cell of a script that still runs, as its output says. The rest of the output is not kept.
+#[derive(Default)]
+pub(super) struct Running(pub(super) Option<String>);
+
+/// What Codex puts in front of that ID (read in its source at 0.180.0, and seen on 2026-12-30).
+const RUNNING: &str = "Script running with cell ID ";
 
 /// When Codex asks for permission.
 #[derive(Clone, Copy, Default)]
@@ -304,6 +320,14 @@ impl Title {
 struct Piece {
     #[serde(deserialize_with = "loose")]
     text: Title,
+}
+
+/// The first piece of an output.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Status {
+    #[serde(deserialize_with = "loose")]
+    text: Running,
 }
 
 /// What a value of any form is worth. Each form that a type does not name is worth nothing.
@@ -435,12 +459,38 @@ impl Loose for Option<bool> {
     }
 }
 
-impl Loose for Script {
+impl Loose for Uses {
     fn text(text: &str) -> Self {
-        Self {
-            asks_for_access: script::calls(text, script::ACCESS),
-            asks_a_question: script::calls(text, script::QUESTION),
+        script::uses(text)
+    }
+}
+
+impl Loose for Waits {
+    /// The arguments of a call are JSON inside of a text.
+    fn text(text: &str) -> Self {
+        if text.contains("cell_id") {
+            serde_json::from_str(text).unwrap_or_default()
+        } else {
+            Self::default()
         }
+    }
+}
+
+impl Loose for Running {
+    fn text(text: &str) -> Self {
+        let id = text.strip_prefix(RUNNING);
+        let id = id.and_then(|rest| rest.lines().next()).map(str::trim_end);
+        Self(id.filter(|id| !id.is_empty()).map(str::to_owned))
+    }
+
+    /// The first piece is Codex's own, and the others are what the script said.
+    fn list<'de, A>(mut list: A) -> Result<Self, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let first = list.next_element::<One<Status>>()?;
+        while list.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(first.map_or_default(|One(status)| status.text))
     }
 }
 
@@ -630,6 +680,7 @@ object!(
     Item,
     Spawn,
     Piece,
+    Status,
     Granular,
     Connection
 );
