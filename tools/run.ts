@@ -1,12 +1,23 @@
 // Starts other programs. Nothing here goes through a shell, so a name with a space or a quote in it is safe, and Windows
 // needs no `.cmd` file.
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import process from "node:process";
 
 /** The folder of the repository, or of the worktree that this file is in. */
 export const root = path.dirname(import.meta.dirname);
+
+/** What to say when another version of Node runs this than the team's and GitHub's. Mostly it works, so it is no failure. */
+export function nodeNotice(
+  has = process.versions.node,
+  wanted = readFileSync(path.join(root, ".node-version"), "utf8").trim(),
+): string | undefined {
+  return has === wanted
+    ? undefined
+    : `Node ${has} runs this, and the team's version is ${wanted} (.node-version). A result can differ from GitHub's.`;
+}
 
 /** Windows takes a command of 32,767 characters. */
 const longestCommand = 24_000;

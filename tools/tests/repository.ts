@@ -44,6 +44,8 @@ const environment: Readonly<Record<string, string>> = {
 
 export class Repository {
   readonly folder: string;
+  /** What each commit here said, for a test that fails. */
+  readonly said: string[] = [];
   readonly #place: string;
   readonly #env: Readonly<Record<string, string>>;
 
@@ -132,6 +134,7 @@ export class Repository {
       "Test",
       ...words,
     ]);
+    this.said.push(output);
     if (status !== 0) {
       throw new Error(`The commit failed: ${output}`);
     }

@@ -16,7 +16,7 @@ import { type Answer, type Check, checks } from "./checks.ts";
 import { everyFile, type File } from "./files.ts";
 import { type Formatter, formatText, formatters } from "./format.ts";
 import { allTools, install } from "./install.ts";
-import { each, root } from "./run.ts";
+import { each, nodeNotice, root } from "./run.ts";
 
 interface Verdict {
   readonly name: string;
@@ -192,6 +192,10 @@ async function main(words: readonly string[]): Promise<number> {
     descriptions.map(([name]) => name),
     words,
   );
+  const notice = nodeNotice();
+  if (notice !== undefined) {
+    console.log(notice);
+  }
   const installed = await install(allTools);
   if (installed.length > 0) {
     console.log(

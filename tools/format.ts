@@ -162,5 +162,12 @@ export async function formatText(
     return text;
   }
   // A program in Python writes the line ends of Windows there, whatever it has read.
-  return withLineFeeds(await formatter.format(name, withLineFeeds(text)));
+  const formatted = withLineFeeds(
+    await formatter.format(name, withLineFeeds(text)),
+  );
+  // A formatter that ends early and still reports success MUST NOT empty a file.
+  if (formatted.length === 0 && text.toString().trim() !== "") {
+    throw new NotFormattedError(`${formatter.check} gave nothing back`);
+  }
+  return formatted;
 }

@@ -1,8 +1,10 @@
-import { render } from "svelte/server";
+import { flushSync, mount, unmount } from "svelte";
 import { expect, test } from "vitest";
 import App from "./App.svelte";
 
-test("The placeholder renders", () => {
-  const page = render(App);
-  expect(page.body).toContain("<h1>OpsFloor</h1>");
+test("The placeholder renders", async () => {
+  const page = mount(App, { target: document.body });
+  flushSync();
+  expect(document.querySelector("h1")?.textContent).toBe("OpsFloor");
+  await unmount(page);
 });

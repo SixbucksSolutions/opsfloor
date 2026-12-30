@@ -11,7 +11,7 @@ import { uncheckedLanguages } from "../checks.ts";
 import { isRecording, languageOf } from "../files.ts";
 import { formatText } from "../format.ts";
 import { generated, outdated } from "../generate.ts";
-import { parts, run } from "../run.ts";
+import { nodeNotice, parts, run } from "../run.ts";
 
 const nothing = (): Uint8Array => new Uint8Array();
 const text = (words: string) => (): Uint8Array => Buffer.from(words);
@@ -141,6 +141,19 @@ describe("A format", () => {
   });
 });
 
+it("Never empties a file when a formatter gives nothing back", async () => {
+  const silent = {
+    check: "silent",
+    tools: "node",
+    languages: ["typescript"],
+    format: async (): Promise<Buffer> => Buffer.alloc(0),
+  } as const;
+  await assert.rejects(
+    formatText(silent, "a.ts", Buffer.from("a;\n")),
+    /silent gave nothing back/u,
+  );
+});
+
 describe("The generated files", () => {
   it("Differ when a type does, or when a file is missing", async () => {
     const [before, after] = await Promise.all([
@@ -168,4 +181,12 @@ describe("The generated files", () => {
       rmSync(folder, { recursive: true, force: true });
     }
   });
+});
+
+it("Says when another version of Node runs it than the team's", () => {
+  assert.equal(nodeNotice("26.15.1", "26.15.1"), undefined);
+  assert.match(
+    nodeNotice("26.13.0", "26.15.1") ?? "",
+    /^Node 26\.13\.0 .* 26\.15\.1 /u,
+  );
 });

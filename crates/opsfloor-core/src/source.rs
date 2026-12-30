@@ -228,7 +228,8 @@ pub fn reports() -> (mpsc::Sender<SourceReport>, mpsc::Receiver<SourceReport>) {
     mpsc::channel(REPORTS_IN_FLIGHT)
 }
 
-/// A source at work. It ends with `Ok` when it got [`FloorClosed`], and with an error when it cannot go on.
+/// A source at work. It ends with `Ok` when it got [`FloorClosed`], and with an error when it can never go on: nobody
+/// starts it again.
 pub type Running = Pin<Box<dyn Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send>>;
 
 /// Something that watches one kind of record on one machine.

@@ -20,7 +20,7 @@ own explanation, and `cargo doc --open` shows them.
 
 - **A story SHOULD change only its own place.** A new crate joins the workspace by its folder alone.
 - **A library that a story needs is in the root's `Cargo.toml` already, at an exact version.** Each empty crate names those that its story can be
-  seen to need. The story removes that block, and what it did not use.
+  seen to need. The story removes that block, and what it did not use. That changes `Cargo.lock`, which is committed with it.
 - **An exemption from a rule stands beside the code that it is for,** and not in the root's list.
 - **A change of `opsfloor-core` while others build on it** goes to the architect first.
 
@@ -28,7 +28,8 @@ own explanation, and `cargo doc --open` shows them.
 
 1. **A source reports** what it knows: everything at its start, then each agent that changed or is gone, and a heartbeat at least every 15 seconds.
 2. **The floor keeps** what each source said, makes one agent of it, and says what is different now.
-3. **The API owns the floor.** It hands in the reports, and sends each event to every open page.
+3. **The API owns the floor.** The program makes the sources and gives them to `opsfloor_api::start(sources: Vec<Box<dyn Source>>) -> axum::Router`.
+   The API runs them, hands in their reports, and sends each event to every open page.
 4. **The page gets everything first,** on each connection, and then each change. So a page that comes back needs nothing from before.
 
 ## Two sources, one agent
@@ -59,6 +60,8 @@ A Claude session is seen by two sources, and each field has one owner:
   source of its title hangs. Its number of commands turns `null`, since an old count would be a guess. An old title stays.
 - **A machine says whether all of its sources report.** Without that, an empty list would look calm while nobody is watching.
 - **A source that starts again reports everything first.** Who is not in it has ended meanwhile.
+- **Nobody starts a source again that has ended with an error.** So a source SHOULD try again by itself, and SHOULD end only when it can never go
+  on. The API MUST log the error. The source's agents turn `unknown` after the 45 seconds, as with any silence.
 - **Time is measured with a clock that nobody can set.** The one that people read is only shown.
 
 ## The fake source
@@ -68,9 +71,11 @@ A Claude session is seen by two sources, and each field has one owner:
 - **`FakeSource::scripted`** does a list of steps, and **`FakeSource::directed`** does what a test tells it: report, wait, go silent.
 - **`story()`** is one story told by two sources, always the same. It has two labs, a subagent, an agent that waits, one that comes and leaves,
   HTML in a title, and a source that goes silent. Its table of moments is in the code.
-- **`record()`** runs any sources with a clock that takes no time, and gives every event that a page would have got. A test of a real source can
-  use it too.
+- **`record()`** runs any sources with a clock that takes no time, and gives every event that a page would have got. A test of a real source MAY
+  use it for what the source finds at its start. A test of a change that the system reports, such as a file that is written, MUST use the real
+  clock and a `Floor` instead: the clock of `record()` jumps ahead while the notice is still on its way.
 - **`web/src/api/fake-events.ts`** is that story as the page gets it, each event with its moment. So the page can be built before the API is there.
+  Its only `snapshot` is the empty one at the start, and nobody in it waits for an `answer`. The page's story makes those two for its own tests.
 
 ## Generated files
 

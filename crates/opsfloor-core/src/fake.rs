@@ -255,7 +255,10 @@ pub struct Recorded {
 /// Runs sources together for a while, and gives every event that a client connected from the start would have got.
 ///
 /// It MUST run under Tokio's paused clock, on a runtime with one thread. The time that people see begins at `start`, so that the
-/// answer is always the same. A test of a real source can use this too, with [`FakeSource`]s beside it or without.
+/// answer is always the same.
+///
+/// A test of a real source MAY use this for what the source finds at its start. A test of a change that the system reports, such as
+/// a file that is written, MUST use the real clock and a [`Floor`]: the paused clock jumps ahead while the notice is on its way.
 ///
 /// # Panics
 ///

@@ -35,6 +35,8 @@
     // Each asks for the opposite of another rule, or of what our tools need.
     "import/no-named-export": "off", // Against `no-default-export`.
     "import/prefer-default-export": "off", // The same.
+    // `promise-function-async` wants the word `async`, and this one then an `await`, so a stand-in in a test could not be written.
+    "typescript/require-await": "off",
     "typescript/explicit-member-accessibility": [
       "error",
       { "accessibility": "no-public" },
@@ -43,7 +45,7 @@
     "vitest/prefer-lowercase-title": "off", // A line that a person reads starts with a capital (AGENTS.md).
     "vitest/require-hook": "off", // It takes every file for a test.
     "eslint/capitalized-comments": "off", // Many begin with the name of a program, such as npm.
-    "eslint/require-await": "off", // `typescript/require-await` knows the types, and asks for less.
+    "eslint/require-await": "off", // For the same reason as `typescript/require-await`.
     "eslint/default-case": "off", // `switch-exhaustiveness-check` knows which cases there are.
     "eslint/init-declarations": "off", // TypeScript finds a variable that is read before it has a value.
     "unicorn/no-null": "off", // The API says `null` for what is not known.
@@ -126,6 +128,11 @@
       // Vite and ESLint take their settings from what the file exports by default.
       "files": ["**/*.config.*"],
       "rules": { "import/no-default-export": "off" },
+    },
+    {
+      // It is meant for the files that Node reads. Here it finds only Svelte's `flushSync`, which a test of the page needs.
+      "files": ["web/src/**"],
+      "rules": { "node/no-sync": "off" },
     },
   ],
 }

@@ -3,12 +3,16 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { allTools, install } from "./install.ts";
-import { need, root } from "./run.ts";
+import { need, nodeNotice, root } from "./run.ts";
 
 /** #0052 owns it. It installs the language servers, which agents use (ADR 0011). */
 const languageServers = ".claude/skills/language-servers/install.py";
 
 async function main(): Promise<void> {
+  const notice = nodeNotice();
+  if (notice !== undefined) {
+    console.log(notice);
+  }
   const installed = await install(allTools);
   console.log(
     installed.length === 0

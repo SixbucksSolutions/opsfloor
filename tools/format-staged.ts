@@ -2,18 +2,24 @@
 //
 // It works on what Git is about to commit and not on the files on disk, so a half staged file keeps its other changes to itself.
 // A file on disk is written anew only when it was the same as what is staged. When a file cannot be formatted, it is committed as
-// it is, and that is said.
+// it is, and when it cannot be written to the disk, only the commit has the format. Both are said.
 import path from "node:path";
 import process from "node:process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { isFile, isRecording, languageOf } from "./files.ts";
 import { type Formatter, formatText, formatterOf } from "./format.ts";
 import { install } from "./install.ts";
-import { each, need, parts, run } from "./run.ts";
+import { each, need, parts, type Result, run } from "./run.ts";
 
 interface Staged {
   readonly mode: string;
   readonly blob: string;
   readonly name: string;
+}
+
+interface Change {
+  readonly before: Staged;
+  readonly after: Staged;
 }
 
 interface Work extends Staged {
@@ -62,23 +68,93 @@ async function staged(): Promise<Staged[]> {
   return found;
 }
 
-/** Which of these are on disk just as they are staged. Git compares them, so another end of line is no difference. */
-async function sameOnDisk(files: readonly Staged[]): Promise<Set<string>> {
-  const present = files.filter(({ name }) => isFile(name));
-  const same = new Set<string>();
-  for (const part of parts(present.map(({ name }) => name))) {
-    const blobs = (await need("git", ["hash-object", "--", ...part]))
-      .toString()
-      .split("\n");
-    for (const [index, name] of part.entries()) {
-      if (
-        present.some((file) => file.name === name && file.blob === blobs[index])
-      ) {
-        same.add(name);
+/** Git makes the blobs, so another end of line is no difference. */
+async function hash(...files: readonly string[]): Promise<Result> {
+  return run("git", ["hash-object", "--", ...files]);
+}
+
+/** The blob that each file on disk would be, or why it cannot be read. A file that is not there is left out. */
+async function readDisk(
+  names: readonly string[],
+): Promise<Map<string, { blob?: string; reason?: string }>> {
+  const found = new Map<string, { blob?: string; reason?: string }>();
+  for (const part of parts(names.filter((name) => isFile(name)))) {
+    const together = await hash(...part);
+    const blobs = together.stdout.toString().split("\n");
+    await each([...part.entries()], async ([index, name]) => {
+      // One file that cannot be read stops Git, so then each is read by itself.
+      const alone = together.status === 0 ? undefined : await hash(name);
+      if (alone === undefined) {
+        found.set(name, { blob: blobs[index] ?? "" });
+      } else if (alone.status === 0) {
+        found.set(name, { blob: alone.stdout.toString().trim() });
+      } else {
+        found.set(name, { reason: firstLine(alone.output) });
+      }
+    });
+  }
+  return found;
+}
+
+/** How long to wait before each try to write to the disk, in milliseconds. */
+const pauses = [0, 100, 200, 400, 800];
+
+/**
+ * Writes what is staged now to each file on disk that was the same as what was staged before. Gives the files that are not
+ * written, and why. On Windows another program, such as a virus scanner, can hold a new file for a moment, so it tries again.
+ */
+async function writeDisk(
+  changed: readonly Change[],
+): Promise<Map<string, string>> {
+  let left = changed;
+  let refused = "";
+  const skipped = new Map<string, string>();
+  for (const pause of pauses) {
+    await sleep(pause);
+    const disk = await readDisk(left.map(({ before }) => before.name));
+    const same: Change[] = [];
+    const unread: Change[] = [];
+    for (const change of left) {
+      const { name } = change.before;
+      const { blob, reason } = disk.get(name) ?? {};
+      if (reason !== undefined) {
+        unread.push(change);
+        skipped.set(name, `could not be read: ${reason}`);
+      } else if (blob === change.before.blob) {
+        same.push(change);
+      } else if (blob === change.after.blob) {
+        skipped.delete(name);
+      } else {
+        skipped.set(name, "differs");
       }
     }
+    if (same.length > 0) {
+      // Git writes them, with the ends of line that .gitattributes asks for and the right to run that each one has.
+      const { output, status } = await run(
+        "git",
+        ["checkout-index", "--force", "--index", "-z", "--stdin"],
+        {
+          input: Buffer.from(
+            same.map(({ before }) => `${before.name}\0`).join(""),
+          ),
+        },
+      );
+      refused = status === 0 ? "" : firstLine(output);
+      for (const { before } of same) {
+        if (status === 0) {
+          skipped.delete(before.name);
+        } else {
+          skipped.set(before.name, `could not be written: ${refused}`);
+        }
+      }
+    }
+    // After a refusal the next round finds out which of them were written all the same.
+    left = refused === "" ? unread : [...unread, ...same];
+    if (left.length === 0) {
+      break;
+    }
   }
-  return same;
+  return skipped;
 }
 
 /** Puts new blobs into an index of Git. */
@@ -190,23 +266,22 @@ async function main(): Promise<void> {
   }
   const before = changed.map((change) => change.before);
   const after = changed.map((change) => change.after);
-  const same = await sameOnDisk(before);
+  // The commit first: whatever happens on disk, what is committed has the team's format.
   await stage(after);
-  if (same.size > 0) {
-    // Git writes them, with the ends of line that .gitattributes asks for and the right to run that each one has.
-    const input = Buffer.from([...same].map((name) => `${name}\0`).join(""));
-    await need(
-      "git",
-      ["checkout-index", "--force", "--index", "-z", "--stdin"],
-      { input },
-    );
-  }
   await stageInLocked(before, after);
+  const skipped = await writeDisk(changed);
   for (const { name } of after) {
+    const reason = skipped.get(name);
     say(
-      `Formatted: ${name}${same.has(name) ? "" : " (what is staged alone, since the file on disk differs)"}`,
+      `Formatted: ${name}${reason === undefined ? "" : ` (what is staged alone, since the file on disk ${reason})`}`,
     );
   }
 }
 
-await main();
+try {
+  await main();
+} catch (error) {
+  // The hook adds that the commit goes on.
+  say(`Stopped: ${firstLine(error)}`);
+  process.exitCode = 1;
+}

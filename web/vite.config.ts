@@ -7,6 +7,11 @@ const port = process.env["OPSFLOOR_API_PORT"] ?? "8822";
 
 export default defineConfig({
   plugins: [svelte()],
+  // The tests run the page as a browser does, with its effects. Without the condition they would get Svelte for a server.
+  test: { environment: "happy-dom" },
+  ...(process.env["VITEST"] === undefined
+    ? {}
+    : { resolve: { conditions: ["browser"] } }),
   server: {
     host: "127.0.0.1",
     proxy: { "/api": { target: `http://127.0.0.1:${port}` } },

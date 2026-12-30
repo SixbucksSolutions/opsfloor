@@ -1,5 +1,7 @@
 // The pre-commit hook, in throwaway repositories: what is committed, what is left on disk, and what it says.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, mkdirSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -15,9 +17,53 @@ async function within(
   const repository = await Repository.create();
   try {
     await work(repository);
+  } catch (error) {
+    // The reason is most often in what the hook said.
+    throw new Error(
+      `${error instanceof Error ? error.message : String(error)}\nThe hook said: ${repository.said.join("---\n") || "Nothing"}`,
+      { cause: error },
+    );
   } finally {
     repository.remove();
   }
+}
+
+/** One comparison of the commit and the disk, so that a failure shows which of the two is wrong, and for which file. */
+async function assertBoth(
+  repository: Repository,
+  name: string,
+  wanted: string,
+): Promise<void> {
+  assert.deepEqual(
+    {
+      name,
+      committed: await repository.committed(name),
+      onDisk: repository.read(name),
+    },
+    { name, committed: wanted, onDisk: wanted },
+  );
+}
+
+/** Keeps a file from being replaced, as a virus scanner does on Windows. Gives what lets it go. */
+async function hold(file: string): Promise<() => void> {
+  if (process.platform !== "win32") {
+    const folder = path.dirname(file);
+    chmodSync(folder, 0o555);
+    return () => {
+      chmodSync(folder, 0o755);
+    };
+  }
+  const script =
+    "$f = [IO.File]::Open($env:HELD, 'Open', 'Read', 'Read'); 'Held'; [Console]::In.ReadLine(); $f.Close()";
+  const holder = spawn(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", script],
+    { env: { ...process.env, HELD: file }, windowsHide: true },
+  );
+  await once(holder.stdout, "data");
+  return () => {
+    holder.stdin.end("\n");
+  };
 }
 
 describe("The hook", { concurrency: true }, () => {
@@ -45,8 +91,7 @@ describe("The hook", { concurrency: true }, () => {
       await repository.git("add", "--all");
       const said = await repository.commit();
       for (const [name, , wanted] of texts) {
-        assert.equal(await repository.committed(name), wanted);
-        assert.equal(repository.read(name), wanted);
+        await assertBoth(repository, name, wanted);
         assert.match(said, new RegExp(`^Formatted: ${name}$`, "mu"));
       }
       assert.equal(await repository.status(), "");
@@ -87,6 +132,47 @@ describe("The hook", { concurrency: true }, () => {
     });
   });
 
+  it("Formats the commit when a file on disk is held, and says so", async () => {
+    await within(async (repository) => {
+      repository.write("held/a.ts", bad);
+      repository.write("free.ts", bad);
+      await repository.git("add", "--all");
+      const release = await hold(path.join(repository.folder, "held/a.ts"));
+      try {
+        const said = await repository.commit("held/a.ts");
+        assert.equal(await repository.committed("held/a.ts"), good);
+        assert.equal(repository.read("held/a.ts"), bad);
+        assert.match(
+          said,
+          /^Formatted: held\/a\.ts \(.* could not be written: /mu,
+        );
+        // The new text is not left behind as a staged change.
+        assert.equal(await repository.status(), "A  free.ts\n M held/a.ts\n");
+      } finally {
+        release();
+      }
+    });
+  });
+
+  it("Waits for a file that is held for a moment", async () => {
+    await within(async (repository) => {
+      repository.write("held/a.ts", bad);
+      repository.write("free.ts", bad);
+      await repository.git("add", "--all");
+      const release = await hold(path.join(repository.folder, "held/a.ts"));
+      const letGo = setTimeout(release, 700);
+      try {
+        await repository.commit();
+      } finally {
+        clearTimeout(letGo);
+        release();
+      }
+      await assertBoth(repository, "held/a.ts", good);
+      await assertBoth(repository, "free.ts", good);
+      assert.equal(await repository.status(), "");
+    });
+  });
+
   it("Takes names with spaces, quotes and other letters", async () => {
     await within(async (repository) => {
       const names = ["a file.ts", "it's.ts", "größe/日本.ts", "-n.ts"];
@@ -96,8 +182,7 @@ describe("The hook", { concurrency: true }, () => {
       await repository.git("add", "--all");
       await repository.commit();
       for (const name of names) {
-        assert.equal(await repository.committed(name), good);
-        assert.equal(repository.read(name), good);
+        await assertBoth(repository, name, good);
       }
       assert.equal(await repository.status(), "");
     });
@@ -175,8 +260,7 @@ describe("The hook", { concurrency: true }, () => {
       other.write("a.ts", bad);
       await other.git("add", "a.ts");
       await other.commit();
-      assert.equal(await other.committed("a.ts"), good);
-      assert.equal(other.read("a.ts"), good);
+      await assertBoth(other, "a.ts", good);
       assert.equal(await other.status(), "");
       assert.equal(await repository.status(), "");
     });
