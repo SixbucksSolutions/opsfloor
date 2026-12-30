@@ -750,7 +750,7 @@ describe("The page in a browser", () => {
   it.for([400, 1600])(
     "A text of 3000 letters makes no row higher, at %i pixels",
     async (width) => {
-      const endless = "a".repeat(3000);
+      const endless = `${"rope ".repeat(300)}${"a".repeat(1500)}`;
       const { page } = await open({
         viewport: { width, height: 900 },
         floor: all([
@@ -762,6 +762,13 @@ describe("The page in a browser", () => {
       await row(page, "placed").waitFor();
       const rows = await layout(page);
       expect(new Set(rows.map(({ height }) => height)).size).toBe(1);
+      // Nor does a text run over the row below.
+      const spilled = await page
+        .locator("[data-agent]")
+        .evaluateAll((found) =>
+          found.filter((one) => one.scrollHeight > one.clientHeight),
+        );
+      expect(spilled).toHaveLength(0);
       const tooltip = row(page, "titled").locator(".title");
       await expect(tooltip.getAttribute("title")).resolves.toBe(endless);
     },
