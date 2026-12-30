@@ -39,6 +39,13 @@ pub(crate) fn of_claude() -> Result<PathBuf, NoFolder> {
         .ok_or(NoFolder("home folder"))
 }
 
+/// Where Codex writes, which the command `codex` finds in the same way.
+pub(crate) fn of_codex() -> Result<PathBuf, NoFolder> {
+    named("CODEX_HOME")
+        .or_else(|| Some(env::home_dir()?.join(".codex")))
+        .ok_or(NoFolder("home folder"))
+}
+
 /// A folder that the environment names. An empty name is none.
 fn named(variable: &str) -> Option<PathBuf> {
     env::var_os(variable)
