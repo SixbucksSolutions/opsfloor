@@ -54,6 +54,10 @@ their messages, resumes one by ID and streams the answer.
 - A session that was stopped at a permission prompt had the status `waiting`, for `permission prompt`. One that had asked a question waited for
   `input needed`. Both were throwaway sessions. Prompts in the Claude app show up in the same way: see the table below.
 - The fields and the status values are [documented](https://code.claude.com/docs/en/agent-view). Subagents are not in the list.
+- A chat that was killed leaves its status file behind, and is not in the list, also when its process number belongs to another program by now, a
+  second Claude included. Tried on 2026-12-29 on Windows with Claude Code 2.1.358, in a folder of its own with made-up files whose `procStart` was an hour
+  off (`#0006`). On Linux only the plain case was tried.
+- After `/clear`, the same process goes on with a new session ID. Tried on 2026-12-29 on Linux (`#0006`).
 
 **The same status can be pushed, tried:** Claude Code keeps a small file for each running session in `~/.claude/sessions`. A program that
 watched the folder saw the change to `waiting` 0.02 seconds after Claude asked, by the first test. What that counted from is not on record. In `#0002`
@@ -63,6 +67,10 @@ it was 0.02 seconds from the moment that Claude Code set the status, and 0.11 to
 
 **Whose subscription, read:** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) tell people who build products
 on the SDK to use API keys. They do not say whether a page that one person builds for himself is a product.
+
+**What a session of the app starts on Windows sees another `AppData\Local`, tried on 2026-12-29 (`#0050`).** A new folder right in it really lay in
+`AppData\Local\Packages\<the app>\LocalCache\Local`. `AppData\Local\Temp` did not have this. So a program that an agent starts there, and the same one
+started by Terry outside of the app, can have different folders. We expect the same of the app's own terminal, and have not tried it.
 
 ### Can another program see that a chat in the Claude app waits for Terry?
 
@@ -194,6 +202,9 @@ small, and its README says that parts of its Windows support are untested. Read,
   `tsconfig.json`, and the package `@sveltejs/ts-content-mapper`, it found all planted mistakes of type and markup but the two that ESLint
   found.
 - **TypeScript 7 has a language server of its own,** `tsc --lsp --stdio`. It reported the wrong type, and found a definition.
+- **svelte-check 4.8.2 with TypeScript 7 changes an installed file at its first run after an install:** it puts a new
+  `node_modules/svelte/types/index.d.ts` in the place of the old one. Windows refuses that with `EPERM` while another program reads the file, tried on
+  GitHub's Windows machine. So our install lets it do that once, before any check runs.
 - **svelte-language-server 0.19.3** accepts TypeScript 5.9 and 6, and not 7 (read). With 6 in its own folder, it worked on a project with 7.
 - **A pre-push hook that formats** makes Git refuse that push, on Windows too: the commits to send are chosen before the hook runs. A hook that
   commits the new format and lets the push go on sends the old one.

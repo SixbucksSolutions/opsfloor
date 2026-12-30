@@ -59,7 +59,9 @@ A Claude session is seen by two sources, and each field has one owner:
   - Whenever it reads the records anew, after its own start or later, a subagent with no recorded end counts as running only if its files were
     written since the session's present program started.
   - It MUST NOT report a subagent as working while the session has no program.
-- **`opsfloor-claude-sessions` MUST report a session as gone only when its program has ended,** and never because a file is missing or cannot be read
+- **After `/clear`, a background subagent goes on under the new session.** Tried on 2026-12-29 (`#0048`). It leaves the list with the old session, and
+  `opsfloor-claude-details` reports it again under the new one.
+- **`opsfloor-claude-sessions` MUST report a session as gone only when its program has ended or goes on with another session,** as after `/clear`, and never because a file is missing or cannot be read
   for a moment. It MUST NOT leave such a session out of a `Snapshot` either. The floor would forget the session's subagents, and they would stay away
   until the other source has something new to say about them.
 - **A field that no source states is `null`.**
@@ -74,10 +76,14 @@ A Claude session is seen by two sources, and each field has one owner:
 - **A source counts as reporting from its first `Snapshot` on.** What comes before that counts for nothing, a heartbeat too, since nobody knows
   yet what the source has not seen.
 - **A source that starts again reports everything first.** Who is not in it has ended meanwhile.
+- **A source's error MUST NOT hold a title, a folder or any text of a chat,** since the API writes it into the log as it is. The same goes for the text of
+  a panic.
 - **Nobody starts a source again that has ended with an error.** The API MUST log the error, and the source's
   agents turn `unknown` after the 45 seconds, as with any silence.
 - **So a source MUST get over by itself what it can get over,** such as a lost event or a folder that is gone for a moment. It then reads
   everything again and reports a `Snapshot`, which it MAY do at any time. It MUST end only when it cannot go on.
+- **A system that has no file watch left is no reason to end.** The source tries again at least every 15 seconds and sends nothing meanwhile, so that its
+  agents turn `unknown`. It says in the log why, once, and again when it works.
 - **Time is measured with a clock that nobody can set.** The one that people read is only shown.
 - **An agent says since when it waits,** as far as OpsFloor saw it. When its source falls silent and it still waits after that, the first moment
   stays.
@@ -88,8 +94,15 @@ A Claude session is seen by two sources, and each field has one owner:
 
 - **The secret is a cookie that the browser keeps.** It MUST be `HttpOnly` and `SameSite=Strict`. The page's code neither sees it nor sends it: the
   browser adds it to each request, that of an `EventSource` too.
-- **How the browser gets the cookie** is for `#0050` to decide.
+- **The page's address is `http://opsfloor.localhost:8822`,** and the guard takes no other `Host`. A cookie does not depend on the port. So at `127.0.0.1`
+  the browser would hand it to every other local server that Terry opens.
+- **The browser gets the cookie from a file on the laptop** that Terry's user alone can read. OpsFloor opens that file in the browser, and its form
+  sends the secret to `/open`. The secret stays the same when OpsFloor starts again, so an open page and a bookmark go on working.
+- **On Windows, OpsFloor's own folder MUST be in the user's `AppData\Local`,** and not `AppData\Local` itself. The secret's protection rests on that.
+- **The page MUST NOT give an order while it loads,** since a link on another website may open it. An order needs a click.
 - **When a request is refused, the answer is a `Problem`,** as JSON, and says what a person can do.
+- **Two more answers are a `Problem`,** and are not in `openapi.json`: 405 for a method that a path does not have, and 503 when the floor's own loop is
+  over. After a 503, only a new start of OpsFloor helps.
 - **An `EventSource` does not show that answer.** So after a connection that failed, the page MUST ask `GET /api/v1/agents` once to learn why, and then
   say what to do.
 
@@ -128,6 +141,7 @@ A Claude session is seen by two sources, and each field has one owner:
 
 - **`npm run check -- rust`** runs only the checks whose name begins with `rust`, for between two edits. It does not stand for the whole run.
 - **While the page is worked on,** `npm run dev` in `web/` passes on what it asks of `/api` to `127.0.0.1:8822`. `OPSFLOOR_API_PORT` names another port.
+  The guard has no switch for that: Vite's proxy sends the program's own address as `Host`, and Vite itself MUST refuse a stranger's name.
 - **A new kind of file** fails the check until `tools/files.ts` knows it and it has its linter and formatter
   ([ADR 0010](adr/0010-strict-but-sane-linting.md)). What lies in a folder named `recordings` is left as it is.
 - **Tests join by themselves:** those of a crate by `cargo test`, those of the page by the script `test` in `web/package.json`.

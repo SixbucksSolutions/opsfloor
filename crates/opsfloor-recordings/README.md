@@ -59,10 +59,13 @@ subagent's own `.jsonl`.
   the same number. Seen by hand, and in no recording: both systems kept the file for 15 seconds with nobody asking.
 - **On Windows, `claude agents --json` then removes that file,** as `killed` shows. On Linux it only leaves the chat out of its list. Seen by hand: the file
   was still there a minute later.
+  It removes only a file whose process number nobody uses. When another program has the number, the file stays, and only `procStart` gives it away
+  (tried on Windows on 2026-12-29, `#0006`).
 - **A killed chat's commands run on.** Seen by hand, and in no recording: `sleep` was still there 16 seconds after the kill, on both systems.
 - **A status file can be unreadable for a moment,** since it is not documented how it is written. The recorder notes such a moment as `unreadable`. In these
   eight recordings the first version of the recorder passed over one without a word, so they do not show whether there was any.
-- **On Windows, the first write of the status file has no `status`.** It comes about 0.02 s later. On Linux we only saw the file with one.
+- **On Windows, the first write of the status file has no `status`.** It comes about 0.02 s later. On Linux it can be missing too: the recordings all
+  have it, and in a later run two new chats got theirs 0.57 s after the file (`#0006`, tried on 2026-12-29).
 - **The chat's file is late.** Its lines come in bursts: the line that starts a subagent came 0.35 to 1.7 s after the subagent's
   note. For a subagent of a subagent it was 0.1 s on Linux and 0.5 s on Windows, in the file of the one that started it.
 - **The subagent's note seems to be replaced, and not written into.** A second file, `.meta.json.tmp.` and eight characters, is there for some milliseconds. The
