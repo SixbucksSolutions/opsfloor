@@ -23,6 +23,8 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
 
 - **An epic is a sprint, and each sprint ends in a demo.** The epic's card is `MVPSprint01: ` and a description, and its demo is
   `MVPDemo01: ` and three or four words. The demo is Terry's to run, and only his pass ends the sprint.
+- **A card that Terry approves and moves to Completed is passed.** Terry, 2026-12-30: "it was passed when card is approved and marked completed!" An agent
+  MUST NOT ask him for a pass again after that, and MUST NOT move a card to Completed itself.
 - **A story MUST be named `E_MVPSprint01-T01-S01: ` and one to four words.** E is the epic, T the turn and S the story, which counts from
   01 again in each turn. The story's card stands right under the epic's, and a turn has no card, as on agentspace's and Xpired's boards.
 - **All stories of a turn are independent.** Terry, 2026-12-29: "all stories in a turn are by definition independent and can be started
