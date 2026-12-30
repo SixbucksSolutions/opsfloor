@@ -23,8 +23,11 @@ const reviewed =
 /** How long it tries to replace a program that Codex runs right now. A run takes some milliseconds, and 3 seconds when it hangs. */
 const triesFor = 1000;
 
-/** How long OpsFloor's start waits for this when OpsFloor itself is built. Only what hangs gets there. */
-const waitsFor = 10_000;
+/**
+ * How long OpsFloor waits for this when OpsFloor itself is built. A start in which nothing changed never waits. The first build can take longer, and
+ * then goes on beside OpsFloor: it needs 12 seconds of one processor on the development host, and a laptop can be slower (measured on 2026-12-30).
+ */
+const waitsFor = 3000;
 
 export interface Settings {
   readonly repository?: string;
@@ -33,6 +36,8 @@ export interface Settings {
   /** Builds the program, and says where it is. */
   readonly build?: (options: Options) => Promise<string>;
   readonly waitsFor?: number;
+  /** Tells the person. */
+  readonly say?: (line: string) => void;
 }
 
 /** Where the program stands. It is the same place for every version, since Codex ties its trust to it. */
@@ -96,8 +101,13 @@ async function look(
   return { commit };
 }
 
-/** Builds it in the folder of this checkout alone. In one that is shared, Cargo can take what another checkout made for its own. */
+/**
+ * Builds it in a folder that nothing else builds in. Cargo knows a crate by its place in the repository, and not by the checkout. So in a folder that two
+ * checkouts share, it can take what a branch made for the code of main. A person's settings can make them share both of the folders that Cargo has, and
+ * another checkout can be told to build into the `target` of this one. It also has a lock of its own there, so OpsFloor's build never waits for this one.
+ */
 async function buildHook(options: Options): Promise<string> {
+  const folder = path.join(options.cwd ?? root, "target", "for-codex");
   const { output, status, stdout } = await run(
     "cargo",
     [
@@ -108,7 +118,10 @@ async function buildHook(options: Options): Promise<string> {
       cargoName,
       "--message-format=json-render-diagnostics",
       "--target-dir",
-      path.join(options.cwd ?? root, "target"),
+      folder,
+      "--config",
+      // A text in JSON is one in TOML too, with the backslashes of Windows
+      `build.build-dir=${JSON.stringify(folder)}`,
     ],
     options,
   );
@@ -230,32 +243,41 @@ async function isDone(work: Promise<unknown>): Promise<boolean> {
 }
 
 /**
- * Brings the program up to date if it stands at its place, and gives the line to print, if there is one. It never fails, and works while OpsFloor is
- * built, so that a start in which nothing changed takes no longer.
+ * Starts OpsFloor when it is built, and brings the hook's program up to date beside that, if it stands at its place. It says so in one line. Whatever goes
+ * wrong with the hook, OpsFloor starts. A build that takes long goes on while OpsFloor runs, and ends with it at the latest.
  */
-export async function keepHookUpToDate(
-  opsFloor: Promise<unknown>,
+export async function startBesideHook<Ended>(
+  opsFloor: Promise<string>,
+  start: (program: string) => Promise<Ended>,
   settings: Settings = {},
-): Promise<string | undefined> {
+): Promise<Ended> {
+  const { say = console.log, repository = root } = settings;
   const stop = new AbortController();
-  const options = { cwd: settings.repository ?? root, signal: stop.signal };
-  const opsFloorIsBuilt = isDone(opsFloor);
-  const work = async (): Promise<string | undefined> => {
+  const options = { cwd: repository, signal: stop.signal };
+  const work = async (): Promise<void> => {
+    let line: string | undefined;
     try {
-      return await bringUpToDate(opsFloorIsBuilt, options, settings);
+      line = await bringUpToDate(isDone(opsFloor), options, settings);
     } catch (error) {
-      return `${stays}, since something went wrong: ${error instanceof Error ? error.message : String(error)}`;
+      line = `${stays}, since something went wrong: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    if (line !== undefined && !stop.signal.aborted) {
+      say(line);
     }
   };
-  const limit = async (): Promise<string | undefined> => {
-    if (!(await opsFloorIsBuilt)) {
-      return undefined;
-    }
-    await sleep(settings.waitsFor ?? waitsFor, undefined, { ref: false });
-    return `${stays}, since looking after it took too long.`;
-  };
+  const working = work();
   try {
-    return await Promise.race([work(), limit()]);
+    const program = await opsFloor;
+    const isLate = await Promise.race([
+      working,
+      sleep(settings.waitsFor ?? waitsFor, true, { ref: false }),
+    ]);
+    if (isLate === true) {
+      say(
+        "The hook's program for Codex takes longer. OpsFloor starts now, and a line here says later what came of it.",
+      );
+    }
+    return await start(program);
   } finally {
     stop.abort();
   }

@@ -27,7 +27,7 @@ You do this once. After that, `npm start` keeps the program up to date. Each com
 1. **Build the program, and put it in its place:**
 
    ```powershell
-   cargo build --release --locked -p opsfloor-codex-hook; if ($LASTEXITCODE -eq 0) { New-Item -ItemType Directory -Force "$HOME\.opsfloor\bin" | Out-Null; Copy-Item target\release\opsfloor-codex-hook.exe "$HOME\.opsfloor\bin\" }
+   cargo build --release --locked -p opsfloor-codex-hook --target-dir target/for-codex --config "build.build-dir='target/for-codex'"; if ($LASTEXITCODE -eq 0) { New-Item -ItemType Directory -Force "$HOME\.opsfloor\bin" | Out-Null; Copy-Item target\for-codex\release\opsfloor-codex-hook.exe "$HOME\.opsfloor\bin\" }
    ```
 
 2. **Copy the entries for Codex.** This puts the whole file on the clipboard, with the path on your computer, and changes no file:
@@ -42,10 +42,10 @@ You do this once. After that, `npm start` keeps the program up to date. Each com
    notepad "$HOME\.codex\hooks.json"
    ```
 
-4. **Look that the file is whole.** This says `The file is fine`, or what is wrong with it:
+4. **Look that the file is whole.** Codex drops every hook in it for a single comma too many. This says `The file is fine`, or what is wrong with it:
 
    ```powershell
-   if (Get-Content "$HOME\.codex\hooks.json" -Raw | ConvertFrom-Json) { 'The file is fine' }
+   node -e "try { JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')); console.log('The file is fine') } catch (error) { console.log('The file is not fine: ' + error.message) }" "$HOME\.codex\hooks.json"
    ```
 
 5. **Trust it.** In the Codex app, go to Settings, Coding, Hooks. Look that the three hooks with `opsfloor-codex-hook.exe` are there, and trust them. "Trust all" trusts every hook in that list, so read it first. [What your trust covers](#what-your-trust-covers) is below. In
@@ -105,6 +105,7 @@ one from then on without a question to you (tried on Linux on 2026-12-30, in a t
 |---|---|
 | **Nothing about the hook** | The program is up to date, or you have none at its place |
 | **Replaced the hook's program for Codex …** | Codex runs the new one from now on |
+| **The hook's program for Codex takes longer …** | OpsFloor runs already, and the hook's build goes on beside it. One of the two lines around this one follows. If you stop OpsFloor first, the next start goes on with it |
 | **The hook's program for Codex stays as it is, since …** | The old one is there, and works on. The line says why, and OpsFloor starts all the same |
 
 **Any change of the entry loses the trust:** another path, another number of seconds, another word, or another place in its list. So when you put a hook in front of others, or take one out from there, each one behind it loses its
@@ -124,6 +125,8 @@ the Codex app can see another `AppData\Local` than you do.
 - **Nothing in it is uncommitted,** a new file included.
 - **Each of its commits is on `main` on GitHub,** as far as this checkout knows from its last `git pull`. Only what a reviewer has passed gets there. A commit that exists on your computer alone does not count.
 - **It comes from OpsFloor's own GitHub,** and not from a copy of another checkout.
+
+**It builds the program in a folder that nothing else uses,** `target\for-codex`, so what a branch built into a folder that several checkouts share cannot get there. OpsFloor's own build does not wait for it either, and OpsFloor waits 3 seconds at the most.
 
 **It writes nothing in Codex's folder.** The new program is written whole beside the old one, and then takes its name in one step. So Codex finds the old one or the new one, and never a part of one. While Codex runs the old one,
 Windows does not let it go: `npm start` tries for about a second, and otherwise leaves it for the next start.

@@ -390,6 +390,24 @@ fn a_chat_keeps_its_title_when_somebody_goes_back_to_an_earlier_message() {
     assert_eq!(title(&third), "Slower");
 }
 
+/// The stack of a test's thread is as small as that of Tokio's, 2 MB.
+#[test]
+fn a_chat_in_which_somebody_went_back_a_thousand_times_keeps_its_title() {
+    let home = tempfile::tempdir().unwrap();
+    let id = |number: u64| format!("01a2c84f-4b23-7c71-8eec-{number:012x}");
+    let chat = id(0);
+    let lines = [first_line(&chat, 0, None), message(1, "Make the lamp turn")];
+    let mut last = put(&home, 30, &chat, &lines);
+    for number in 1..=1000 {
+        let lines = [
+            first_line(&chat, number + 1, Some((&id(number - 1), number + 1))),
+            message(number + 2, "Again"),
+        ];
+        last = put(&home, 30, &format!("{chat}_{}", id(number)), &lines);
+    }
+    assert_eq!(title(&last), "Make the lamp turn");
+}
+
 #[test]
 fn an_older_file_gives_a_title_only_from_before_the_place_that_somebody_went_back_to() {
     let home = tempfile::tempdir().unwrap();
@@ -404,10 +422,6 @@ fn an_older_file_gives_a_title_only_from_before_the_place_that_somebody_went_bac
     let lines = [first_line(CHAT, 0, None), message(1, "Taken back")];
     put(&home, 30, CHAT, &lines);
     assert_eq!(title(&second(CHAT)), "Slower");
-    // Neither a file that names itself nor one that is made later is an older one
-    assert_eq!(title(&second(SECOND)), "Slower");
-    put(&home, 30, &format!("{CHAT}_{THIRD}"), &lines);
-    assert_eq!(title(&second(THIRD)), "Slower");
 }
 
 #[test]

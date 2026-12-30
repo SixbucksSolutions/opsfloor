@@ -59,6 +59,11 @@ export async function run(
     windowsHide: true,
     ...(signal && { signal }),
   });
+  signal?.addEventListener("abort", () => {
+    // What it started itself can go on for a while, and would hold these open. Nobody here waits for that.
+    child.stdout.destroy();
+    child.stderr.destroy();
+  });
   const all: Buffer[] = [];
   const out: Buffer[] = [];
   child.stdout.on("data", (part: Buffer) => {

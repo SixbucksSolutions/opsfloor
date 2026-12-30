@@ -6,7 +6,7 @@
 import { spawn } from "node:child_process";
 import process from "node:process";
 import { builtProgram } from "./cargo.ts";
-import { keepHookUpToDate } from "./codex-hook.ts";
+import { startBesideHook } from "./codex-hook.ts";
 import { install } from "./install.ts";
 import { buildPage } from "./page.ts";
 import { nodeNotice, root } from "./run.ts";
@@ -75,21 +75,15 @@ async function main(words: readonly string[]): Promise<number> {
   }
   console.log("Building OpsFloor. The first time takes some minutes.");
   await install(["rust", "web"]);
-  const building = build();
-  const [program, aboutHook] = await Promise.all([
-    building,
-    keepHookUpToDate(building),
-  ]);
-  if (aboutHook !== undefined) {
-    console.log(aboutHook);
-  }
-  for (const signal of ["SIGINT", "SIGHUP", "SIGBREAK"] as const) {
-    process.on(signal, () => {
-      // The program got it too, and ends by itself.
-    });
-  }
-  const { status } = await watched(program, words, "inherit");
-  return status;
+  return startBesideHook(build(), async (program) => {
+    for (const signal of ["SIGINT", "SIGHUP", "SIGBREAK"] as const) {
+      process.on(signal, () => {
+        // The program got it too, and ends by itself.
+      });
+    }
+    const { status } = await watched(program, words, "inherit");
+    return status;
+  });
 }
 
 if (import.meta.main) {

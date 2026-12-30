@@ -19,13 +19,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { keepHookUpToDate, placeIn, type Settings } from "../codex-hook.ts";
-import { need, type Options } from "../run.ts";
+import { setTimeout as sleep } from "node:timers/promises";
+import { placeIn, type Settings, startBesideHook } from "../codex-hook.ts";
+import { need, type Options, root, run } from "../run.ts";
 import { Repository } from "./repository.ts";
 
 const isWindows = process.platform === "win32";
 const github = "https://github.com/SixbucksSolutions/opsfloor.git";
-const built = Promise.resolve();
+const built = Promise.resolve("opsfloor");
 
 type Build = NonNullable<Settings["build"]>;
 
@@ -40,7 +41,7 @@ async function powershell(
   folder: string,
   words: string,
 ): Promise<string> {
-  const setUp = `$ErrorActionPreference = 'Stop'; Set-Variable HOME '${folder}' -Force; function Set-Clipboard { param([Parameter(ValueFromPipeline)]$Text) process { $Text } }; function cargo { New-Item -ItemType Directory -Force target\\release | Out-Null; Copy-Item ..\\made.exe target\\release\\opsfloor-codex-hook.exe; $global:LASTEXITCODE = 0 };`;
+  const setUp = `$ErrorActionPreference = 'Stop'; Set-Variable HOME '${folder}' -Force; function Set-Clipboard { param([Parameter(ValueFromPipeline)]$Text) process { $Text } }; function cargo { New-Item -ItemType Directory -Force target\\for-codex\\release | Out-Null; Copy-Item ..\\made.exe target\\for-codex\\release\\opsfloor-codex-hook.exe; Write-Output ($args -join '|'); $global:LASTEXITCODE = 0 };`;
   const output = await need(
     shell,
     ["-NoProfile", "-NonInteractive", "-Command", `${setUp} ${words}`],
@@ -82,19 +83,24 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });
 
-async function start(
-  more: Settings = {},
-  opsFloor: Promise<unknown> = built,
-): Promise<string | undefined> {
-  const said = await keepHookUpToDate(opsFloor, {
+/** Starts, waits for the hook without a limit, and gives the one line that was said about it. */
+async function start(more: Settings = {}): Promise<string | undefined> {
+  const said: string[] = [];
+  const ended = await startBesideHook(built, async (program) => program, {
     repository: repository.folder,
     home,
     build: async () => made,
+    waitsFor: 1_000_000,
+    say: (line) => {
+      said.push(line);
+    },
     ...more,
   });
+  assert.equal(ended, "opsfloor");
+  assert.ok(said.length <= 1, said.join("\n"));
   // A person reads it
-  assert.match(said ?? "Nothing", /^[A-Z][^\n]+$/u);
-  return said;
+  assert.match(said[0] ?? "Nothing", /^[A-Z][^\n]+$/u);
+  return said[0];
 }
 
 /** What stands at the place, and that nothing else is in its folder, nor in the home. */
@@ -260,25 +266,209 @@ describe("OpsFloor's start", () => {
     assertThere("old");
   });
 
-  it("Does not wait for a build that hangs, and stops it", async () => {
+  it("Does not wait for a build that hangs, and ends it with OpsFloor", async () => {
+    const said: string[] = [];
     let stopped: AbortSignal | undefined;
-    const opsFloor = Promise.withResolvers<unknown>();
-    const build = async ({ signal }: Options): Promise<string> => {
+    const isBuilding = Promise.withResolvers<string>();
+    const hangs = async ({ signal }: Options): Promise<string> => {
       stopped = signal;
-      opsFloor.resolve("Built");
-      // It never ends
+      isBuilding.resolve("opsfloor");
       return Promise.withResolvers<string>().promise;
     };
-    const said = await start({ build, waitsFor: 1 }, opsFloor.promise);
-    assert.match(said ?? "", /too long/u);
+    const ended = await startBesideHook(
+      isBuilding.promise,
+      async () => stopped?.aborted,
+      {
+        repository: repository.folder,
+        home,
+        build: hangs,
+        waitsFor: 1,
+        say: (line) => {
+          said.push(line);
+        },
+      },
+    );
+    assert.equal(ended, false);
     assert.equal(stopped?.aborted, true);
+    assert.equal(said.length, 1);
+    assert.match(said[0] ?? "", /takes longer/u);
     assertThere("old");
   });
 
-  it("Changes nothing when OpsFloor itself cannot be built", async () => {
+  it("Does not happen when OpsFloor cannot be built, and nothing changes then", async () => {
     const failed = Promise.reject(new Error("The page could not be built"));
-    assert.equal(await start({}, failed), undefined);
+    await assert.rejects(
+      startBesideHook(failed, async () => assert.fail("It started"), {
+        repository: repository.folder,
+        home,
+        build: async () => made,
+      }),
+      /The page could not be built/u,
+    );
     assertThere("old");
+  });
+});
+
+const setVariable = (name: string, value: string | undefined): void => {
+  if (value === undefined) {
+    // oxlint-disable-next-line typescript/no-dynamic-delete -- An environment variable is taken away in no other way
+    delete process.env[name];
+  } else {
+    process.env[name] = value;
+  }
+};
+
+/** Runs something with these in the environment, and without what the person who runs the test has there for Cargo's folders. */
+async function withFolders<Given>(
+  folders: Readonly<Record<string, string>>,
+  work: () => Promise<Given>,
+): Promise<Given> {
+  const names = ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"];
+  const own = names.map((name) => [name, process.env[name]] as const);
+  for (const name of names) {
+    setVariable(name, folders[name]);
+  }
+  try {
+    return await work();
+  } finally {
+    for (const [name, value] of own) {
+      setVariable(name, value);
+    }
+  }
+}
+
+const saying = (words: string): string =>
+  `fn main() { println!("${words}"); }\n`;
+const crate = (folder: string, name: string, main: string): void => {
+  repository.write(
+    `${folder}/Cargo.toml`,
+    `[package]\nname = "${name}"\nversion = "0.1.0"\nedition = "2024"\n`,
+  );
+  repository.write(`${folder}/src/main.rs`, main);
+};
+const reviewedNow = async (): Promise<void> => {
+  await need("cargo", ["generate-lockfile", "--offline"], {
+    cwd: repository.folder,
+  });
+  await repository.git("add", "--all");
+  await commit();
+  await repository.git("update-ref", "refs/remotes/origin/main", "HEAD");
+};
+const buildIn = async (folder: string, name: string): Promise<void> => {
+  const words = ["build", "--release", "--locked", "--package", name];
+  await need("cargo", words, { cwd: folder });
+};
+const runsAs = async (): Promise<string> =>
+  (await need(place, [])).toString().trim();
+/** Without this in the settings, the real one builds. */
+const real = (): Settings => ({ repository: repository.folder, home });
+
+/** A branch in another checkout builds its hook into a folder that main could use too. */
+async function staysReviewed(shared: string): Promise<void> {
+  await reviewedNow();
+  const other = repository.copy();
+  try {
+    other.write("crates/opsfloor-codex-hook/src/main.rs", saying("branch"));
+    const folder = path.join(repository.folder, "target");
+    await withFolders({ [shared]: folder }, async () =>
+      buildIn(other.folder, "opsfloor-codex-hook"),
+    );
+    // The first is told to build into main's own folder. The second is a setting of the person, which holds for both.
+    const forBoth = shared === "CARGO_BUILD_BUILD_DIR";
+    const said: string[] = [];
+    await withFolders(forBoth ? { [shared]: folder } : {}, async () =>
+      startBesideHook(built, async () => 0, {
+        ...real(),
+        waitsFor: 1_000_000,
+        say: (line) => {
+          said.push(line);
+        },
+      }),
+    );
+    assert.match(said.join("\n"), /^Replaced /u);
+    assert.equal(await runsAs(), "main");
+  } finally {
+    other.remove();
+  }
+}
+
+describe("The real build", () => {
+  beforeEach(() => {
+    copyFileSync(
+      path.join(root, "rust-toolchain.toml"),
+      path.join(repository.folder, "rust-toolchain.toml"),
+    );
+    repository.write(".gitignore", "target/\n");
+    repository.write(
+      "Cargo.toml",
+      '[workspace]\nmembers = ["crates/*"]\nresolver = "3"\n',
+    );
+    crate("crates/opsfloor-codex-hook", "opsfloor-codex-hook", saying("main"));
+  });
+
+  for (const shared of ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"]) {
+    it(`Never takes what a branch in another checkout made, with a shared ${shared}`, async () => {
+      await staysReviewed(shared);
+    });
+  }
+
+  it("Can hang without holding up OpsFloor's own, and goes on beside it", async () => {
+    const started = path.join(home, "started");
+    const goOn = path.join(home, "go-on");
+    crate("crates/opsfloor", "opsfloor", saying("OpsFloor"));
+    repository.write(
+      "crates/opsfloor-codex-hook/build.rs",
+      `fn main() {
+        std::fs::write(${JSON.stringify(started)}, "").unwrap();
+        while !std::path::Path::new(${JSON.stringify(goOn)}).exists() {
+          std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+      }\n`,
+    );
+    await reviewedNow();
+    // Only for a failure, which would otherwise never end
+    const tooLong = AbortSignal.timeout(60_000);
+    const until = async (holds: () => boolean): Promise<void> => {
+      while (!holds()) {
+        tooLong.throwIfAborted();
+        await sleep(10);
+      }
+    };
+    const opsFloor = async (): Promise<string> => {
+      await until(() => existsSync(started));
+      const { status } = await run(
+        "cargo",
+        ["build", "--release", "--locked", "--package", "opsfloor"],
+        { cwd: repository.folder, signal: tooLong },
+      );
+      assert.equal(status, 0, "OpsFloor's build waited for the hook's");
+      return "opsfloor";
+    };
+    const said: string[] = [];
+    try {
+      await withFolders({}, async () =>
+        startBesideHook(
+          opsFloor(),
+          async () => {
+            assert.equal(said.length, 1);
+            assert.match(said[0] ?? "", /takes longer/u);
+            writeFileSync(goOn, "");
+            await until(() => said.length > 1);
+          },
+          {
+            ...real(),
+            waitsFor: 1,
+            say: (line) => {
+              said.push(line);
+            },
+          },
+        ),
+      );
+    } finally {
+      writeFileSync(goOn, "");
+    }
+    assert.match(said[1] ?? "", /^Replaced /u);
+    assert.equal(await runsAs(), "main");
   });
 });
 
@@ -351,7 +541,11 @@ describe("The commands in docs/codex-hook.md", { skip: !isWindows }, () => {
     const says = async (words: string): Promise<string> =>
       powershell(shell, folder, words);
     const there = placeIn(folder);
-    await says(command("cargo build"));
+    // As Cargo gets it: the quotes around the folder are TOML's
+    assert.match(
+      await says(command("cargo build")),
+      /--target-dir\|target\/for-codex\|--config\|build\.build-dir='target\/for-codex'/u,
+    );
     assert.equal(readFileSync(there, "utf8"), "new");
 
     const entry = { type: "command", command: there, timeout: 5 };
@@ -369,10 +563,20 @@ describe("The commands in docs/codex-hook.md", { skip: !isWindows }, () => {
     mkdirSync(path.join(folder, ".codex"));
     const file = path.join(folder, ".codex/hooks.json");
     writeFileSync(file, whole);
-    const check = command("ConvertFrom-Json");
-    assert.match(await says(check), /The file is fine/u);
-    writeFileSync(file, whole.replace("[", ""));
-    await assert.rejects(says(check));
+    const check = command("JSON.parse");
+    assert.match(await says(check), /^The file is fine/u);
+    const broken = {
+      "A comma too many": whole.replace(/\}\s*$/u, ",}"),
+      "A comment": `// Mine\n${whole}`,
+      "Single quotes": whole.replaceAll('"', "'"),
+      Nothing: "",
+    };
+    for (const [name, words] of Object.entries(broken)) {
+      writeFileSync(file, words);
+      assert.match(await says(check), /^The file is not fine: ./u, name);
+    }
+    rmSync(file);
+    assert.match(await says(check), /^The file is not fine: ENOENT/u);
 
     const notes = path.join(folder, ".opsfloor/codex-hook");
     mkdirSync(notes);

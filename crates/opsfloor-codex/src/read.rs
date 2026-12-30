@@ -28,6 +28,7 @@ use opsfloor_core::project;
 use ruzstd::decoding::StreamingDecoder;
 
 use self::{
+    before::Base,
     lines::{Lines, Place},
     said::{NoThread, Said},
 };
@@ -264,12 +265,23 @@ impl ThreadFile {
     /// another one has a title of its own.
     fn earlier_title(&self) -> Option<String> {
         let thread = self.said.thread().filter(|thread| thread.title.is_none())?;
-        let base = self.said.base()?;
-        let mut file = thread_file(&before::file_of(&self.plain, base)?);
-        file.title_until = Some(base.end);
-        file.read_file().ok()?;
-        let earlier = file.said.thread()?;
-        (earlier.id == thread.id).then(|| earlier.title.clone())?
+        let mut title = None;
+        let mut base = self.said.base().cloned();
+        let mut later = self.plain.clone();
+        // Somebody can go back many times, and then each file goes on from an older one
+        while let Some(older) = base.and_then(|base| older(&later, &base)) {
+            let Some(earlier) = older
+                .said
+                .thread()
+                .filter(|earlier| earlier.id == thread.id)
+            else {
+                break;
+            };
+            title = earlier.title.clone().or(title);
+            base = older.said.base().cloned();
+            later = older.plain;
+        }
+        title
     }
 
     /// Takes in one line, or passes over one that is no JSON.
@@ -299,7 +311,8 @@ impl ThreadFile {
                 "A line of a Codex thread is of a kind that OpsFloor does not know. It is passed over, and so is every later one like it"
             );
         }
-        let is_first = id.is_none();
+        // One that is read for its title alone does not look further back. Who asked for it does.
+        let is_first = id.is_none() && self.title_until.is_none();
         self.said.take(line)?;
         if is_first {
             let earlier = self.earlier_title();
@@ -309,6 +322,14 @@ impl ThreadFile {
         }
         Ok(())
     }
+}
+
+/// The file that this one goes on from, read as far as its title. `None` when it is not there.
+fn older(later: &Path, base: &Base) -> Option<ThreadFile> {
+    let mut file = thread_file(&before::file_of(later, base)?);
+    file.title_until = Some(base.end);
+    file.read_file().ok()?;
+    Some(file)
 }
 
 /// What a compressed file holds.

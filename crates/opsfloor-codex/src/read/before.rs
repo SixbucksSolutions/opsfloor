@@ -60,3 +60,37 @@ fn id_at_end(file: &Path) -> Option<Uuid> {
 fn id_of(text: &str) -> Option<Uuid> {
     Uuid::try_parse(text).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIRST: &str = "01a2c84f-4b23-7c71-8eec-64ef32411d0c";
+    const SECOND: &str = "01a2c84f-61c4-7311-ba89-40f61a5a15b7";
+    const THIRD: &str = "01a2c84f-7000-7311-ba89-40f61a5a15b7";
+
+    #[test]
+    fn only_a_file_that_was_made_before_is_an_older_one() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("sessions/2026/12/30");
+        fs::create_dir_all(&folder).unwrap();
+        let [first, second, third] = [
+            FIRST.to_owned(),
+            format!("{FIRST}_{SECOND}"),
+            format!("{FIRST}_{THIRD}"),
+        ]
+        .map(|name| folder.join(format!("rollout-2026-12-30T13-56-09-{name}.jsonl")));
+        for file in [&first, &second, &third] {
+            fs::write(file, "").unwrap();
+        }
+        let of = |later: &Path, file: &str| {
+            let file = file.to_owned();
+            file_of(later, &Base { file, end: 3 })
+        };
+        assert_eq!(of(&second, FIRST), Some(first));
+        assert_eq!(of(&third, SECOND), Some(second.clone()));
+        // Whoever follows one of these would go around in a circle
+        assert_eq!(of(&second, SECOND), None);
+        assert_eq!(of(&second, THIRD), None);
+    }
+}
