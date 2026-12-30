@@ -43,6 +43,10 @@ unpack_into() {
 	machine=$(uname -m)
 	# What is installed already is not in the plan, and the browser finds that by itself.
 	plan=$(apt-get install --simulate --no-install-recommends "${packages[@]}" | awk '/^Inst /{print $2}')
+	if [[ -z "${plan}" ]]; then
+		echo "Every package is there, so there is nothing to unpack."
+		return
+	fi
 	mapfile -t all <<<"${plan}"
 	# apt-get checks the signatures here as it does when it installs. It downloads into the folder that it is started in.
 	(cd "${folder}/packages" && apt-get download "${all[@]}")
