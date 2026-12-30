@@ -26,8 +26,8 @@ async function main(): Promise<void> {
   );
 
   if (existsSync(path.join(root, languageServers))) {
+    // It says itself what it did. On Windows it installs none.
     process.stdout.write(await need("uv", ["run", languageServers]));
-    console.log("The language servers are installed.");
   } else {
     console.log(
       "No language servers yet: Their installer is not in the repository.",

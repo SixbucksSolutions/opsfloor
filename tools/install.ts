@@ -23,6 +23,8 @@ interface Installation {
   /** Where it is noted what it was made from. For npm and uv that is inside of what is installed, so both go together. */
   readonly note: string;
   readonly install: () => Promise<unknown>;
+  /** Goes up when `install` itself changes, so that what is there already is made again. */
+  readonly version?: number;
 }
 
 function npm(folder: string): Installation {
@@ -40,10 +42,59 @@ function npm(folder: string): Installation {
   };
 }
 
+/** What svelte-check edits when it first runs. */
+export const svelteTypes = "web/node_modules/svelte/types/index.d.ts";
+
+/**
+ * Lets svelte-check edit Svelte's types now, while nobody reads them. With TypeScript 7 it takes a declaration out of the installed
+ * file, and puts a new file in its place. It does so once, when it first runs. If that were in the middle of the check, others would
+ * read the file at that moment: Windows then refuses to replace it, and on Linux TypeScript loses the file that it has open.
+ */
+async function editSvelteTypes(): Promise<void> {
+  // Inside of node_modules, since svelte-check looks for Svelte from here. It ends with an error when there is nothing to check.
+  const folder = path.join(root, "web/node_modules/.opsfloor-first-run");
+  mkdirSync(folder, { recursive: true });
+  try {
+    writeFileSync(path.join(folder, "Nothing.svelte"), "<p>Nothing</p>\n");
+    writeFileSync(
+      path.join(folder, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          module: "esnext",
+          moduleResolution: "bundler",
+          noEmit: true,
+          skipLibCheck: true,
+        },
+        contentMappers: [{ package: "@sveltejs/ts-content-mapper" }],
+        include: ["*.svelte"],
+      }),
+    );
+    const program = "web/node_modules/svelte-check/bin/svelte-check";
+    await need(process.execPath, [
+      path.join(root, program),
+      "--workspace",
+      folder,
+      "--tsconfig",
+      "tsconfig.json",
+    ]);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+const page = npm("web");
+
 const installations: Readonly<Record<Tools, Installation>> = {
   node: npm("tools"),
   typescript6: npm("tools/typescript6"),
-  web: npm("web"),
+  web: {
+    ...page,
+    install: async (): Promise<void> => {
+      await page.install();
+      await editSvelteTypes();
+    },
+    version: 2,
+  },
   python: {
     from: ["tools/pyproject.toml", "tools/uv.lock"],
     note: "tools/.venv/.opsfloor-installed",
@@ -80,9 +131,9 @@ export function npmCommand(): [string, ...string[]] {
 }
 
 /** A digest of what an installation is made from, and of the system, since a folder can be shared by two. */
-function wanted({ from }: Installation): string {
+function wanted({ from, version }: Installation): string {
   const digest = createHash("sha256").update(
-    `${process.platform} ${process.arch}`,
+    `${process.platform} ${process.arch}${version === undefined ? "" : ` ${version}`}`,
   );
   for (const file of from) {
     digest.update(readFileSync(path.join(root, file)));
