@@ -27,6 +27,7 @@ kanban board, which stays the only place where cards are kept.
 |---|---|
 | [docs/vision.md](docs/vision.md) | What Terry wants and why, in his words |
 | [docs/design.md](docs/design.md) | How the MVP is built, and its nine sprints |
+| [docs/handoff-mvp-sprint01.md](docs/handoff-mvp-sprint01.md) | Where sprint 01 stands, and how it starts |
 | [docs/adr/](docs/adr/README.md) | The decisions so far, each with its reason |
 | [docs/existing-tools.md](docs/existing-tools.md) | What the Claude app, Codex, T3 Code and others can and cannot do |
 | [docs/call-button.md](docs/call-button.md) | Draft: how an agent says that it needs Terry |

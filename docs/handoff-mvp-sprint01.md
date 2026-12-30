@@ -1,0 +1,82 @@
+# Handoff: MVPSprint01
+
+RFC 2119 keywords; the capitals are load-bearing. Written on 2026-12-29 by the architect, for the architect who starts the sprint with an empty
+memory. **It says what is true now and what to do first.** The rules are in [AGENTS.md](../AGENTS.md), and what each story has to do is on its card.
+When this page and a card differ, the card is right.
+
+## Where we are
+
+- **Sprint 01 is laid out, and no story has started.** There is no code yet.
+- **The goal:** one live page that lists every Claude agent on the laptop, with its status, the moment it changes. It ends when Terry passes
+  `#0029`, MVPDemo01.
+- **The plan is on `#0028`:** the turns, the staffing and the AWS resources. Read it whole before you start anybody.
+- **Read too:** [design.md](design.md), and ADRs [0004](adr/0004-needs-terry-is-an-active-signal.md),
+  [0006](adr/0006-read-agents-from-records.md), [0010](adr/0010-strict-but-sane-linting.md) and [0011](adr/0011-language-servers.md).
+
+## The turns
+
+Every story of a turn starts at the same moment, and every story of a turn blocks every one of the next.
+
+| Turn | Stories | Agents |
+|---|---|---|
+| T01 | `#0046` workspace and API contract, `#0002` are app prompts visible, `#0047` record Claude's files, `#0052` language servers | 10 |
+| T02 | `#0006`, `#0048`, `#0008`, `#0049`, `#0050` | 14 |
+| T03 | `#0051` one running program | 3 |
+| T04 | `#0029`, Terry's demo | None new |
+
+## Before T01 starts
+
+1. **Terry has to say that it starts.** Until then "don't build yet" holds.
+2. **The Claude app needs an SSH connection to our host,** and had none on 2026-12-29. Terry adds it once: host
+   `host-001.opsfloor.project.agentspace`, folder `/data/opsfloor-git-repo/opsfloor`. Without it no session can be started there. Check with
+   `list_start_targets`.
+3. **Check the lease** with `agentspace lease list`. After an hour without work the host is taken back. Then take a new one, with the line in
+   AGENTS.md. The disk, the clone and the sign-ins are still there.
+4. **Arm the board watcher,** `watch.ps1 -Board opsfloor -Reader opsfloor`, and again each time that it expires.
+5. **Check your own model and effort:** Opus/high. A session that you start gets yours at most. Confirm each dev lead's with `get_session`.
+
+## How T01 runs
+
+- **Each story has one dev lead, in a session of its own.** A helper is that lead's subagent. The reviewer is a fresh agent that the architect
+  starts on the pull request, and that has not seen the lead's reasons. The models are on the cards.
+- **Where:** `#0046` and `#0052` run on the host. `#0002` and `#0047` run on the laptop, and `#0047` also makes recordings on the host. Each session
+  has a worktree of its own.
+- **Each story is a branch and a pull request.** The architect merges it when its reviewer has passed it. Terry has been offered this and
+  answered it by starting the sprint. The Git part of AGENTS.md still says that it was not asked: correct it then.
+- **Move a card to In Progress when its story starts.** An agent's move to Ready For Review was refused on 2026-12-29. Do not work around that.
+- **Builds on the host go into memory:** `CARGO_TARGET_DIR` in `/dev/shm`, one folder for each worktree. It has 62 GiB, and is empty after a stop.
+- **Measure in T01,** and write it on `#0028`: cores, memory and build times. If more than 64 GiB is in use, T02's lease asks for 256.
+
+**Files that two stories could both change.** Say it in the briefs:
+
+| File | Whose it is |
+|---|---|
+| `docs/existing-tools.md` | `#0002`. The table of `#0047` stands beside its recordings |
+| `AGENTS.md`, "Rules for code" | `#0046` names the check command, `#0052` changes the line on language servers. Nothing else there |
+| The set-up command | `#0046`. It calls the installer of `#0052` when that is there |
+
+## What may need Terry
+
+- **`#0002`:** a few clicks in the Claude app. Ask once, with the exact steps.
+- **`#0052`:** to trust the repository's folder in Claude Code on the host. The plugin is left out without that.
+- **`#0047`:** a yes, before anybody reads the Claude app's own data folder. He stopped one such read on 2026-12-29.
+- **The Windows test host of T02:** OpsFloor is approved for `linux/arm64` alone. agentspace's keeper adds `windows/amd64` on Terry's word. Ask for
+  it during T01, so that T02 does not wait.
+
+## What we know that is easy to get wrong
+
+- **The answer to `#0002` decides sprint 02.** If a prompt inside the Claude app cannot be seen from outside, there MUST be another signal first.
+- **The files in `~/.claude/sessions` are not documented.** They showed `waiting` 0.02 s after the question. `claude agents --json` is documented,
+  takes about 0.3 s, and does not list subagents.
+- **`svelte-check` on TypeScript 7 checks no Svelte file** until `contentMappers` is in `tsconfig.json`.
+- **ESLint and Svelte's language server need TypeScript 6,** in folders of their own.
+- **A recording MUST NOT hold anything of a real chat.** The repository is public.
+- **On Windows, piping a script from PowerShell into `ssh` adds a carriage return to its lines.** Pipe it from Git Bash, with Windows' own
+  `ssh.exe` by its full path.
+- **The project's GitHub token can push,** as a dry run showed. Opening a pull request with it has not been tried.
+
+## Not decided
+
+- [ADR 0012](adr/0012-latest-stable-versions.md), latest stable versions, is only proposed. Exact pins are needed either way.
+- The plan names a keeper, Sonnet/medium, who holds the host. Nobody has started one, so the architect on the laptop holds the lease.
+- `#0001` and `#0003` are finished and still in Backlog. They are Terry's to move.
