@@ -32,8 +32,11 @@ pub(super) async fn ask(router: &Router, method: Method, path: &str) -> Response
 pub(super) struct Page {
     chunks: BoxStream<'static, Bytes>,
     unread: Vec<u8>,
-    /// How many more heartbeats it takes. A test that waits for what never comes then fails, and does not hang.
+    /// How many heartbeats in a row it takes, with no news between them. A test that waits for what never comes then fails, and does not
+    /// hang. A slow computer that still gets news has all the time that it needs.
     patience: u32,
+    /// How many heartbeats came since the last news.
+    in_a_row: u32,
     pub(super) agents: BTreeMap<AgentId, Agent>,
     pub(super) sites: BTreeMap<SiteId, Site>,
     pub(super) light: Light,
@@ -67,6 +70,7 @@ impl Page {
             chunks: chunks.map(Result::unwrap).boxed(),
             unread: Vec::new(),
             patience,
+            in_a_row: 0,
             agents: BTreeMap::new(),
             sites: BTreeMap::new(),
             light: Light::default(),
@@ -91,6 +95,12 @@ impl Page {
     /// The next event, a heartbeat too. The page then knows what it says.
     pub(super) async fn next(&mut self) -> Option<Event> {
         let event: Event = serde_json::from_str(&self.next_text().await?).unwrap();
+        if matches!(event, Event::Heartbeat { .. }) {
+            self.in_a_row += 1;
+            assert!(self.in_a_row <= self.patience, "Heartbeats, and no news");
+        } else {
+            self.in_a_row = 0;
+        }
         match event.clone() {
             Event::Snapshot {
                 agents,
@@ -116,9 +126,7 @@ impl Page {
                 self.sites.insert(site.id.clone(), site);
             }
             Event::Light { light } => self.light = light,
-            Event::Heartbeat { .. } => {
-                self.patience = self.patience.checked_sub(1).unwrap();
-            }
+            Event::Heartbeat { .. } => {}
         }
         Some(event)
     }
