@@ -530,7 +530,7 @@ describe("The light in a browser", () => {
   it("The tab shows the three states, each with an icon that OpsFloor serves", async () => {
     const { page, standIn } = await open();
     const shown = [await tabOf(page)];
-    const kinds = new Set<string | null>();
+    const kinds = new Set<string>();
     for (const news of [
       light(),
       light({ calls: [call("1")] }),
@@ -543,7 +543,7 @@ describe("The light in a browser", () => {
       // The page asks for it, since Node on Windows does not know the page's address.
       const kind = await icon.evaluate(async (one: HTMLLinkElement) => {
         const answer = await fetch(one.href);
-        return answer.ok ? answer.headers.get("content-type") : null;
+        return `${answer.status} ${answer.headers.get("content-type")}`;
       });
       kinds.add(kind);
     }
@@ -553,7 +553,7 @@ describe("The light in a browser", () => {
       { title: "1 needs you | OpsFloor", icon: "on" },
       notKnown,
     ]);
-    expect(kinds).toStrictEqual(new Set(["image/svg+xml"]));
+    expect(kinds).toStrictEqual(new Set(["200 image/svg+xml"]));
   });
 
   it("The tab does not stay calm on a lost page", async () => {
