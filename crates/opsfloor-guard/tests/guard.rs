@@ -202,7 +202,7 @@ async fn another_site_in_the_same_browser_is_refused_even_with_the_cookie() {
     let program = Program::new();
     // The cookie would not be sent from most of these. The guard does not rely on that.
     let stranger = ("origin", "https://stranger.example");
-    let attempts: [(Method, &[(&str, &str)]); 11] = [
+    let attempts: [(Method, &[(&str, &str)]); 12] = [
         // A fetch, and the question that a browser asks before some of them.
         (Method::GET, &[stranger, ("sec-fetch-site", "cross-site")]),
         (Method::OPTIONS, &[stranger]),
@@ -249,8 +249,15 @@ async fn another_site_in_the_same_browser_is_refused_even_with_the_cookie() {
         ),
         // An order that does not say where it is from.
         (Method::POST, &[]),
-        // Two origins, of which one is ours.
+        // Two origins or two sites, of which one is ours.
         (Method::GET, &[("origin", OUR_ORIGIN), stranger]),
+        (
+            Method::GET,
+            &[
+                ("sec-fetch-site", "same-origin"),
+                ("sec-fetch-site", "cross-site"),
+            ],
+        ),
     ];
     for (method, headers) in attempts {
         let response = program.ask(with_secret(&program, method, headers)).await;
@@ -261,10 +268,18 @@ async fn another_site_in_the_same_browser_is_refused_even_with_the_cookie() {
 #[tokio::test]
 async fn another_site_cannot_put_the_page_into_a_frame_or_load_it_as_a_script() {
     let program = Program::new();
-    for destination in ["iframe", "script", "image", "empty"] {
+    for (mode, destination) in [
+        ("navigate", "iframe"),
+        ("no-cors", "script"),
+        ("no-cors", "image"),
+        ("cors", "empty"),
+        // No browser sends these two. A window needs both of its marks.
+        ("navigate", "script"),
+        ("no-cors", "document"),
+    ] {
         let headers = [
             ("sec-fetch-site", "cross-site"),
-            ("sec-fetch-mode", "navigate"),
+            ("sec-fetch-mode", mode),
             ("sec-fetch-dest", destination),
         ];
         let response = program.ask(request(Method::GET, "/", &headers)).await;
@@ -280,6 +295,7 @@ async fn a_name_that_is_pointed_at_this_machine_is_refused() {
         "opsfloor.localhost.stranger.example:8822",
         "stranger.opsfloor.localhost:8822",
         "opsfloor.localhost:9999",
+        "opsfloor.localhost:88220",
         "opsfloor.localhost",
         "localhost:8822",
         "127.0.0.1:8822",
@@ -292,6 +308,55 @@ async fn a_name_that_is_pointed_at_this_machine_is_refused() {
         // Not even the page itself, which has no secret.
         let page = request(Method::GET, "/", &[("host", host)]);
         is_refused(&program, program.ask(page).await, "nowhere else").await;
+    }
+}
+
+#[tokio::test]
+async fn our_name_is_ours_in_capitals_too() {
+    let program = Program::new();
+    let asked = request(Method::GET, "/", &[("host", "OpsFloor.LocalHost:8822")]);
+    assert_eq!(program.ask(asked).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn every_answer_tells_the_browser_to_keep_other_sites_out() {
+    // The program says something else about each, and has one rule of its own that has to stay.
+    let own = [
+        ("x-frame-options", "SAMEORIGIN"),
+        ("x-content-type-options", "other"),
+        ("cross-origin-resource-policy", "cross-origin"),
+        ("cross-origin-opener-policy", "unsafe-none"),
+        ("content-security-policy", "default-src 'self'"),
+    ];
+    let folder = TempDir::new().unwrap();
+    let app = Router::new().route("/", get(async move || (own, "The page")));
+    let guard = Guard::new(folder.path(), PORT).unwrap();
+    let mut service = guard.around(app, ["/".to_owned()]).unwrap();
+    for (path, own_policy) in [("/", Some("default-src 'self'")), ("/api/v1/agents", None)] {
+        let peer: SocketAddr = TERRY.parse().unwrap();
+        let connection = service.call(peer).await.unwrap();
+        let asked = request(Method::GET, path, &[]);
+        let response = connection.oneshot(asked).await.unwrap();
+        for (name, value) in [
+            ("x-frame-options", "DENY"),
+            ("x-content-type-options", "nosniff"),
+            ("cross-origin-resource-policy", "same-origin"),
+            ("cross-origin-opener-policy", "same-origin"),
+        ] {
+            let said: Vec<_> = response.headers().get_all(name).iter().collect();
+            assert_eq!(said, [value], "{name} of {path}");
+        }
+        let policies: Vec<_> = response
+            .headers()
+            .get_all("content-security-policy")
+            .iter()
+            .map(|policy| policy.to_str().unwrap())
+            .collect();
+        let expected: Vec<_> = own_policy
+            .into_iter()
+            .chain(["frame-ancestors 'none'"])
+            .collect();
+        assert_eq!(policies, expected);
     }
 }
 
@@ -398,7 +463,7 @@ async fn a_path_that_nobody_named_needs_the_secret() {
 }
 
 #[tokio::test]
-async fn a_cookie_of_another_program_does_not_lock_the_page_out() {
+async fn one_right_cookie_among_several_is_enough() {
     let program = Program::new();
     let cookies = format!("theme=dark; opsfloor-8822=wrong; {}; a=b", program.cookie());
     let mut asked = request(Method::GET, "/api/v1/agents", &[]);
@@ -477,6 +542,17 @@ async fn the_door_reads_no_more_than_a_form_has() {
     let endless = Request::from_parts(parts, Body::from_stream(pieces.take(10_000)));
     is_refused(&program, program.ask(endless).await, "not let in yet").await;
     assert!(read.load(Ordering::SeqCst) < 10);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_door_does_not_wait_forever() {
+    let program = Program::new();
+    let (parts, _) = door(Some("null"), String::new()).into_parts();
+    let never = futures::stream::pending::<Result<String, io::Error>>();
+    let start = tokio::time::Instant::now();
+    let asked = Request::from_parts(parts, Body::from_stream(never));
+    is_refused(&program, program.ask(asked).await, "not let in yet").await;
+    assert_eq!(start.elapsed().as_secs(), 5);
 }
 
 #[tokio::test]
@@ -560,9 +636,12 @@ async fn a_long_answer_comes_through_piece_by_piece() {
 
 #[cfg(unix)]
 mod who_can_read_the_files {
-    use std::{fs::Permissions, os::unix::fs::PermissionsExt as _};
+    use std::{
+        fs::{File, Permissions},
+        os::unix::fs::{PermissionsExt as _, symlink},
+    };
 
-    use super::{Guard, PORT, Path, TempDir, after_a_restart, fs};
+    use super::{Guard, PORT, Path, TempDir, after_a_restart, fs, io};
 
     fn rights(path: &Path) -> u32 {
         fs::symlink_metadata(path).unwrap().permissions().mode() & 0o777
@@ -593,13 +672,55 @@ mod who_can_read_the_files {
         assert_ne!(after_a_restart(folder), second);
         assert_eq!(rights(folder), 0o700);
     }
+
+    #[test]
+    fn who_has_the_old_file_open_does_not_read_the_new_secret() {
+        let folder = TempDir::new().unwrap();
+        let first = after_a_restart(folder.path());
+        let path = folder.path().join("secret");
+        fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
+        let opened = File::open(&path).unwrap();
+        let second = after_a_restart(folder.path());
+        assert_ne!(second, first);
+        assert_eq!(io::read_to_string(opened).unwrap(), first);
+    }
+
+    #[test]
+    fn a_folder_that_is_a_link_is_the_folder_that_it_leads_to() {
+        let above = TempDir::new().unwrap();
+        let (real, link) = (above.path().join("real"), above.path().join("link"));
+        let first = after_a_restart(&real);
+        symlink(&real, &link).unwrap();
+        assert_eq!(after_a_restart(&link), first);
+
+        fs::set_permissions(&real, Permissions::from_mode(0o755)).unwrap();
+        assert_ne!(after_a_restart(&link), first);
+        assert_eq!(rights(&real), 0o700);
+    }
+
+    #[test]
+    fn a_secret_that_is_a_link_is_not_trusted_and_nothing_is_written_through_it() {
+        let above = TempDir::new().unwrap();
+        let folder = above.path().join("guard");
+        let first = after_a_restart(&folder);
+        // A secret of the right form and with the right rights, which somebody else chose.
+        let planted = above.path().join("planted");
+        fs::copy(folder.join("secret"), &planted).unwrap();
+        for name in ["secret", "secret.new"] {
+            drop(fs::remove_file(folder.join(name)));
+            symlink(&planted, folder.join(name)).unwrap();
+        }
+        assert_ne!(after_a_restart(&folder), first);
+        assert!(!folder.join("secret").is_symlink());
+        assert_eq!(fs::read_to_string(&planted).unwrap(), first);
+    }
 }
 
 #[cfg(windows)]
 mod who_can_read_the_files {
-    use std::process::Command;
+    use std::{env, path::PathBuf, process::Command};
 
-    use super::{Guard, PORT, Path, TempDir, fs};
+    use super::{Guard, GuardError, PORT, Path, TempDir, fs};
 
     /// Who has a right to it, each by number, as Windows says.
     fn who(path: &Path) -> Vec<String> {
@@ -649,6 +770,19 @@ mod who_can_read_the_files {
         let guard = Guard::new(&folder, PORT).unwrap();
         for path in [&*folder, &*secret, guard.door()] {
             assert_eq!(who(path), [this_user()], "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn a_folder_outside_the_users_own_is_refused_and_not_made() {
+        let own = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
+        for outside in [
+            PathBuf::from("C:\\opsfloor-guard-test"),
+            own.join("..\\opsfloor-guard-test"),
+        ] {
+            let refused = Guard::new(&outside, PORT);
+            assert!(matches!(refused, Err(GuardError::Files { .. })));
+            assert!(!outside.exists());
         }
     }
 }

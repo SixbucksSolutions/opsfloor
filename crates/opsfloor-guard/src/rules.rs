@@ -1,6 +1,11 @@
 //! Who is let in, and what the others are told.
 
-use std::{collections::HashSet, net::SocketAddr, sync::Arc};
+use std::{
+    collections::HashSet,
+    net::SocketAddr,
+    sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json,
@@ -18,7 +23,9 @@ use axum::{
 };
 use opsfloor_core::description::Problem;
 
-use crate::{HOST, secret::Secret};
+use tokio::time::timeout;
+
+use crate::{HOST, log::Lines, secret::Secret};
 
 /// Where the door's file sends the secret.
 const DOOR: &str = "/open";
@@ -26,6 +33,8 @@ const DOOR: &str = "/open";
 const FIELD: &[u8] = b"secret=";
 /// More than the form ever has.
 const FORM_LIMIT: usize = 256;
+/// More time than a form on this machine ever takes.
+const FORM_TIME: Duration = Duration::from_secs(5);
 /// 400 days, the longest that Chrome keeps a cookie. Each visit starts them again.
 const COOKIE_SECONDS: u32 = 400 * 24 * 60 * 60;
 
@@ -34,12 +43,9 @@ const FETCH_MODE: HeaderName = HeaderName::from_static("sec-fetch-mode");
 const FETCH_DEST: HeaderName = HeaderName::from_static("sec-fetch-dest");
 
 /// What every answer says to the browser: no other site puts it into a frame, loads it as a part of itself, or holds on to its window.
-const FOR_THE_BROWSER: [(HeaderName, HeaderValue); 5] = [
+/// Each takes the place of what the program said, since a browser does not keep to one that is there twice.
+const FOR_THE_BROWSER: [(HeaderName, HeaderValue); 4] = [
     (X_FRAME_OPTIONS, HeaderValue::from_static("DENY")),
-    (
-        CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("frame-ancestors 'none'"),
-    ),
     (X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")),
     (
         HeaderName::from_static("cross-origin-resource-policy"),
@@ -51,8 +57,11 @@ const FOR_THE_BROWSER: [(HeaderName, HeaderValue); 5] = [
     ),
 ];
 
+/// This one is added to what the program says. A browser keeps to all of them, so the page can have rules of its own.
+const NO_FRAME: HeaderValue = HeaderValue::from_static("frame-ancestors 'none'");
+
 /// Why a request is refused. This name alone goes to the log.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 enum Refusal {
     AnotherMachine,
     WrongHost,
@@ -80,6 +89,7 @@ pub(crate) struct Rules {
     cookie: String,
     secret: Secret,
     page: HashSet<String>,
+    lines: Mutex<Lines<Refusal>>,
 }
 
 /// Whether a path can be a file of the page. The API never is.
@@ -106,10 +116,11 @@ pub(crate) async fn stand(
         }
         Err(refusal) => rules.refuse(refusal),
     };
+    let headers = response.headers_mut();
     for (name, value) in FOR_THE_BROWSER {
-        // Added and not replaced, so that a rule which the page sets for itself stays. A browser keeps to both.
-        response.headers_mut().append(name, value);
+        headers.insert(name, value);
     }
+    headers.append(CONTENT_SECURITY_POLICY, NO_FRAME);
     response
 }
 
@@ -125,6 +136,7 @@ impl Rules {
             cookie: format!("opsfloor-{port}"),
             secret,
             page: HashSet::new(),
+            lines: Mutex::default(),
         }
     }
 
@@ -226,8 +238,8 @@ impl Rules {
         origin == self.origin().as_bytes()
     }
 
-    /// Whether one of the cookies is right. There can be several of our name: another program on this machine can set one, and it MUST NOT
-    /// be able to lock the page out.
+    /// Whether one of the cookies is right. There can be several of our name, when a program at another port of our name set one for a
+    /// path. One that it sets for every path takes the place of ours, and then the browser has to be let in again.
     fn knows_the_secret(&self, headers: &HeaderMap) -> bool {
         headers
             .get_all(COOKIE)
@@ -244,11 +256,10 @@ impl Rules {
 
     /// Lets a browser in that brings the secret, and sends it on to the page.
     async fn door(&self, request: Request) -> Response {
-        let form = to_bytes(request.into_body(), FORM_LIMIT).await;
-        let knows = form.is_ok_and(|form| {
-            form.strip_prefix(FIELD)
-                .is_some_and(|value| self.secret.is(value))
-        });
+        let form = timeout(FORM_TIME, to_bytes(request.into_body(), FORM_LIMIT)).await;
+        let knows = matches!(form, Ok(Ok(form)) if form
+            .strip_prefix(FIELD)
+            .is_some_and(|value| self.secret.is(value)));
         if !knows {
             return self.refuse(Refusal::NoSecret);
         }
@@ -279,8 +290,15 @@ impl Rules {
     }
 
     fn refuse(&self, refusal: Refusal) -> Response {
-        // Nothing of the request, since a stranger wrote it.
-        tracing::warn!(reason = ?refusal, "Refused a request");
+        let line = self
+            .lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .next(refusal, Instant::now());
+        if let Some(left_out) = line {
+            // Nothing of the request, since a stranger wrote it.
+            tracing::warn!(reason = ?refusal, left_out, "Refused a request");
+        }
         let message = match refusal {
             Refusal::AnotherMachine => {
                 "Only the computer that OpsFloor runs on can use it.".to_owned()
@@ -322,4 +340,36 @@ fn single<'headers>(
 fn opens_a_window(headers: &HeaderMap) -> bool {
     matches!(single(headers, &FETCH_MODE), Ok(Some(b"navigate")))
         && matches!(single(headers, &FETCH_DEST), Ok(Some(b"document")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::{
+        Router,
+        body::Body,
+        http::{Request, StatusCode},
+        middleware::from_fn_with_state,
+    };
+    use tower::ServiceExt as _;
+
+    use super::{Rules, stand};
+    use crate::secret::{BYTES, Secret};
+
+    #[tokio::test]
+    async fn nobody_is_let_in_when_the_program_does_not_say_who_asks() {
+        let rules = Rules::new(8822, Secret::from_bytes([7; BYTES]));
+        let request = Request::builder()
+            .uri("/api/v1/agents")
+            .header("host", "opsfloor.localhost:8822")
+            .header("cookie", format!("opsfloor-8822={}", rules.secret.reveal()))
+            .body(Body::empty())
+            .unwrap();
+        let app = Router::new()
+            .fallback(async || "Got through")
+            .layer(from_fn_with_state(Arc::new(rules), stand));
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
 }

@@ -52,7 +52,18 @@ async fn it_says_why_and_nothing_of_the_request() {
         assert_eq!(connection.oneshot(request).await.unwrap().status(), status);
     }
 
+    // Another website asks as often as it can, and gets one line.
+    for _ in 0..100 {
+        let request = to(Method::POST, "/api/v1/agents")
+            .body(Body::empty())
+            .unwrap();
+        let peer = SocketAddr::from(([127, 0, 0, 1], 50_000));
+        let connection = service.call(peer).await.unwrap();
+        drop(connection.oneshot(request).await.unwrap());
+    }
+
     let said = fs::read_to_string(&log).unwrap();
+    assert_eq!(said.matches("AnotherSite").count(), 1);
     assert!(said.contains("Refused a request"));
     assert!(said.contains("AnotherSite") && said.contains("NoSecret"));
     assert!(!said.contains("stranger"));

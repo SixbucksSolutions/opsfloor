@@ -23,8 +23,15 @@ events.addEventListener("error", () => {
 
 const ask = async () => {
   await showAnswer("agents", await fetch("/api/v1/agents"));
-  await showAnswer("order", await fetch("/api/v1/orders", { method: "POST" }));
 };
 globalThis.addEventListener("load", () => {
   void ask();
+});
+
+// Only on a click: another site can open this page, and an order that the page gives while it loads would be that site's.
+const order = async () => {
+  await showAnswer("order", await fetch("/api/v1/orders", { method: "POST" }));
+};
+document.querySelector("#give")?.addEventListener("click", () => {
+  void order();
 });

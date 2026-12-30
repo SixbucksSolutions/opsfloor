@@ -18,8 +18,8 @@ pub(crate) fn secret(folder: &Path) -> Result<Secret, GuardError> {
         source,
     };
     let path = folder.join(SECRET);
-    let trusted =
-        system::is_private(folder).map_err(failed)? && system::is_private(&path).map_err(failed)?;
+    let trusted = system::is_private_folder(folder).map_err(failed)?
+        && system::is_private_file(&path).map_err(failed)?;
     system::make_private(folder).map_err(failed)?;
 
     let kept = match fs::read(&path) {
@@ -66,7 +66,7 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
 #[cfg(unix)]
 mod system {
     use std::{
-        fs::{self, DirBuilder, File, OpenOptions, Permissions},
+        fs::{self, DirBuilder, File, Metadata, OpenOptions, Permissions},
         io::{self, ErrorKind},
         os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _},
         path::Path,
@@ -76,9 +76,20 @@ mod system {
     const READ_AND_WRITE: u32 = 0o600;
     const EVERYBODY_ELSE: u32 = 0o077;
 
-    /// Whether nobody else can use it. What is not there is private, and what is a link is not.
-    pub(super) fn is_private(path: &Path) -> io::Result<bool> {
-        match fs::symlink_metadata(path) {
+    /// Whether nobody else can use the folder. When it is a link, the folder that it leads to counts, as it does for everything after this.
+    /// Whoever could change the link could put a folder in its place as well.
+    pub(super) fn is_private_folder(folder: &Path) -> io::Result<bool> {
+        is_private(fs::metadata(folder))
+    }
+
+    /// Whether nobody else can use the file. A link is not trusted, and gets replaced by a file.
+    pub(super) fn is_private_file(path: &Path) -> io::Result<bool> {
+        is_private(fs::symlink_metadata(path))
+    }
+
+    /// What is not there is private.
+    fn is_private(found: io::Result<Metadata>) -> io::Result<bool> {
+        match found {
             Ok(found) => {
                 Ok(!found.is_symlink() && found.permissions().mode() & EVERYBODY_ELSE == 0)
             }
@@ -114,19 +125,38 @@ mod system {
         fs::{self, File, OpenOptions},
         io,
         os::windows::process::CommandExt as _,
-        path::{Path, PathBuf},
+        path::{self, Path, PathBuf},
         process::Command,
     };
 
     /// Shows no window while the program runs.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    /// Not looked at here: a new folder in the user's own is closed to other users from the start.
+    /// A folder outside the user's own is refused: another user could have made it, and put a secret into it. Inside, Windows lets no other
+    /// user in from the start.
+    pub(super) fn is_private_folder(folder: &Path) -> io::Result<bool> {
+        let own = env::var_os("LOCALAPPDATA")
+            .ok_or_else(|| io::Error::other("Windows did not say where AppData\\Local is"))?;
+        let own = fs::canonicalize(own)?;
+        // The folder may not be there yet, so the first one above it that is there says where it is.
+        let folder = path::absolute(folder)?;
+        let is_inside = folder
+            .ancestors()
+            .find_map(|above| fs::canonicalize(above).ok())
+            .is_some_and(|above| above.starts_with(&own));
+        if is_inside {
+            Ok(true)
+        } else {
+            Err(io::Error::other("The folder has to be in AppData\\Local"))
+        }
+    }
+
+    /// The file is no more open than its folder.
     #[expect(
         clippy::unnecessary_wraps,
         reason = "It has the shape of the one for the other systems"
     )]
-    pub(super) const fn is_private(_path: &Path) -> io::Result<bool> {
+    pub(super) const fn is_private_file(_path: &Path) -> io::Result<bool> {
         Ok(true)
     }
 
@@ -178,5 +208,33 @@ mod system {
                 output.status
             )))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, io::ErrorKind};
+
+    use tempfile::TempDir;
+
+    use super::{system, write};
+
+    #[test]
+    fn a_file_that_is_there_already_is_never_written_into() {
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join("planted");
+        fs::write(&path, "planted").unwrap();
+        let error = system::create(&path).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+    }
+
+    #[test]
+    fn what_an_earlier_start_left_behind_is_no_hindrance() {
+        let folder = TempDir::new().unwrap();
+        let path = folder.path().join("secret");
+        fs::write(path.with_extension("new"), "Half of it").unwrap();
+        write(&path, "All of it").unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "All of it");
+        assert!(!path.with_extension("new").exists());
     }
 }

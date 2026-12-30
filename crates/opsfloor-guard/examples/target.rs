@@ -12,7 +12,6 @@ use std::{
     convert::Infallible,
     env,
     error::Error,
-    io::ErrorKind,
     net::{Ipv4Addr, Ipv6Addr},
     path::PathBuf,
     sync::{
@@ -80,10 +79,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // First the port, on both of this machine's own addresses, and only then the secret.
     let old = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
-    let new = match TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await {
-        Ok(listener) => Some(listener),
-        Err(error) if error.kind() == ErrorKind::AddrNotAvailable => None,
-        Err(error) => return Err(error.into()),
+    // A computer without ::1 does not let anybody listen there, at any port. Systems name that error differently, so it is tried. On every
+    // other computer our port MUST be free there too: the browser could give the secret to whoever has it.
+    let new = if TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).await.is_ok() {
+        Some(TcpListener::bind((Ipv6Addr::LOCALHOST, port)).await?)
+    } else {
+        None
     };
 
     let guard = Guard::new(&folder, port)?;

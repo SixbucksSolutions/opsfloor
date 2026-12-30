@@ -21,7 +21,8 @@ Two things need no secret, and nothing else does:
 - **`POST /open`,** where the secret is in the body. It is the only place that takes the origin `null`, which a page opened as a file has.
 
 A new path of the API is behind the guard without anybody thinking of it, also one that does not exist. A refusal is a `Problem` with status 403.
-The log gets the reason alone, and nothing of the request. The program behind the guard never sees the cookie.
+The log gets the reason alone, and nothing of the request: one line a minute for each reason, with how many were left out since the one before. So
+a website cannot fill it. The program behind the guard never sees the cookie.
 
 ## How a browser gets the secret
 
@@ -48,8 +49,8 @@ What the other ways would have let in:
 old file can read the new one too. To make a new one, delete `secret` and start OpsFloor again. Each browser then has to be let in again.
 
 **Why `opsfloor.localhost` and not `127.0.0.1`.** A browser gives a cookie to every port of a name. At `127.0.0.1`, each other program that Terry
-opens there would get the secret: a development server, or a container with a page. Browsers send every name that ends in `.localhost` to their own
-computer, with nothing to set up.
+opens there would get the secret: a development server, or a container with a page. Chromium 161 and Firefox 162 on Linux sent our name to their own
+computer with nothing set up, as tried on 2026-12-29.
 
 ## What it does not stop
 
@@ -59,18 +60,28 @@ computer, with nothing to set up.
 - **A program that takes OpsFloor's own port while OpsFloor is not running.** An open page, a bookmark and `open.html` all bring it the secret.
 - **In the last two cases the secret stays good until its file is deleted.** That is the price of keeping it. To close this, the page would have to send
   a second secret that no other port gets, from its `localStorage`. An `EventSource` cannot send one.
-- **Another port of our name can set a cookie of the same name.** That locks nobody out: one right cookie is enough.
+- **A page at another port of our name can lock a browser out.** It sets a cookie of the same name for every path, and that one takes the place of ours.
+  The page then says that the browser was not let in yet. Terry opens `open.html` again, or starts OpsFloor again, and the page works. Nothing is
+  given away by it.
 
 ## For the program
 
 - **It MUST listen on `127.0.0.1` and on `::1`, and MUST NOT start with only one of them,** unless the computer has no `::1`. A browser can try
   either for our name, so another program that held the other one would get the cookie.
 - **It MUST listen before it calls `Guard::new`.** So a second OpsFloor ends before it touches the files.
-- **The guard's folder MUST be its own,** since it is closed to everybody else. On Windows it SHOULD be in the user's `AppData\Local`.
+- **The guard's folder MUST be its own,** since it is closed to everybody else.
+- **On Windows that folder MUST be in the user's `AppData\Local`,** and `Guard::new` refuses another place. Elsewhere another user could have made the
+  folder, and then put a secret of their own there or open the folder again. It also has the rights of the folder above for a moment at each start.
 - **It SHOULD open the file at `Guard::door` in the browser when a person starts it,** since that is what a refusal tells them to do.
 - **It MUST NOT write headers of requests or answers to its log.**
 
-`examples/target.rs` does the first three.
+`examples/target.rs` listens as said here. It finds out whether there is a `::1` by listening there at any port, since systems name that error
+differently.
+
+## For the page
+
+- **The page MUST NOT give an order while it loads.** A link on another site can open it in a window of its own, and it has the cookie there. So an order
+  that it gives by itself would be one that the other site caused. An order MUST come from what a person does on the page.
 
 ## For the development of the page
 
@@ -88,12 +99,12 @@ cargo run -p opsfloor-guard --example target -- <a folder for it alone> 8850
 ```
 
 It says where its page is and which file lets a browser in. It counts the orders that got through to it, at `/api/v1/orders`. It is the same command on
-Linux and on Windows.
+Linux and on Windows, where the folder has to be in your `AppData\Local`.
 
 ## Who can read the files
 
 - **On Linux and macOS** the folder has the rights `700` and the files `600`. When others could read the folder or the secret before, the
-  guard makes a new secret.
+  guard makes a new secret. When the folder is a link, all of this is about the folder that it leads to. A secret that is a link is replaced.
 - **On Windows** this user alone has a right to the folder, and the files take theirs from it. An administrator can always take it back. The guard
   does not notice whether others could read the secret before.
 
@@ -108,6 +119,7 @@ On 2026-12-29, on Linux, with the example, in Chromium 161.0.8219.4 and Firefox 
 | Open the address like a bookmark | It works |
 | From `stranger.example`, `localhost`, `127.0.0.1` and `opsfloor.localhost`, each at another port: `fetch` in three forms, an image, a script, a frame, a form, an `EventSource`, a WebSocket, a link to the API | Each is refused, and no order got through |
 | `stranger.example`, pointed at `127.0.0.1`, at the program's port | Refused |
+| `opsfloor.localhost` at another port sets a cookie of our name | The page is refused until `open.html` is opened again, and then works |
 | Which of those four sites gets the cookie | Only `opsfloor.localhost` at the other port |
 | The page through Vite 8.4.6, as above | It works, and a stranger is refused there too |
 

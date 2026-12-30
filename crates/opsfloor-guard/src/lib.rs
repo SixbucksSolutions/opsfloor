@@ -2,6 +2,7 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 
 mod files;
+mod log;
 mod rules;
 mod secret;
 
@@ -17,8 +18,8 @@ use axum::{Router, extract::connect_info::IntoMakeServiceWithConnectInfo, middle
 
 use crate::{rules::Rules, secret::Secret};
 
-/// The name that the page has in the browser. A browser sends every name that ends in `.localhost` to its own computer. The name is
-/// `OpsFloor`'s alone, since a browser gives a cookie to every port of the name that set it.
+/// The name that the page has in the browser. Chromium 161 and Firefox 162 on Linux sent it to their own computer with nothing set up,
+/// as tried on 2026-12-29. The name is `OpsFloor`'s alone, since a browser gives a cookie to every port of the name that set it.
 pub const HOST: &str = "opsfloor.localhost";
 
 /// Why the guard cannot stand. None of these holds the secret.
@@ -53,6 +54,10 @@ impl Guard {
     ///
     /// The folder MUST be the guard's alone: it is closed to everybody but this user. The program MUST already listen on `port`, so that
     /// a second one that is started by mistake ends before it comes here.
+    ///
+    /// On Windows the folder MUST be in the user's `AppData\Local`, and another place is an error. Elsewhere another user could have made
+    /// the folder, and then could have put a secret there or could open the folder again. It also has the rights of the folder above for
+    /// a moment at each start.
     ///
     /// # Errors
     /// When the system gives no random numbers, or when the files cannot be kept for this user alone.
