@@ -11,6 +11,7 @@ mod page;
 
 use opsfloor_core::{
     agent::{Agent, AgentKey},
+    card::{Board, Card, CardCall, CardFacts, CardNumber},
     event::Event,
     fake::{Director, FakeSource, Step, key, laptop},
     source::{AgentKind, Facts, Report, Source, SourceInfo, State},
@@ -32,6 +33,38 @@ fn titled(title: &str) -> Facts {
         state: Some(State::Working),
         title: Some(title.to_owned()),
         ..Facts::new(chat(), AgentKind::Session)
+    }
+}
+
+/// The same for a source of cards.
+fn directed_cards() -> (Box<dyn Source>, Director) {
+    let (source, director) = FakeSource::directed(SourceInfo::of_cards("cards", "Boards"));
+    (Box::new(source), director)
+}
+
+fn cards(all: Vec<CardFacts>) -> Step {
+    Step::Say(Report::Cards(all))
+}
+
+/// The card with this number, which calls with this signature.
+fn calls(number: u32, signed: Option<&str>) -> CardFacts {
+    let since = "2026-01-01T12:00:00Z".parse().unwrap();
+    let card = Card {
+        board: Board {
+            id: "lighthouse".to_owned(),
+            name: "Lighthouse".to_owned(),
+        },
+        number: CardNumber::new(number),
+        title: "Make the lamp turn".to_owned(),
+        url: "http://127.0.0.1:8811/board/lighthouse".to_owned(),
+    };
+    CardFacts {
+        call: Some(CardCall {
+            what: signed.map(|_| "Choose a color".to_owned()),
+            signed: signed.map(str::to_owned),
+            since,
+        }),
+        ..CardFacts::new(card)
     }
 }
 

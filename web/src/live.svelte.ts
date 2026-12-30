@@ -1,6 +1,6 @@
 // The page's connection to OpsFloor. It takes the news, notices when they stop, and comes back by itself.
-import type { Event } from "./api/types.ts";
-import { after, emptyFloor, type Floor } from "./floor.ts";
+import type { Event, LightState } from "./api/types.ts";
+import { after, emptyFloor, type Floor, type PageLight } from "./floor.ts";
 import { dayOf } from "./words.ts";
 
 const eventsPath = "/api/v1/events";
@@ -30,6 +30,25 @@ export type Link =
       readonly reason: Reason | undefined;
     };
 
+/** What `App.svelte` gives to each part of the page. */
+export interface PartProps {
+  /** Everything that the news said. On a lost page it is what the last news said. */
+  readonly floor: Floor;
+  /** The state of the connection, with since when and why. */
+  readonly link: Link;
+  /** Whether the page has lost its connection, so that all of `floor` may have changed. */
+  readonly isOld: boolean;
+  /** The day that it is now, for `timeWords`. */
+  readonly today: string;
+}
+
+/**
+ * What the light shows. Without a connection nobody knows whether anybody calls, whatever the last news said, so it is neither calm nor on then.
+ */
+export function lightStateOf(light: PageLight, link: Link): LightState {
+  return link.state === "live" ? light.state : "unknown";
+}
+
 const silent: Reason = {
   what: "OpsFloor has sent nothing for 45 seconds.",
   todo: "The page is trying again by itself. If this stays, restart OpsFloor.",
@@ -47,7 +66,7 @@ const brokenOff: Reason = {
   todo: "The page is trying again by itself. If this stays, restart OpsFloor.",
 };
 
-const types = ["snapshot", "agent", "agent_left", "site", "heartbeat"];
+const types = ["snapshot", "agent", "agent_left", "site", "light", "heartbeat"];
 
 /** Whether this page knows the type of a message. The API can get new ones, and a page passes over those. */
 function isKnown(message: unknown): message is Event {

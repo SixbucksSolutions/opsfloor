@@ -29,7 +29,7 @@ export interface paths {
       readonly path?: never;
       readonly cookie?: never;
     };
-    /** @description Every agent that cannot go on without a person. */
+    /** @description Everybody who cannot go on without a person, as far as OpsFloor can see. An empty list MUST NOT be shown as calm: that is for the light to say. */
     readonly get: operations["calls"];
     readonly put?: never;
     readonly post?: never;
@@ -48,6 +48,23 @@ export interface paths {
     };
     /** @description Everything there is now, and then each change as it happens, as server-sent events. */
     readonly get: operations["events"];
+    readonly put?: never;
+    readonly post?: never;
+    readonly delete?: never;
+    readonly options?: never;
+    readonly head?: never;
+    readonly patch?: never;
+    readonly trace?: never;
+  };
+  readonly "/api/v1/light": {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    /** @description Whether anybody needs a person, who, and what OpsFloor cannot see. */
+    readonly get: operations["light"];
     readonly put?: never;
     readonly post?: never;
     readonly delete?: never;
@@ -140,8 +157,8 @@ export interface components {
       readonly site: components["schemas"]["SiteId"];
       /** @description What it does right now. */
       readonly status: components["schemas"]["Status"];
-      /** @description The card that it works on, such as `#0046`. */
-      readonly ticket: string | null;
+      /** @description The card that it works on: the one that it signed last with its `open_url`. No other sign counts. */
+      readonly ticket: components["schemas"]["Card"] | null;
       /** @description The title of its session. It is text from an agent: a client MUST show it as text, and MUST NOT run it. */
       readonly title: string | null;
       /** @description What it waits for. It is `null` unless the status is `waiting`. */
@@ -157,29 +174,95 @@ export interface components {
      * @description OpsFloor's own ID of an agent. A client MUST NOT read anything out of it.
      */
     readonly AgentId: string;
-    /** @description An agent that cannot go on without a person. */
+    /** @description A board that cards are on. */
+    readonly Board: {
+      /** @description The ID that its own service gives it. It MUST be unique among all boards. */
+      readonly id: string;
+      /** @description What a person calls it. A client MUST show it as text, and MUST NOT run it. */
+      readonly name: string;
+    };
+    /**
+     * @description Something that cannot go on without a person: a card in a lane for that, an agent that waits at a prompt, or both at once.
+     *
+     *     At least one of `card` and `agent` is there. A card is one call. An agent that waits is a call of its own only when none of its
+     *     cards calls.
+     */
     readonly Call: {
-      /** @description Who calls. */
-      readonly agent: components["schemas"]["AgentId"];
+      /**
+       * @description Who calls. It is always in the list of agents. `null` when nobody signed the card, or when the agent that did is not in the
+       *     list: `answer_url` is `null` in the first case alone.
+       */
+      readonly agent: components["schemas"]["AgentId"] | null;
+      /**
+       * @description The link that opens the chat of whoever calls: the one that the card is signed with, or else the agent's own. `null` when there
+       *     is none. A client MUST NOT follow one that begins with `javascript:` or `data:`.
+       */
+      readonly answer_url: string | null;
       /**
        * Format: date-time
-       * @description Since when, as far as OpsFloor saw it.
+       * @description Since when: the moment when the card came into its lane or when the agent began to wait, whichever was first.
        */
       readonly began_at: string;
-      /** @description What it needs. */
+      /** @description The card that calls. `null` when an agent waits and none of its cards calls. */
+      readonly card: components["schemas"]["Card"] | null;
+      /** @description OpsFloor's own ID. */
+      readonly id: components["schemas"]["CallId"];
+      /**
+       * @description What the agent waits for at a prompt. `null` when it does not wait at one, or when its lab does not say what for. The agent's
+       *     own `status` tells the two apart.
+       */
       readonly waiting_for: components["schemas"]["WaitingFor"] | null;
+      /**
+       * @description What the person has to do, as an agent wrote it on the card. `null` when nobody wrote it: the card's title says it then, or
+       *     `waiting_for`. It is text from an agent: a client MUST show it as text, and MUST NOT run it.
+       */
+      readonly what: string | null;
     };
+    /**
+     * Format: uuid
+     * @description OpsFloor's own ID of a call. A client MUST NOT read anything out of it.
+     *
+     *     It stays the same for as long as the call lasts, also when an agent that waits at a prompt gets a card for it, or when one of the
+     *     two is over before the other.
+     */
+    readonly CallId: string;
+    /** @description A card, as the API gives it. Its board and its number together name it. */
+    readonly Card: {
+      /** @description The board that it is on. */
+      readonly board: components["schemas"]["Board"];
+      /** @description Its number on that board. */
+      readonly number: components["schemas"]["CardNumber"];
+      /** @description Its title. It can be text from an agent: a client MUST show it as text, and MUST NOT run it. */
+      readonly title: string;
+      /**
+       * @description The link that opens it, or its board where a card has no link of its own. So two cards can have the same one. It can begin with
+       *     `http:` when the board is on this computer. A client MUST NOT follow one that begins with `javascript:` or `data:`.
+       */
+      readonly url: string;
+    };
+    /**
+     * @description The number of a card on its board, as Terry reads it: `#` and at least four digits.
+     * @example #0054
+     */
+    readonly CardNumber: string;
     /**
      * @description One message of `GET /events`. Each is the `data` of one server-sent event, as JSON, with no `event` and no `id` of its own.
      *
-     *     The first message on each connection is a `snapshot`, so a client that comes back needs nothing from before. Projects and calls
-     *     have no event, since both follow from the agents. A client MUST pass over a `type` that it does not know. It SHOULD take the
+     *     The first message on each connection is a `snapshot`, so a client that comes back needs nothing from before. Projects
+     *     have no event, since they follow from the agents. A client MUST pass over a `type` that it does not know. It SHOULD take the
      *     connection for lost after 45 seconds with no message.
      */
     readonly Event:
       | {
           /** @description Every agent, in no order that means anything. */
           readonly agents: readonly components["schemas"]["Agent"][];
+          /**
+           * @description Whether this is a drill: somebody can make a source silent on purpose. It never changes while OpsFloor runs. A client MUST
+           *     say so the whole time.
+           */
+          readonly drill: boolean;
+          /** @description Whether anybody needs a person, and who. */
+          readonly light: components["schemas"]["Light"];
           /** @description Every machine. */
           readonly sites: readonly components["schemas"]["Site"][];
           /** @enum {string} */
@@ -204,6 +287,12 @@ export interface components {
           readonly type: "site";
         }
       | {
+          /** @description The light as it is now. */
+          readonly light: components["schemas"]["Light"];
+          /** @enum {string} */
+          readonly type: "light";
+        }
+      | {
           /**
            * Format: date-time
            * @description When it was sent.
@@ -212,6 +301,18 @@ export interface components {
           /** @enum {string} */
           readonly type: "heartbeat";
         };
+    /** @description Something that OpsFloor cannot see right now, so that a call there would not be known. */
+    readonly Gap: {
+      /** @description What a person calls the machine or the service that does not report. `null` when OpsFloor has no source at all for this. */
+      readonly name: string | null;
+      /**
+       * Format: date-time
+       * @description When it last reported. `null` when it never has.
+       */
+      readonly seen_at: string | null;
+      /** @description What it cannot see. */
+      readonly watched: components["schemas"]["Watched"];
+    };
     /**
      * @description What sort of agent it is.
      * @enum {string}
@@ -223,6 +324,28 @@ export interface components {
      * @example anthropic
      */
     readonly Lab: string;
+    /** @description The light, with everybody who needs a person and all that OpsFloor cannot see. */
+    readonly Light: {
+      /** @description Everybody who needs a person, the one that has waited longest first. It never holds what a source said that is silent now. */
+      readonly calls: readonly components["schemas"]["Call"][];
+      /** @description Why the light is not known, or why there may be more calls. */
+      readonly gaps: readonly components["schemas"]["Gap"][];
+      /**
+       * @description Whether it is on. It is `on` whenever there is a call. Without one, it is `calm` when `gaps` and `unclear` are
+       *     empty, and `unknown` when not.
+       */
+      readonly state: components["schemas"]["LightState"];
+      /**
+       * @description Agents that are `unknown` although their source reports: it cannot tell what they do, so one of them may wait. Those of a source
+       *     that is silent are not in here, since a gap stands for them. Each is in the list of agents.
+       */
+      readonly unclear: readonly components["schemas"]["AgentId"][];
+    };
+    /**
+     * @description Whether anybody needs a person.
+     * @enum {string}
+     */
+    readonly LightState: "on" | "calm" | "unknown";
     /**
      * @description Who may write to an agent's chat.
      * @enum {string}
@@ -257,7 +380,7 @@ export interface components {
       /** @description What a person calls it. */
       readonly name: string;
       /**
-       * @description Whether every source on it reports. When one is silent, the list of its agents may lack some, and MUST NOT be shown as
+       * @description Whether every source of agents on it reports. When one is silent, the list of its agents may lack some, and MUST NOT be shown as
        *     calm, even when it is empty.
        */
       readonly reporting: boolean;
@@ -288,6 +411,11 @@ export interface components {
      * @enum {string}
      */
     readonly WaitingFor: "permission" | "answer" | "other";
+    /**
+     * @description What a source watches.
+     * @enum {string}
+     */
+    readonly Watched: "agents" | "cards";
   };
   responses: never;
   parameters: never;
@@ -297,10 +425,17 @@ export interface components {
 }
 export type Agent = components["schemas"]["Agent"];
 export type AgentId = components["schemas"]["AgentId"];
+export type Board = components["schemas"]["Board"];
 export type Call = components["schemas"]["Call"];
+export type CallId = components["schemas"]["CallId"];
+export type Card = components["schemas"]["Card"];
+export type CardNumber = components["schemas"]["CardNumber"];
 export type Event = components["schemas"]["Event"];
+export type Gap = components["schemas"]["Gap"];
 export type Kind = components["schemas"]["Kind"];
 export type Lab = components["schemas"]["Lab"];
+export type Light = components["schemas"]["Light"];
+export type LightState = components["schemas"]["LightState"];
 export type Owner = components["schemas"]["Owner"];
 export type ParentFrom = components["schemas"]["ParentFrom"];
 export type Problem = components["schemas"]["Problem"];
@@ -310,6 +445,7 @@ export type SiteId = components["schemas"]["SiteId"];
 export type SiteKind = components["schemas"]["SiteKind"];
 export type Status = components["schemas"]["Status"];
 export type WaitingFor = components["schemas"]["WaitingFor"];
+export type Watched = components["schemas"]["Watched"];
 export type $defs = Record<string, never>;
 export interface operations {
   readonly agents: {
@@ -386,6 +522,35 @@ export interface operations {
         };
         content: {
           readonly "text/event-stream": components["schemas"]["Event"];
+        };
+      };
+      /** @description The caller is not OpsFloor's own page. */
+      readonly 403: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  readonly light: {
+    readonly parameters: {
+      readonly query?: never;
+      readonly header?: never;
+      readonly path?: never;
+      readonly cookie?: never;
+    };
+    readonly requestBody?: never;
+    readonly responses: {
+      /** @description The light as it is now. */
+      readonly 200: {
+        headers: {
+          readonly [name: string]: unknown;
+        };
+        content: {
+          readonly "application/json": components["schemas"]["Light"];
         };
       };
       /** @description The caller is not OpsFloor's own page. */

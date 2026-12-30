@@ -3,7 +3,7 @@
   beside it, so a screen reader passes over this.
 -->
 <script lang="ts">
-  import type { Status } from "./api/types.ts";
+  import type { Status } from "../api/types.ts";
 
   const { status }: { status: Status } = $props();
 </script>

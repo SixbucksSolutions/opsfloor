@@ -1,10 +1,8 @@
-//! Where agents run, what they work on, and who of them needs a person.
+//! Where agents run, and what they work on.
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
-
-use crate::agent::{AgentId, WaitingFor};
 
 /// The ID of a machine, chosen by whoever sets it up, such as `laptop`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ToSchema)]
@@ -47,7 +45,7 @@ pub struct Site {
     pub kind: SiteKind,
     /// What a person calls it.
     pub name: String,
-    /// Whether every source on it reports. When one is silent, the list of its agents may lack some, and MUST NOT be shown as
+    /// Whether every source of agents on it reports. When one is silent, the list of its agents may lack some, and MUST NOT be shown as
     /// calm, even when it is empty.
     pub reporting: bool,
     /// When the source on it that has been silent for longest last reported. `null` when one never has. No event is sent for a
@@ -63,17 +61,4 @@ pub struct Project {
     pub name: String,
     /// How many agents work on it now, subagents too.
     pub agents: u32,
-}
-
-/// An agent that cannot go on without a person.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
-pub struct Call {
-    /// Who calls.
-    pub agent: AgentId,
-    /// What it needs.
-    #[schema(required)]
-    pub waiting_for: Option<WaitingFor>,
-    /// Since when, as far as OpsFloor saw it.
-    #[schema(value_type = String, format = DateTime)]
-    pub began_at: Timestamp,
 }

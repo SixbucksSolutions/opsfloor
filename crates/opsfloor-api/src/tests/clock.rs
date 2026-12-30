@@ -9,11 +9,14 @@ use std::{
 };
 
 use axum::{Router, http::Method};
+use jiff::Timestamp;
 use opsfloor_core::{
     agent::{AgentKey, Status},
-    description::{AGENTS, CALLS, EVENTS, PROJECTS, SITES},
+    description::{AGENTS, CALLS, EVENTS, LIGHT, PROJECTS, SITES},
     event::Event,
     fake::{Step, key, laptop, story},
+    floor::Floor,
+    light::LightState,
     source::{AgentKind, Facts, Report, Reporter, Running, Source, SourceInfo, State},
 };
 use tokio::{
@@ -25,7 +28,7 @@ use tokio::{
 use tracing::subscriber::DefaultGuard;
 
 use super::{
-    changed, chat, directed, number,
+    calls, cards, changed, chat, directed, directed_cards, number,
     page::{Page, ask},
     snapshot, titled,
 };
@@ -36,7 +39,11 @@ use crate::{
 
 /// Starts the API as [`crate::start`] does, with its loop on the test's own clock.
 pub(super) fn start(sources: Vec<Box<dyn Source>>) -> Router {
-    let (asker, driver) = Driver::new(sources, |_| Ok(Handle::current()));
+    start_with(Floor::new(), sources)
+}
+
+fn start_with(floor: Floor, sources: Vec<Box<dyn Source>>) -> Router {
+    let (asker, driver) = Driver::new(floor, sources, |_| Ok(Handle::current()));
     tokio::spawn(driver.run());
     router(asker)
 }
@@ -79,7 +86,7 @@ impl Write for Log {
 
 #[tokio::test(start_paused = true)]
 async fn agents_are_unknown_45_seconds_after_their_source_fell_silent() {
-    let sources = story()
+    let sources = story(Timestamp::now())
         .into_iter()
         .map(|source| -> Box<dyn Source> { Box::new(source) })
         .collect();
@@ -90,17 +97,61 @@ async fn agents_are_unknown_45_seconds_after_their_source_fell_silent() {
         .await;
     page.until(|page| page.status("made-up-architect") == Some(Status::Unknown))
         .await;
-    // It spoke last at 5 s.
-    assert_eq!(began.elapsed().as_secs(), 50);
-    page.until(|page| {
-        page.agents
-            .values()
-            .all(|agent| agent.status == Status::Unknown)
-    })
-    .await;
-    assert_eq!(page.agents.len(), 2);
-    assert_eq!(began.elapsed().as_secs(), 50);
+    // It spoke last at 9 s.
+    assert_eq!(began.elapsed().as_secs(), 54);
+    page.until(|page| page.light.state == LightState::Unknown)
+        .await;
+    assert_eq!(began.elapsed().as_secs(), 54);
+    // The other source of agents still reports, and states what the subagent does.
+    let count = |status| {
+        let agents = page.agents.values();
+        agents.filter(|agent| agent.status == status).count()
+    };
+    assert_eq!((count(Status::Unknown), count(Status::Working)), (3, 1));
     assert!(page.sites.values().all(|site| !site.reporting));
+}
+
+/// Both kinds of call reach a page that is open, and so does their end.
+#[tokio::test(start_paused = true)]
+async fn each_change_of_the_calls_is_pushed() {
+    let (sessions, director) = directed("sessions");
+    let (boards, on_boards) = directed_cards();
+    let router = start(vec![sessions, boards]);
+    let mut page = Page::open(&router).await;
+    assert!(matches!(page.next().await, Some(Event::Snapshot { .. })));
+    assert_eq!(page.light.state, LightState::Unknown);
+    director.tell(snapshot(vec![titled("0")]));
+    on_boards.tell(cards(Vec::new()));
+    page.until(|page| page.light.state == LightState::Calm)
+        .await;
+
+    on_boards.tell(cards(vec![calls(7, None)]));
+    page.until(|page| page.light.calls.len() == 1).await;
+    assert_eq!(page.light.state, LightState::On);
+    director.tell(changed(Facts {
+        state: Some(State::Waiting(None)),
+        ..titled("0")
+    }));
+    page.until(|page| page.light.calls.len() == 2).await;
+    // Who comes later, and who asks, get the same.
+    let mut late = Page::open(&router).await;
+    late.next().await.unwrap();
+    assert_eq!(late.light, page.light);
+
+    on_boards.tell(cards(Vec::new()));
+    director.tell(changed(titled("0")));
+    page.until(|page| page.light.state == LightState::Calm)
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_page_knows_from_the_start_whether_this_is_a_drill() {
+    for (floor, is_drill) in [(Floor::new(), false), (Floor::for_a_drill(), true)] {
+        let router = start_with(floor, Vec::new());
+        let mut page = Page::open(&router).await;
+        page.next().await.unwrap();
+        assert_eq!(page.is_drill, is_drill);
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -109,7 +160,7 @@ async fn a_source_that_only_sends_heartbeats_is_not_silent() {
     let router = start(vec![source]);
     director.tell(snapshot(vec![titled("0")]));
     let mut page = Page::open(&router).await;
-    page.until(|page| page.status("chat").is_some()).await;
+    page.until(Page::has_the_chat).await;
     let more = timeout(Duration::from_mins(10), page.next_change()).await;
     assert!(more.is_err(), "Nothing changed, and yet it sent {more:?}");
 }
@@ -129,7 +180,7 @@ async fn a_heartbeat_comes_at_least_every_15_seconds() {
 
 #[tokio::test(start_paused = true)]
 async fn when_the_loop_is_over_nothing_looks_alive() {
-    let (asker, driver) = Driver::new(Vec::new(), |_| Ok(Handle::current()));
+    let (asker, driver) = Driver::new(Floor::new(), Vec::new(), |_| Ok(Handle::current()));
     let running = tokio::spawn(driver.run());
     let router = router(asker);
     let mut page = Page::open(&router).await;
@@ -140,7 +191,7 @@ async fn when_the_loop_is_over_nothing_looks_alive() {
     // One heartbeat may be on its way already.
     let rest = async { while page.next().await.is_some() {} };
     timeout(Duration::from_mins(1), rest).await.unwrap();
-    for path in [AGENTS, PROJECTS, SITES, CALLS, EVENTS] {
+    for path in [AGENTS, PROJECTS, SITES, CALLS, LIGHT, EVENTS] {
         assert_eq!(ask(&router, Method::GET, path).await.status(), 503);
     }
 }
@@ -151,7 +202,7 @@ async fn a_client_that_fell_behind_gets_everything_anew() {
     let router = start(vec![source]);
     director.tell(snapshot(vec![titled("0")]));
     let mut quick = Page::open(&router).await;
-    quick.until(|page| page.status("chat").is_some()).await;
+    quick.until(Page::has_the_chat).await;
     let mut slow = Page::open(&router).await;
 
     let last = 3 * BACKLOG;
@@ -175,9 +226,9 @@ async fn a_client_that_fell_behind_gets_everything_anew() {
 #[tokio::test(start_paused = true)]
 async fn a_loop_that_hangs_is_said_to_be_lost_after_a_few_seconds() {
     // Nobody runs it, and to those who ask that is the same.
-    let (asker, _hangs) = Driver::new(Vec::new(), |_| Ok(Handle::current()));
+    let (asker, _hangs) = Driver::new(Floor::new(), Vec::new(), |_| Ok(Handle::current()));
     let router = router(asker);
-    for path in [AGENTS, PROJECTS, SITES, CALLS, EVENTS] {
+    for path in [AGENTS, PROJECTS, SITES, CALLS, LIGHT, EVENTS] {
         let asked = Instant::now();
         assert_eq!(ask(&router, Method::GET, path).await.status(), 503);
         assert_eq!(asked.elapsed().as_secs(), 3);
@@ -188,7 +239,7 @@ async fn a_loop_that_hangs_is_said_to_be_lost_after_a_few_seconds() {
 fn a_loop_that_panics_is_in_the_log() {
     let (log, _guard) = Log::keep();
     let runtime = Runtime::new().unwrap();
-    let (asker, driver) = Driver::new(Vec::new(), |_| Ok(runtime.handle().clone()));
+    let (asker, driver) = Driver::new(Floor::new(), Vec::new(), |_| Ok(runtime.handle().clone()));
     let router = router(asker.clone());
     let asked = runtime.spawn(async move {
         let nothing = asker.read(|_| panic!("Read: Secret title")).await;
@@ -228,7 +279,7 @@ impl Source for Lends {
 async fn a_report_that_waited_while_the_loop_was_held_up_is_no_silence() {
     let (lend, lent) = oneshot::channel();
     let sources: Vec<Box<dyn Source>> = vec![Box::new(Lends(lend))];
-    let (asker, driver) = Driver::new(sources, |_| Ok(Handle::current()));
+    let (asker, driver) = Driver::new(Floor::new(), sources, |_| Ok(Handle::current()));
     let router = router(asker);
     let reporter = lent.await.unwrap();
     // The loop runs only while the test lets it.
@@ -239,7 +290,7 @@ async fn a_report_that_waited_while_the_loop_was_held_up_is_no_silence() {
             let first = Report::Snapshot(vec![titled("0")]);
             reporter.send(first).await.unwrap();
             let mut page = Page::open(&router).await;
-            page.until(|page| page.status("chat").is_some()).await;
+            page.until(Page::has_the_chat).await;
             page
         } => page,
     };

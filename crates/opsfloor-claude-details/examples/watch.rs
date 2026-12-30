@@ -184,6 +184,7 @@ async fn watch(options: &Options) -> Result<(), Box<dyn Error>> {
                 here.remove(&key);
                 say(&format!("Gone: {}{}", short(&key), options.age(&key)));
             }
+            Report::Cards(_) => return Err("It has no cards".into()),
             Report::Heartbeat => say("Heartbeat"),
         }
     }

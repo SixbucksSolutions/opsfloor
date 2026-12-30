@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { agent, subagent } from "../tests/made-up.ts";
-import type { Agent } from "./api/types.ts";
+import { agent, storyUntil, subagent } from "../../tests/made-up.ts";
+import type { Agent } from "../api/types.ts";
+import { after, emptyFloor } from "../floor.ts";
 import { type Branch, treeOf } from "./tree.ts";
 
 /** The tree in one line, such as `a(b(c) d)`. */
@@ -17,7 +18,34 @@ function tree(...agents: readonly Agent[]): string {
   return drawn(treeOf(byId));
 }
 
+/** The titles in the made-up story, each as far to the right as its agent is deep. */
+function titlesAt(seconds: number): string[] {
+  let floor = emptyFloor;
+  for (const event of storyUntil(seconds)) {
+    floor = after(floor, event);
+  }
+  const lines = (branches: readonly Branch[], depth: number): string[] =>
+    branches.flatMap(({ agent: { title }, children }) => [
+      `${"  ".repeat(depth)}${title}`,
+      ...lines(children, depth + 1),
+    ]);
+  return lines(treeOf(floor.agents), 0);
+}
+
 describe("The tree", () => {
+  it("Has four levels in the made-up story", () => {
+    const four = [
+      "Lighthouse keeper",
+      "  Lighthouse architect",
+      "    Lamp dev lead",
+      "      Count the lamp's steps",
+    ];
+    const start = titlesAt(1);
+    expect(start).toStrictEqual(expect.arrayContaining(four));
+    expect(start).toContain("    Read the lamp's manual");
+    expect(titlesAt(113)).toStrictEqual(four);
+  });
+
   it("Puts each agent under the one that started it, however deep, and in any order", () => {
     const agents = [
       subagent("c", "a", { parent: "b" }),

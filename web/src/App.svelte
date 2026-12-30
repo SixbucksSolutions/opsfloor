@@ -1,40 +1,36 @@
 <!--
-  The page: every agent that OpsFloor knows, and whether the page and OpsFloor themselves still get news.
+  The page: whether it still gets news from OpsFloor, every agent on the left, and on the right the light that says who needs a person.
+
+  It only puts the parts in their places. What stands in one is that part's own, and `PartProps` is all that each of them gets.
 -->
 <script lang="ts">
-  import AgentRow from "./AgentRow.svelte";
-  import type { Site } from "./api/types.ts";
+  import { callersOf } from "./floor.ts";
+  import Light from "./light/Light.svelte";
   import { Live } from "./live.svelte.ts";
-  import { treeOf } from "./tree.ts";
+  import Tree from "./tree/Tree.svelte";
   import { countsOf, timeWords } from "./words.ts";
 
   const live = new Live();
   $effect(() => live.start());
 
   const link = $derived(live.link);
+  const floor = $derived(live.floor);
   const isOld = $derived(link.state === "lost");
-  const agents = $derived(live.floor.agents);
-  const sites = $derived([...live.floor.sites.values()]);
-  const silentSites = $derived(sites.filter(({ reporting }) => !reporting));
-  const branches = $derived(treeOf(agents));
-  const hasNews = $derived(link.state === "live" || sites.length > 0);
-
-  /** The machine matters only when there is more than one. */
-  function siteName(id: string): string | undefined {
-    return sites.length > 1
-      ? (live.floor.sites.get(id)?.name ?? id)
-      : undefined;
-  }
 
   /** For the console of the browser, since a boundary keeps the mistake to itself. */
   function note(mistake: unknown): void {
     reportError(mistake);
   }
-
-  function isEmpty({ id }: Site): boolean {
-    return agents.values().every(({ site }) => site !== id);
-  }
 </script>
+
+<!-- In every header, that of a page that cannot be drawn too. -->
+{#snippet drill()}
+  {#if floor.drill}
+    <p class="drill">
+      <strong>This is a drill.</strong> Somebody can silence OpsFloor's news on purpose.
+    </p>
+  {/if}
+{/snippet}
 
 <!-- Whatever goes wrong while the page is drawn takes away all of it. Otherwise it could say that it is live, and not show who waits. -->
 <svelte:boundary onerror={note}>
@@ -52,8 +48,8 @@
       {/if}
     </p>
     <p class="counts">
-      {#if isOld && agents.size > 0}<span>Last known:</span>{/if}
-      {#each countsOf(agents.values()) as { status, count }, place (status)}
+      {#if isOld && floor.agents.size > 0}<span>Last known:</span>{/if}
+      {#each countsOf(floor.agents.values(), callersOf(floor)) as { status, count }, place (status)}
         {#if place > 0}<span class="separator">,</span>{/if}<span
           class={status}
         >
@@ -62,6 +58,7 @@
         </span>
       {/each}
     </p>
+    {@render drill()}
   </header>
 
   {#if link.state === "lost"}
@@ -81,49 +78,20 @@
   {/if}
 
   <main class={{ old: isOld }}>
-    {#each silentSites as site (site.id)}
-      <section class="notice silent">
-        <h2><bdi>{site.name}</bdi> does not report</h2>
-        <p>
-          {#if isEmpty(site)}
-            The list has no agent of it because nobody is watching. Some may be
-            running, and some may wait for you.
-          {:else}
-            Agents may be missing here, and what you see of them may be old.
-          {/if}
-          {#if site.seen_at === null}
-            It has not reported since OpsFloor started.
-          {:else}
-            It last reported at {timeWords(site.seen_at, live.today)}.
-          {/if}
-        </p>
-      </section>
-    {/each}
-
-    {#if branches.length > 0}
-      <ul>
-        {#each branches as branch (branch.agent.id)}
-          <AgentRow {branch} {isOld} today={live.today} {siteName} />
-        {/each}
-      </ul>
-    {:else if hasNews && sites.length === 0}
-      <section class="notice silent">
-        <h2>OpsFloor watches no machine</h2>
-        <p>So it cannot see any agent, and some may be running.</p>
-      </section>
-    {:else if hasNews && silentSites.length === 0}
-      <p class="empty">
-        {isOld
-          ? "No agent was running when the last news came."
-          : "No agent is running."}
-      </p>
-    {/if}
+    <!-- First, since a person who goes through the page with the keyboard or a screen reader needs it first too. -->
+    <div class="light">
+      <Light {floor} {link} {isOld} today={live.today} />
+    </div>
+    <div class="tree">
+      <Tree {floor} {link} {isOld} today={live.today} />
+    </div>
   </main>
 
   {#snippet failed()}
     <header>
       <h1>OpsFloor</h1>
       <p role="status" class="link">Not live</p>
+      {@render drill()}
     </header>
     <section class="notice lost" role="alert">
       <h2>This page cannot show what OpsFloor sent</h2>
@@ -137,14 +105,18 @@
 
 <style>
   :global(:root) {
-    --alarm: #b3261e;
     --busy: #0b6b3a;
+    /* Somebody needs a person. It is yellow, by Terry's decision, and nothing else on the page is. */
+    --call: #ffd60a;
+    /* Something is not known. It is orange, and never fills a row or the light, so that nobody takes it for a call. */
     --doubt: #8a4b00;
     --ground: #fff;
+    /* How high the header is in a window with two columns. */
+    --header: 3.5rem;
     --hatch: #f6ead9;
     --line: #dcdfe4;
     --link: #0b57d0;
-    --on-alarm: #fff;
+    --on-call: #1b1d21;
     --quiet: #5c6370;
     --text: #1b1d21;
 
@@ -159,16 +131,22 @@
     scroll-padding-block-start: 6rem;
   }
 
+  :global(:root:has(.drill)) {
+    --header: 5rem;
+
+    scroll-padding-block-start: 10rem;
+  }
+
   @media (prefers-color-scheme: dark) {
     :global(:root) {
-      --alarm: #ffb4ab;
       --busy: #6fdc9b;
-      --doubt: #ffb95c;
+      --call: #ffe03d;
+      --doubt: #ff9d66;
       --ground: #15171a;
       --hatch: #2b241a;
       --line: #33373d;
       --link: #a8c7fa;
-      --on-alarm: #4a0804;
+      --on-call: #1f1a00;
       --quiet: #a4abb6;
       --text: #e8eaed;
     }
@@ -182,7 +160,7 @@
   main,
   .notice {
     box-sizing: border-box;
-    max-inline-size: 90rem;
+    max-inline-size: 110rem;
   }
 
   /* It stays in view, so that nobody who waits is only below the edge of the window. Its height never depends on the counts. */
@@ -213,12 +191,6 @@
     font-size: 1rem;
   }
 
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-  }
-
   .link {
     font-weight: 600;
   }
@@ -237,6 +209,11 @@
     white-space: nowrap;
   }
 
+  /* A line with nothing in it would make the header a little lower, and all that is under it would move. */
+  .counts::after {
+    content: "\200b" / "";
+  }
+
   .counts > span {
     margin-inline-end: 0.75rem;
   }
@@ -250,15 +227,22 @@
 
   /* As its row looks. */
   .counts > .waiting {
-    background: var(--alarm);
-    color: var(--on-alarm);
+    background: var(--call);
+    color: var(--on-call);
     font-weight: 800;
     padding-inline: 0.5rem;
   }
 
-  h2 {
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .drill {
+    grid-column: 1 / -1;
+  }
+
+  /* The light stands above the tree. What it says there MUST NOT move a row, so it keeps its own height (`light/Light.svelte`). */
+  main {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: minmax(0, 1fr);
+    padding-block-start: 0.75rem;
   }
 
   .notice {
@@ -268,32 +252,24 @@
     padding: 0.625rem 0.75rem;
   }
 
-  .silent h2 {
-    color: var(--doubt);
-  }
-
   .notice.lost {
     border: 3px solid var(--text);
   }
 
-  .empty {
-    color: var(--quiet);
-    padding: 1rem;
-  }
-
   /* No color at all, so that nothing here looks as if it were true now. It stays as easy to read. */
   .old {
-    --alarm: var(--quiet);
     --busy: var(--quiet);
+    --call: var(--quiet);
     --doubt: var(--quiet);
     --link: var(--quiet);
-    --on-alarm: var(--ground);
+    --on-call: var(--ground);
 
     color: var(--quiet);
     filter: grayscale(1);
   }
 
-  header.old .link {
+  header.old .link,
+  header.old .drill {
     color: var(--text);
   }
 
@@ -307,10 +283,36 @@
     }
   }
 
+  /*
+    From here on there is room for both. The light stays in view while the tree moves past it, and what does not fit into the window can be
+    reached by scrolling in it. `light/Light.svelte` has the same width.
+  */
+  @media (width >= 75rem) {
+    main {
+      align-items: start;
+      gap: 1rem;
+      grid-template-areas: "tree light";
+      grid-template-columns: minmax(0, 1fr) 24rem;
+      padding-inline-end: 1rem;
+    }
+
+    .tree {
+      grid-area: tree;
+    }
+
+    .light {
+      grid-area: light;
+      inset-block-start: calc(var(--header) + 0.5rem);
+      max-block-size: calc(100dvh - var(--header) - 1rem);
+      overflow-y: auto;
+      position: sticky;
+    }
+  }
+
   @media (forced-colors: active) {
     .counts > .waiting {
-      --alarm: Highlight;
-      --on-alarm: HighlightText;
+      --call: Highlight;
+      --on-call: HighlightText;
 
       forced-color-adjust: none;
     }

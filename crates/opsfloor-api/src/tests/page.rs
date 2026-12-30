@@ -13,6 +13,7 @@ use opsfloor_core::{
     description::EVENTS,
     event::Event,
     fake::key,
+    light::{Light, Watched},
     place::{Site, SiteId},
 };
 use tower::ServiceExt as _;
@@ -35,6 +36,8 @@ pub(super) struct Page {
     patience: u32,
     pub(super) agents: BTreeMap<AgentId, Agent>,
     pub(super) sites: BTreeMap<SiteId, Site>,
+    pub(super) light: Light,
+    pub(super) is_drill: bool,
 }
 
 impl Page {
@@ -66,6 +69,8 @@ impl Page {
             patience,
             agents: BTreeMap::new(),
             sites: BTreeMap::new(),
+            light: Light::default(),
+            is_drill: false,
         }
     }
 
@@ -87,7 +92,14 @@ impl Page {
     pub(super) async fn next(&mut self) -> Option<Event> {
         let event: Event = serde_json::from_str(&self.next_text().await?).unwrap();
         match event.clone() {
-            Event::Snapshot { agents, sites } => {
+            Event::Snapshot {
+                agents,
+                sites,
+                light,
+                drill,
+            } => {
+                self.light = light;
+                self.is_drill = drill;
                 self.agents = agents.into_iter().map(|agent| (agent.id, agent)).collect();
                 self.sites = sites
                     .into_iter()
@@ -103,6 +115,7 @@ impl Page {
             Event::Site { site } => {
                 self.sites.insert(site.id.clone(), site);
             }
+            Event::Light { light } => self.light = light,
             Event::Heartbeat { .. } => {
                 self.patience = self.patience.checked_sub(1).unwrap();
             }
@@ -125,6 +138,15 @@ impl Page {
         while !is_so(self) {
             self.next().await.unwrap();
         }
+    }
+
+    /// Whether the page has all that comes of the first report about the chat: the chat, and then a light that knows of the agents.
+    pub(super) fn has_the_chat(&self) -> bool {
+        let sees_agents = |light: &Light| {
+            let mut gaps = light.gaps.iter();
+            gaps.all(|gap| gap.watched != Watched::Agents)
+        };
+        self.status("chat").is_some() && sees_agents(&self.light)
     }
 
     /// What the page says of an agent of the first lab. `None` when it is not on the list.

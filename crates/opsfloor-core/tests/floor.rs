@@ -12,7 +12,7 @@ use opsfloor_core::{
     agent::{Agent, AgentId, AgentKey, ParentFrom, Status, WaitingFor},
     event::Event,
     fake::{key, laptop},
-    floor::{Floor, Now, UnknownSource},
+    floor::{Floor, Now, Refused},
     source::{
         AgentKind, Facts, Parent, Report, SILENT_AFTER, SourceId, SourceInfo, SourceReport, State,
     },
@@ -417,7 +417,7 @@ fn an_agent_says_since_when_it_waits() {
     let events = test.at(5).sessions_say(changed(waits.clone()));
     let first = Some(start() + Duration::from_secs(5));
     assert!(
-        matches!(&*events, [Event::Agent { agent }] if agent.waiting_since == first),
+        matches!(&*events, [Event::Agent { agent }, Event::Light { .. }] if agent.waiting_since == first),
         "{events:?}"
     );
 
@@ -492,5 +492,5 @@ fn a_source_that_nobody_added_is_refused() {
         },
         test.now,
     );
-    assert_eq!(answer, Err(UnknownSource(stranger)));
+    assert_eq!(answer, Err(Refused::Unknown(stranger)));
 }

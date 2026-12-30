@@ -9,6 +9,8 @@ use tokio::sync::mpsc;
 
 use crate::{
     agent::{AgentKey, Kind, Owner, ParentFrom, Status, WaitingFor},
+    card::CardFacts,
+    light::Watched,
     place::{SiteId, SiteKind},
 };
 
@@ -37,28 +39,71 @@ pub struct SourceSite {
 #[serde(transparent)]
 pub struct SourceId(String);
 
+impl SourceId {
+    /// The name as text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 impl fmt::Display for SourceId {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.0)
     }
 }
 
-/// Who a source is, and where.
+/// What a source watches, and where.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Watches {
+    /// The agents on this machine. All those that it states the status of run there.
+    Agents(SourceSite),
+    /// The cards of a service that has boards.
+    Cards {
+        /// What a person calls that service. It is what the page names when the source is silent.
+        name: String,
+    },
+}
+
+impl Watches {
+    /// The field of the API that this stands for.
+    #[must_use]
+    pub const fn watched(&self) -> Watched {
+        match self {
+            Self::Agents(_) => Watched::Agents,
+            Self::Cards { .. } => Watched::Cards,
+        }
+    }
+}
+
+/// Who a source is, and what it watches.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct SourceInfo {
     /// Its name.
     pub id: SourceId,
-    /// Its machine. All agents that it states the status of run there.
-    pub site: SourceSite,
+    /// What it watches. The floor takes from it what belongs to that, and nothing else.
+    pub watches: Watches,
 }
 
 impl SourceInfo {
-    /// Describes the source `what` on a machine. The same `what` on two machines is two sources.
+    /// Describes a source of agents: `what` on a machine. The same `what` on two machines is two sources.
     #[must_use]
     pub fn new(what: &str, site: SourceSite) -> Self {
         Self {
             id: SourceId(format!("{what}@{}", site.id.as_str())),
-            site,
+            watches: Watches::Agents(site),
+        }
+    }
+
+    /// Describes a source of cards. `what` MUST be unique among all sources, and `name` is what a person calls the service.
+    #[must_use]
+    pub fn of_cards(what: &str, name: &str) -> Self {
+        Self {
+            id: SourceId(what.to_owned()),
+            watches: Watches::Cards {
+                name: name.to_owned(),
+            },
         }
     }
 }
@@ -157,8 +202,6 @@ pub struct Facts {
     pub project: Option<String>,
     /// The folder that it works in.
     pub folder: Option<String>,
-    /// The card that it works on.
-    pub ticket: Option<String>,
     /// The title of its session.
     pub title: Option<String>,
     /// How many shell commands run under it now.
@@ -182,7 +225,6 @@ impl Facts {
             effort: None,
             project: None,
             folder: None,
-            ticket: None,
             title: None,
             commands: None,
             owner: None,
@@ -191,7 +233,7 @@ impl Facts {
     }
 }
 
-/// What a source says.
+/// What a source says. The first three are for a source of agents, and [`Self::Cards`] is for a source of cards.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Report {
@@ -202,6 +244,12 @@ pub enum Report {
     Changed(Box<Facts>),
     /// This source no longer knows the agent, because it ended.
     Gone(AgentKey),
+    /// Every card that an agent works on or that needs a person, on every board. It replaces all that this source said before. A source of
+    /// cards has no other report beside its heartbeat, and says everything again at each change.
+    ///
+    /// It MUST NOT be sent while the source could not read all of it, since a card that is left out calls nobody anymore. The source
+    /// says nothing then, and falls silent.
+    Cards(Vec<CardFacts>),
     /// Nothing changed, and the source is alive.
     Heartbeat,
 }
@@ -265,15 +313,14 @@ pub fn reports() -> (mpsc::Sender<SourceReport>, mpsc::Receiver<SourceReport>) {
 /// starts it again.
 pub type Running = Pin<Box<dyn Future<Output = Result<(), Box<dyn Error + Send + Sync>>> + Send>>;
 
-/// Something that watches one kind of record on one machine.
+/// Something that watches the agents of one machine, or the cards of one service.
 ///
 /// - It MUST push a change when it happens. It MUST NOT ask on a timer where the system can tell it.
-/// - Its first report MUST be a [`Report::Snapshot`], also when it knows of no agent.
-/// - It MUST get over by itself what it can get over, such as a lost event: it reads everything again and reports a new
-///   [`Report::Snapshot`]. It MUST end with an error only when it cannot go on, since nobody starts it again.
+/// - Its first report MUST be a [`Report::Snapshot`], also when it knows of no agent. For a source of cards it is a [`Report::Cards`].
+/// - It MUST get over by itself what it can get over, such as a lost event: it reads everything again and reports all of it anew. It MUST end with an error only when it cannot go on, since nobody starts it again.
 /// - It MUST report at least every [`HEARTBEAT_EVERY`]. The heartbeat MUST come from the same loop that watches, so that a source
 ///   that hangs falls silent.
-/// - It MUST NOT send any text of a chat, except a session's title (docs/adr/0006).
+/// - It MUST NOT send any text of a chat, except a session's title (docs/adr/0006). What an agent wrote on a card is no chat.
 pub trait Source: Send {
     /// Who it is, and where. The answer MUST always be the same.
     fn info(&self) -> SourceInfo;

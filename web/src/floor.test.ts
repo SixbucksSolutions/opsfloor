@@ -1,11 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { agent, laptop } from "../tests/made-up.ts";
-import type { Agent, Event } from "./api/types.ts";
-import { after, emptyFloor, type Floor } from "./floor.ts";
+import {
+  agent,
+  call,
+  laptop,
+  light,
+  silentLaptop,
+  storyUntil,
+} from "../tests/made-up.ts";
+import type { Agent, Event, Light } from "./api/types.ts";
+import {
+  after,
+  callersOf,
+  emptyFloor,
+  type Floor,
+  seesEverything,
+} from "./floor.ts";
 
-function snapshot(...agents: readonly Agent[]): Event {
-  return { type: "snapshot", agents, sites: [laptop()] };
+function snapshotWith(now: Light, ...agents: readonly Agent[]): Event {
+  return {
+    type: "snapshot",
+    agents,
+    sites: [laptop()],
+    light: now,
+    drill: false,
+  };
 }
+
+const snapshot = (...agents: readonly Agent[]): Event =>
+  snapshotWith(light(), ...agents);
+
+/** The light when these call. */
+const calling = (...ids: readonly string[]): Light =>
+  light({ calls: ids.map((id) => call(id)) });
+const news = (now: Light): Event => ({ type: "light", light: now });
 
 function afterAll(...events: readonly Event[]): Floor {
   let floor = emptyFloor;
@@ -19,6 +46,7 @@ const doing = ({ agents }: Floor): unknown[] =>
   [...agents.values()].map(({ status, waiting_for: need }) => [status, need]);
 
 const ids = ({ agents }: Floor): string[] => [...agents.keys()];
+const callIds = ({ light: { calls } }: Floor): string[] => [...calls.keys()];
 
 describe("The floor", () => {
   it("Orders what it does not know yet by project and title", () => {
@@ -62,7 +90,7 @@ describe("The floor", () => {
   });
 
   it("Makes what a newer OpsFloor says into what this page knows", () => {
-    const news = [
+    const agents = [
       Object.assign(agent("a"), { status: "waiting", waiting_for: "payment" }),
       Object.assign(agent("b"), { status: "dreaming" }),
     ];
@@ -71,10 +99,138 @@ describe("The floor", () => {
       ["unknown", null],
     ];
     const single = afterAll(
-      ...news.map((one): Event => ({ type: "agent", agent: one })),
+      ...agents.map((one): Event => ({ type: "agent", agent: one })),
     );
-    const whole = afterAll(snapshot(...news));
+    const whole = afterAll(snapshot(...agents));
     expect(doing(single)).toStrictEqual(wanted);
     expect(doing(whole)).toStrictEqual(wanted);
+  });
+});
+
+describe("The light on the floor", () => {
+  it("Is not known before the first news", () => {
+    expect(emptyFloor.light.state).toBe("unknown");
+    expect(emptyFloor.drill).toBe(false);
+  });
+
+  // The table in crates/opsfloor-core/src/fake.rs. The last column is whether there may be more calls.
+  it.for([
+    [0, "unknown", 0, true],
+    [0.5, "unknown", 0, true],
+    [1, "calm", 0, false],
+    [2, "on", 1, false],
+    [3, "on", 2, false],
+    [4, "on", 2, false],
+    [5, "on", 1, false],
+    [6, "on", 3, false],
+    [7, "on", 3, false],
+    [8, "on", 3, false],
+    [9, "calm", 0, false],
+    [10, "calm", 0, false],
+    [54, "unknown", 0, true],
+    [56, "on", 1, true],
+    [58, "unknown", 0, true],
+    [60, "calm", 0, false],
+    [103, "unknown", 0, true],
+    [105, "on", 1, true],
+    [107, "unknown", 0, true],
+    [109, "calm", 0, false],
+    [111, "unknown", 0, true],
+    [113, "calm", 0, false],
+  ] as const)(
+    "Is right %s s into the made-up story: %s, %i calls, maybe more: %s",
+    ([seconds, state, calls, maybeMore]) => {
+      const now = afterAll(...storyUntil(seconds)).light;
+      expect([now.state, now.calls.size, !seesEverything(now)]).toStrictEqual([
+        state,
+        calls,
+        maybeMore,
+      ]);
+    },
+  );
+
+  it("Names an agent that nobody can read although its source reports", () => {
+    const { agents, light: now } = afterAll(...storyUntil(111));
+    expect(now.gaps).toStrictEqual([]);
+    expect(now.unclear.map((id) => agents.get(id)?.title)).toStrictEqual([
+      "Lighthouse keeper",
+    ]);
+  });
+
+  it("Keeps a call where it is, through news and through a new snapshot", () => {
+    const floor = afterAll(
+      snapshotWith(calling("b", "a")),
+      // One that has waited longer than the others is known only now.
+      news(calling("new", "a", "b")),
+    );
+    expect(callIds(floor)).toStrictEqual(["b", "a", "new"]);
+    const later = after(floor, snapshotWith(calling("newer", "new", "a")));
+    expect(callIds(later)).toStrictEqual(["a", "new", "newer"]);
+    // One that is answered and calls again is a new one.
+    const without = after(later, news(calling("new")));
+    const again = after(without, news(calling("a", "new")));
+    expect(callIds(again)).toStrictEqual(["new", "a"]);
+  });
+
+  it("Takes what is new about a call that it knows", () => {
+    const written = call("a", { what: "Allow it" });
+    const floor = afterAll(
+      news(calling("a")),
+      news(light({ calls: [written] })),
+    );
+    expect(floor.light.calls.get("a")?.what).toBe("Allow it");
+  });
+
+  it("Makes what a newer OpsFloor says of the light into what this page knows", () => {
+    const strange = Object.assign(light(), {
+      state: "blinking",
+      calls: [Object.assign(call("a"), { waiting_for: "payment" })],
+      gaps: [{ ...silentLaptop, watched: "phones" }, silentLaptop],
+    });
+    const floor = afterAll(news(strange));
+    expect(floor.light.state).toBe("unknown");
+    expect(floor.light.calls.get("a")?.waiting_for).toBe("other");
+    expect(floor.light.gaps.map(({ watched }) => watched)).toStrictEqual([
+      "other",
+      "agents",
+    ]);
+  });
+
+  it("Says which agents need a person, those that only have a card too", () => {
+    const calls = [
+      call("one", { agent: "idle" }),
+      call("nobody"),
+      call("two", { agent: "idle" }),
+    ];
+    const floor = afterAll(
+      snapshotWith(
+        light({ calls }),
+        agent("idle"),
+        agent("quiet"),
+        // The news of its call has not come yet.
+        agent("waits", { status: "waiting" }),
+      ),
+    );
+    const callers = [...callersOf(floor)].map(([id, its]) => [
+      id,
+      its.map((one) => one.id),
+    ]);
+    expect(callers).toStrictEqual([
+      ["waits", []],
+      ["idle", ["one", "two"]],
+    ]);
+  });
+
+  it("Says that it is a drill until another program says otherwise", () => {
+    const drill: Event = {
+      type: "snapshot",
+      agents: [],
+      sites: [],
+      light: light(),
+      drill: true,
+    };
+    const floor = afterAll(drill, news(light()));
+    expect(floor.drill).toBe(true);
+    expect(after(floor, snapshot()).drill).toBe(false);
   });
 });

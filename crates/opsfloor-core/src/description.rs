@@ -12,7 +12,8 @@ use utoipa::{
 use crate::{
     agent::Agent,
     event::Event,
-    place::{Call, Project, Site},
+    light::{Call, Light},
+    place::{Project, Site},
 };
 
 /// Every agent.
@@ -21,8 +22,10 @@ pub const AGENTS: &str = "/api/v1/agents";
 pub const PROJECTS: &str = "/api/v1/projects";
 /// Every machine.
 pub const SITES: &str = "/api/v1/sites";
-/// Every agent that needs a person.
+/// Everybody who needs a person.
 pub const CALLS: &str = "/api/v1/calls";
+/// Whether anybody needs a person.
+pub const LIGHT: &str = "/api/v1/light";
 /// Each change, as it happens.
 pub const EVENTS: &str = "/api/v1/events";
 
@@ -49,6 +52,7 @@ pub struct Problem {
         calls::projects,
         calls::sites,
         calls::calls,
+        calls::light,
         calls::events
     )
 )]
@@ -90,7 +94,7 @@ impl Modify for FieldsExplained {
     reason = "The macro reads these functions, and nobody calls them"
 )]
 mod calls {
-    use super::{Agent, Call, Event, Problem, Project, Site};
+    use super::{Agent, Call, Event, Light, Problem, Project, Site};
 
     #[utoipa::path(
         get,
@@ -128,13 +132,25 @@ mod calls {
     #[utoipa::path(
         get,
         path = "/api/v1/calls",
-        description = "Every agent that cannot go on without a person.",
+        description = "Everybody who cannot go on without a person, as far as OpsFloor can see. An empty list MUST NOT be shown as calm: \
+                       that is for the light to say.",
         responses(
             (status = 200, description = "The one that has waited longest comes first.", body = Vec<Call>),
             (status = 403, description = "The caller is not OpsFloor's own page.", body = Problem),
         )
     )]
     pub(super) const fn calls() {}
+
+    #[utoipa::path(
+        get,
+        path = "/api/v1/light",
+        description = "Whether anybody needs a person, who, and what OpsFloor cannot see.",
+        responses(
+            (status = 200, description = "The light as it is now.", body = Light),
+            (status = 403, description = "The caller is not OpsFloor's own page.", body = Problem),
+        )
+    )]
+    pub(super) const fn light() {}
 
     #[utoipa::path(
         get,
@@ -155,7 +171,7 @@ mod tests {
     #[test]
     fn the_constants_are_the_paths_of_the_description() {
         let described: Vec<String> = Description::openapi().paths.paths.into_keys().collect();
-        let mut constants = [AGENTS, PROJECTS, SITES, CALLS, EVENTS].map(str::to_owned);
+        let mut constants = [AGENTS, PROJECTS, SITES, CALLS, LIGHT, EVENTS].map(str::to_owned);
         constants.sort();
         assert_eq!(described, constants);
     }

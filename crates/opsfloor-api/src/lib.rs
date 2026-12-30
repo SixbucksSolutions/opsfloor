@@ -1,4 +1,4 @@
-//! The API: who runs, and each change as it happens.
+//! The API: who runs, who needs a person, and each change as it happens.
 //!
 //! RFC 2119 keywords; the capitals are load-bearing.
 //!
@@ -36,7 +36,7 @@ use std::{
 };
 
 use axum::Router;
-use opsfloor_core::source::Source;
+use opsfloor_core::{floor::Floor, source::Source};
 use tokio::runtime::Builder;
 use tracing::error;
 
@@ -55,8 +55,19 @@ pub use crate::ending::{Ending, StillRuns};
 /// server without it. After that, [`Ending::wait`] waits until the sources have ended. One that hangs is left behind after a second, so
 /// it does not hold up the end of the program.
 pub fn start(sources: Vec<Box<dyn Source>>) -> (Router, Ending) {
+    start_with(Floor::new(), sources)
+}
+
+/// Does the same as [`start`], and tells every page that this is a drill, in which somebody can make a source silent on purpose.
+///
+/// It gives no way to do that. Whoever calls this puts it into the sources, and MUST NOT do so without calling this.
+pub fn start_drill(sources: Vec<Box<dyn Source>>) -> (Router, Ending) {
+    start_with(Floor::for_a_drill(), sources)
+}
+
+fn start_with(floor: Floor, sources: Vec<Box<dyn Source>>) -> (Router, Ending) {
     let mut rooms = Rooms::default();
-    let (asker, driver) = Driver::new(sources, |name| rooms.add(name));
+    let (asker, driver) = Driver::new(floor, sources, |name| rooms.add(name));
     let (runs, ended) = mpsc::channel();
     let started = thread::Builder::new()
         .name("floor".to_owned())
