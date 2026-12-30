@@ -42,6 +42,7 @@ describe("The short name of a model", () => {
   it("Leaves out the date of a build and the size of the context", () => {
     expect(named("anthropic", "claude-haiku-5-5-20261001")).toBe("Haiku");
     expect(named("anthropic", "claude-opus-5-6[1m]")).toBe("Opus");
+    expect(named("anthropic", "claude-opus-5-6[200K]")).toBe("Opus");
   });
 
   it("Says so when the version is not known", () => {
@@ -56,6 +57,15 @@ describe("The short name of a model", () => {
     ["openai", "codex-auto-review"],
     ["openai", "o3"],
     ["anthropic", "claude-opus-5-6-preview"],
+    ["anthropic", "claude-opus-5-6[preview]"],
+    ["anthropic", "claude-opus-5-6[1m][preview]"],
+    ["anthropic", "opus[preview]"],
+    ["openai", "gpt-6.3-astra-2026-12-01"],
+    ["openai", "gpt-6.3-astra-2026-12-10[1m]"],
+    ["openai", "gpt-6.3-astra-12-01"],
+    ["openai", "gpt-6.3-astra-12-10"],
+    ["anthropic", "claude-opus-5-6-12-10"],
+    ["anthropic", "claude-opus-5-6-2026-12-10"],
     ["anthropic", "us.anthropic.claude-opus-5-6-v1:0"],
     ["anthropic", "astra"],
     ["anthropic", "gpt-6.3-astra"],
@@ -72,6 +82,7 @@ describe("The short name of a model", () => {
       old,
       { lab: "anthropic", model: "claude-opus-5-10" },
       { lab: "openai", model: "claude-sonnet-9" },
+      { lab: "openai", model: "gpt-6.3-astra-2026-12-01" },
       { lab: "openai", model: null },
     ]);
     const later = newestWith(seen, [old]);
@@ -81,6 +92,7 @@ describe("The short name of a model", () => {
       "claude-sonnet-5-6",
     ].map((model) => shortName("anthropic", model, later));
     expect(names).toStrictEqual(["Opus 5.6", "Opus 5.10", "Sonnet"]);
+    expect(shortName("openai", "gpt-6.3-astra", later)).toBe("Astra");
     expect(named("anthropic", "claude-opus-5-6")).toBe("Opus");
   });
 });

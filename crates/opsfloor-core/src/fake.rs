@@ -193,6 +193,8 @@ const STRANGER_CHAT: &str = "claude://claude.ai/epitaxy/made-up-stranger";
 /// There is an agent at each speed: the keeper and the helper are at the standard one, the architect and the reader in Fast, the dev lead is
 /// in Ultrafast, and nobody knows that of the visitor.
 ///
+/// Each model has its lab's full name. The reader's is not the latest of its family, and all others are.
+///
 /// `start` is when the story begins, for the times that the cards have.
 #[must_use]
 pub fn story(start: Timestamp) -> Vec<FakeSource> {
@@ -327,7 +329,7 @@ fn story_of_the_details() -> Vec<(u64, Step)> {
         ..about(
             architect(),
             "Lighthouse architect",
-            "opus",
+            "claude-opus-5-6",
             "high",
             Some(Speed::Fast),
         )
@@ -339,7 +341,7 @@ fn story_of_the_details() -> Vec<(u64, Step)> {
             about(
                 reader(),
                 "Count the lamp's steps",
-                "astra",
+                "gpt-6.1-sol",
                 "low",
                 Some(Speed::Fast),
             ),
@@ -352,7 +354,7 @@ fn story_of_the_details() -> Vec<(u64, Step)> {
                 about(
                     keeper(),
                     "Lighthouse keeper",
-                    "sonnet",
+                    "claude-sonnet-5-6",
                     "medium",
                     Some(Speed::Standard),
                 ),
@@ -362,7 +364,7 @@ fn story_of_the_details() -> Vec<(u64, Step)> {
                     about(
                         helper(),
                         "Read the lamp's manual",
-                        "sonnet",
+                        "claude-sonnet-5-6",
                         "medium",
                         Some(Speed::Standard),
                     ),
@@ -372,7 +374,7 @@ fn story_of_the_details() -> Vec<(u64, Step)> {
                     ..about(
                         dev_lead(),
                         "Lamp dev lead",
-                        "astra",
+                        "gpt-6.3-astra",
                         "high",
                         Some(Speed::Ultrafast),
                     )
@@ -390,7 +392,13 @@ fn story_of_the_details() -> Vec<(u64, Step)> {
         (5000, changed(the_reader(false))),
         (
             7000,
-            changed(about(visitor(), TITLE_WITH_HTML, "haiku", "low", None)),
+            changed(about(
+                visitor(),
+                TITLE_WITH_HTML,
+                "claude-haiku-5-5",
+                "low",
+                None,
+            )),
         ),
         (8000, Step::Say(Report::Gone(helper()))),
         (9000, Step::Say(Report::Gone(visitor()))),

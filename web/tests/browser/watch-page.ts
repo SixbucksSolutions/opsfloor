@@ -108,7 +108,11 @@ await page.addInitScript(() => {
         rest: [
           depth === 0 ? "at the top" : `${depth} deep`,
           commands?.[0] ?? "no command",
-          words(row.querySelector(".model")),
+          // The words for a speed that nobody knows are there in a short form too, for the eye alone.
+          words(row.querySelector(".model > bdi")),
+          ...[...row.querySelectorAll(".model > .no-speed")].map((one) =>
+            words(one),
+          ),
         ].join(", "),
         texts: `${words(row.querySelector(".title"))}, ${words(row.querySelector(".project"))}`,
       };

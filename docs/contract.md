@@ -302,6 +302,9 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
 
 **`prompts_unseen` changes none of this.** It names each agent that OpsFloor sees and whose prompts it would not notice, by what a source says of it.
 - **The state stays as it is,** `calm` too, by Terry's decision of 2026-12-30 ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). So the page MUST say in words which agents these are, where nobody has to click or point to read it.
+- **The calm light then says "As far as OpsFloor can see." too,** since it cannot promise more.
+- **The page counts chats, and not agents.** A subagent's prompts are answered in its chat, so both together are one chat, which names the subagent.
+- **What to do about it stands by lab,** in `guides` in [`web/src/light/missed.ts`](../web/src/light/missed.ts). A lab without a line there gets a sentence that only says what does not run.
 - **An agent is in one of the lists at most.** One that is `unknown` is in `unclear`, one of a silent source is in neither, and one that has ended is in none.
 
 More on the table:
@@ -405,7 +408,7 @@ More on the table:
 - **`FakeSource::scripted`** does a list of steps, and **`FakeSource::directed`** does what a test tells it: report, wait, go silent.
 - **`story()`** is the demo of sprint 02, told by three sources in 115 seconds, always the same. It has two labs, a tree of four levels, both kinds of call and one that is both, a card that nobody
   signed, one signed by a stranger, HTML in two titles, a silent source of agents, then a silent source of cards, and an agent that nobody can tell about. It has
-  an agent at each speed and one with none, and a subagent whose prompts nobody would see, in each state of the light with it and without it. Its table of moments, with the light at each, is
+  an agent at each speed and one with none, a model that is not the latest, and a subagent whose prompts nobody would see, in each state of the light with it and without it. Its table of moments, with the light at each, is
   [in the code](../crates/opsfloor-core/src/fake.rs), and a test holds it.
 - **`record()`** runs any sources with a clock that takes no time, and gives every event that a page would have got. A test of a real source MAY
   use it for what the source finds at its start. A test of a change that the system reports, such as a file that is written, MUST use the real

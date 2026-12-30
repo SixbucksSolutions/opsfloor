@@ -203,6 +203,14 @@ export async function see(...locators: readonly Locator[]): Promise<boolean> {
   return true;
 }
 
+/**
+ * Waits until this holds, and gives what it gives. Vitest's own limit is one second, and on GitHub's Windows a single answer of the browser has taken
+ * longer: three browsers run there beside Cargo, which takes every core. It ends before the test's own limit, and so still says what did not hold.
+ */
+export const soon = async <Given>(
+  holds: () => Given | Promise<Given>,
+): Promise<Given> => vi.waitFor(holds, { timeout: 20_000 });
+
 export const exactly = (within: Locator, text: string): Locator =>
   within.getByText(text, { exact: true });
 

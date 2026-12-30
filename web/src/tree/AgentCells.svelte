@@ -49,6 +49,8 @@
     folded,
   }: Props = $props();
 
+  const uid = $props.id();
+
   /** The row has its pieces from when it got its place, and its text can be newer. */
   const piecesFor = (
     now: string,
@@ -171,7 +173,13 @@
     </div>
   </div>
 </div>
-<div class="runs" role="gridcell" title={model.whole}>
+<!-- A screen reader would take the tooltip for the description, and say effort and speed twice. So the description is one of its own, or empty. -->
+<div
+  class="runs"
+  role="gridcell"
+  title={model.whole}
+  aria-describedby="{uid}-own"
+>
   <!-- Its room is there without a mark too, so that every name begins at the same place. -->
   <div class="speed"><SpeedMark speed={agent.speed} /></div>
   <div class={["model", model.form]}>
@@ -182,6 +190,7 @@
       <span class="no-speed-short" aria-hidden="true">Speed ?</span>
     {/if}
   </div>
+  <span id="{uid}-own" hidden>{model.own}</span>
 </div>
 <div class="open" role="gridcell">
   {#if link !== undefined}

@@ -4,7 +4,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import type { Page } from "playwright-core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Agent, Event } from "../../src/api/types.ts";
 import {
   agent,
@@ -37,6 +37,7 @@ import {
   placeOf,
   row,
   see,
+  soon,
 } from "./setup.ts";
 
 const screenshots = process.env["OPSFLOOR_SCREENSHOTS"] ?? "";
@@ -218,7 +219,7 @@ describe("The page in a browser", () => {
     await page.evaluate(noteHeartbeats);
     await page.clock.runFor(40_000);
     standIn.send({ type: "heartbeat", at: "2026-01-01T12:00:40Z" });
-    await vi.waitFor(async () => {
+    await soon(async () => {
       await expect(
         page.evaluate(() => Reflect.get(globalThis, "heartbeats") as unknown),
       ).resolves.toBe(1);
@@ -446,12 +447,9 @@ describe("The page in a browser", () => {
     // It connects anew after 3 seconds, and gets a whole snapshot.
     const news = (): number =>
       standIn.asked.filter(({ path: name }) => name.endsWith("/events")).length;
-    await vi.waitFor(
-      () => {
-        expect(news()).toBe(2);
-      },
-      { timeout: 10_000 },
-    );
+    await soon(() => {
+      expect(news()).toBe(2);
+    });
     await expect(page.getByRole("status").textContent()).resolves.toBe(
       "Not live",
     );

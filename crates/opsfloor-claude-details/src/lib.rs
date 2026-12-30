@@ -2,8 +2,8 @@
 //!
 //! RFC 2119 keywords; the capitals are load-bearing.
 //!
-//! - It states the project, title, model, effort and number of shell commands of a session and who started it, and never its state,
-//!   folder or link: those are for `opsfloor-claude-sessions` to say.
+//! - It states the project, title, model, effort, speed and number of shell commands of a session and who started it, and never its
+//!   state, folder or link: those are for `opsfloor-claude-sessions` to say.
 //! - It states everything about a subagent. One that works is reported, and one that is over is not.
 //! - Only `claude` programs that run now count. Of all other chats it reads nothing, apart from what a running one was before a
 //!   `/clear`.

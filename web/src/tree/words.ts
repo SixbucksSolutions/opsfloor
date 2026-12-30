@@ -32,8 +32,10 @@ export interface ModelWords {
   readonly said: string;
   /** How sure that is: a short name of ours, the lab's own name for want of one, or no model at all. */
   readonly form: "short" | "lab" | "missing";
-  /** All that is known: the lab's own name and the speed. It is the tooltip, and what a screen reader says of the cell. */
+  /** All that is known: the lab's own name, the effort and the speed. It is the tooltip, since the eye can lack each of them. */
   readonly whole: string;
+  /** The lab's own name where the row has a short one, and otherwise empty. A screen reader gets it after what the row says, and hears nothing twice. */
+  readonly own: string;
 }
 
 /** Which model an agent is, and how it runs. */
@@ -53,7 +55,8 @@ export function modelWords(
       effort === undefined
         ? "Model not known"
         : `Model not known, effort ${effort}`;
-    return { said, form: "missing", whole: `${said}, ${speedWords(speed)}` };
+    const whole = `${said}, ${speedWords(speed)}`;
+    return { said, form: "missing", whole, own: "" };
   }
   const behind = effort === undefined ? "" : `/${effort}`;
   const short = shortName(lab, model, newest);
@@ -61,6 +64,7 @@ export function modelWords(
     said: `${short ?? model}${behind}`,
     form: short === undefined ? "lab" : "short",
     whole: `${model}${behind}, ${speedWords(speed)}`,
+    own: short === undefined ? "" : model,
   };
 }
 

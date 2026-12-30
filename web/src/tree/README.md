@@ -30,10 +30,11 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the left 
 - **A title is cut in what its neighbors have too,** a card's title as well. Each word that tells it from one beside it stays, or of a long word the number, and each
   cut has its "…".
 - **A model is named as Terry writes it:** `Opus/high`, and `Sonnet 5.5/medium` when it is not the latest. The lab's own name is in the tooltip, and a screen
-  reader gets it as the cell's description.
+  reader gets it as the cell's description, without the effort and the speed that the row has said already.
 - **No version means the latest, so the page MUST NOT leave one out unless it is in `latest-models.ts`.** A newer one than that list has its version, and as soon as the page has seen it,
   the one in the list has its version too, until the page is loaded again. `Opus ?` is a model whose version nobody knows, such as a subagent's before its first answer.
-- **A name that is not made of a brand, a family and a version alone is shown as the lab writes it.** With a word more it can be another model.
+- **A name that is not made of a brand, a family and a version alone is shown as the lab writes it.** With a word more it can be another model, and so it can with a date that has
+  dashes. Only a date in eight digits and the size of the context, such as `[1m]`, are left out.
 - **One bolt is Fast, and two are Ultrafast.** Standard has no mark. A speed that nobody knows has the words "Speed not known", or "Speed ?" where these have no room, since it MUST NOT
   look like standard. The room for the mark is always there, so that no name moves when it comes.
 - **From 1600 pixels on, a model's name MUST NOT be cut.** The lab's own name can be long, and goes on in the second line.

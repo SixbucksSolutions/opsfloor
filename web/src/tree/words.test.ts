@@ -114,5 +114,15 @@ describe("What the tree says", () => {
       ],
       ["Model not known", "missing", "Model not known, Speed not known"],
     ]);
+    expect(said.map(({ own }) => own)).toStrictEqual([
+      "claude-opus-5-6",
+      "claude-sonnet-5-5",
+      "claude-opus-5-6",
+      "claude-opus-5-6",
+      "opus",
+      "",
+      "",
+      "",
+    ]);
   });
 });
