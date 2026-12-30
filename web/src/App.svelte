@@ -108,6 +108,8 @@
 
 <style>
   :global(:root) {
+    /* The stripes of a light that cannot tell. They are gray, and stand out from the ground with 10 to 1. */
+    --blind: #3a404a;
     --busy: #0b6b3a;
     /* Somebody needs a person. It is yellow, by Terry's decision, and nothing else on the page is. */
     --call: #ffd60a;
@@ -150,6 +152,7 @@
 
   @media (prefers-color-scheme: dark) {
     :global(:root) {
+      --blind: #c3c9d2;
       --busy: #6fdc9b;
       --call: #ffe03d;
       --doubt: #ff9d66;

@@ -3,7 +3,7 @@
 
   - **On** is a full yellow block with the number of calls.
   - **Calm** is a full green block with a white lamp and no number. It burns, so that nobody takes it for one that is switched off.
-  - **Unknown** is a closed blind: gray slats over the whole block, since OpsFloor cannot see.
+  - **Unknown** is a closed blind: diagonal gray slats over the whole block, since OpsFloor cannot see.
 
   The sign is as high in one state as in the others, and nothing comes between it and the list. So no news moves an entry.
 -->
@@ -354,8 +354,9 @@
 
   .unknown .sign {
     background: repeating-linear-gradient(
-      var(--quiet) 0 0.625rem,
-      var(--ground) 0.625rem 1rem
+      -45deg,
+      var(--blind) 0 0.75rem,
+      var(--ground) 0.75rem 1.5rem
     );
   }
 
@@ -536,8 +537,8 @@
     }
 
     .unknown .sign {
+      --blind: CanvasText;
       --ground: Canvas;
-      --quiet: CanvasText;
       --text: CanvasText;
     }
   }

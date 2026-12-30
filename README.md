@@ -61,7 +61,7 @@ On Linux and macOS it is the same, with Git, Node and rustup from wherever you g
 |---|---|---|
 | **Yellow, with a number** | So many calls wait for you. With a plus, there may be more, since OpsFloor cannot see everything | "2 need you" |
 | **Green, with a check** | Nobody needs you, and OpsFloor sees everything that it watches | "Nobody needs you" |
-| **Gray, with stripes** | OpsFloor cannot tell. Below it stands what it cannot see | "Cannot tell" |
+| **Gray, with diagonal stripes** | OpsFloor cannot tell. Below it stands what it cannot see | "Cannot tell" |
 
 - **A call** is an agent that stands at a prompt, or a card in a Needs Terry lane of localswim. One agent can have several. So the light can say 3 while the header counts one agent that waits.
 - **"Answer"** opens the chat of the agent that calls. **"Open card"** is there when nobody signed the card ([how an agent signs](docs/signing-a-card.md)). "Cannot be opened here" is for
