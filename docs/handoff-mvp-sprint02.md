@@ -4,6 +4,8 @@ RFC 2119 keywords; the capitals are load-bearing. Written on 2026-12-30 by the a
 now, how to run the sprint, and what is easy to get wrong.** The rules are in [AGENTS.md](../AGENTS.md), and what each story has to do is on its card. When this page and a card
 differ, the card is right.
 
+**Sprint 02 is over.** Terry approved it on 2026-12-30. What is true now is in [the handoff of sprint 03](handoff-mvp-sprint03.md). This page stays for how a turn runs.
+
 ## The task
 
 **Bring T01, T02 and T03 to Ready For Review in one run, and stop before the demo `#0031`.** Terry, 2026-12-30: "kick off dev with getting T01-T03 to RFR in a single turn if no issues
@@ -132,7 +134,7 @@ When `#0061` is merged and `#0031` is in Needs Terry:
   [contract.md](contract.md).
 - **T01 and T02 of sprint 02 are built, reviewed and merged,** on 2026-12-30, as pull requests 13 to 22. What each turn took is on `#0030`.
 - **T03 is merged too:** `#0061`, as pull request 23. It joins the parts and walked the demo. All ten stories are in Ready For Review.
-- **Terry ran all seven steps of the demo `#0031` on 2026-12-30.** What each one showed is in the card's comments. Only Terry moves the card and the epic to Completed.
+- **Terry ran all seven steps of the demo `#0031` on 2026-12-30.** What each one showed is in the card's comments. Terry then moved the card, the epic and the ten stories to Completed.
 - **Terry's wishes from the demo were built at once,** as pull requests 24 to 26:
   - **Nobody needs you:** white on a full green. Terry: "put the color in the background not the text".
   - **OpsFloor cannot tell:** "STALE" on caution tape ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)).

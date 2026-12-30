@@ -7,7 +7,7 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
 1. [docs/vision.md](docs/vision.md): what Terry wants, and the words we use for it.
 2. [docs/adr/README.md](docs/adr/README.md): what is decided, and what is only proposed.
 3. [docs/existing-tools.md](docs/existing-tools.md), before you say that a tool can or cannot do something.
-4. **OpsFloor's architect, after a `/clear` or in a new session:** [the handoff of sprint 02](docs/handoff-mvp-sprint02.md), before anything else.
+4. **OpsFloor's architect, after a `/clear` or in a new session:** [the handoff of sprint 03](docs/handoff-mvp-sprint03.md), before anything else.
 
 ## Where things live
 
@@ -103,7 +103,7 @@ agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --m
 - **The keeper MUST NOT archive, delete or stop the architect's session.**
 - **Sessions are named as agentspace's are:** `OpsFloor keeper (laptop)`, under it `OpsFloor Architect (EC2)`, and under that a dev lead for each
   story, such as `OpsFloor Sprint01 T01-S01 dev lead`. Terry, 2026-12-29: "mirror agentspace naming".
-- [The handoff of sprint 02](docs/handoff-mvp-sprint02.md) says how things stand, and [that of sprint 01](docs/handoff-mvp-sprint01.md) how a turn runs.
+- [The handoff of sprint 03](docs/handoff-mvp-sprint03.md) says how things stand, and [that of sprint 02](docs/handoff-mvp-sprint02.md) how a turn runs.
 
 ## Rules for the design
 

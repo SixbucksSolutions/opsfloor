@@ -96,7 +96,7 @@ kanban board, which stays the only place where cards are kept.
 | [docs/design.md](docs/design.md) | How the MVP is built, and its nine sprints |
 | [docs/contract.md](docs/contract.md) | How the parts of the code meet, whose place is where, and the commands |
 | [docs/signing-a-card.md](docs/signing-a-card.md) | How an agent signs its card, so that "Answer" opens its chat |
-| [docs/handoff-mvp-sprint02.md](docs/handoff-mvp-sprint02.md) | Where sprint 02 stands |
+| [docs/handoff-mvp-sprint03.md](docs/handoff-mvp-sprint03.md) | Where things stand, and what sprint 03 needs |
 | [docs/adr/](docs/adr/README.md) | The decisions so far, each with its reason |
 | [docs/existing-tools.md](docs/existing-tools.md) | What the Claude app, Codex, T3 Code and others can and cannot do |
 | [docs/call-button.md](docs/call-button.md) | Draft: how an agent says that it needs Terry |
