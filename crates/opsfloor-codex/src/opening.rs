@@ -5,9 +5,10 @@
 
 use jiff::{SignedDuration, Timestamp};
 
-/// How long before the report that a thread was opened its first turn can have begun. A new chat's turn began about 0.02 seconds after its lock,
-/// and the report comes 0.1 seconds after that.
-pub const OPENED_WITHIN: SignedDuration = SignedDuration::from_secs(1);
+/// How long before the report that a thread was opened its first turn can have begun. A new chat's turn began about 0.02 seconds after its lock.
+/// The report of that comes 0.1 seconds later, and up to about 1.1 seconds on Windows, when a program that runs already opens a chat whose lock file
+/// was left behind (1.06 measured by `#0083` on 2026-12-30).
+pub const OPENED_WITHIN: SignedDuration = SignedDuration::from_secs(2);
 
 /// What is known of how a thread came to be open.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -63,12 +64,27 @@ mod tests {
         // It was seen to close, and to open much later.
         assert_eq!(over(Some(5000), Some(90_000), Some(80_000)), Some(at(5000)));
         // Another program took it over, and may have begun a turn before the two reports.
-        assert_eq!(over(Some(5000), Some(5000), None), Some(at(4000)));
+        assert_eq!(over(Some(5000), Some(5000), None), Some(at(3000)));
         // It is closed now.
         assert_eq!(over(Some(5000), Some(1000), None), Some(at(5000)));
         assert_eq!(over(Some(5000), None, None), Some(at(5000)));
-        assert_eq!(over(None, Some(5000), Some(100)), Some(at(4000)));
+        assert_eq!(over(None, Some(5000), Some(100)), Some(at(3000)));
         assert_eq!(over(None, None, Some(100)), Some(at(100)));
         assert_eq!(over(None, None, None), None);
+    }
+
+    /// As on Windows, when a program that runs already opens a chat whose lock file was left behind.
+    #[test]
+    fn a_turn_goes_on_when_its_opening_is_reported_late() {
+        let opened = 10_000;
+        let first_turn = at(opened + 20);
+        for closed_at in [None, Some(at(3000)), Some(at(opened + 1100))] {
+            let opening = Opening {
+                closed_at,
+                opened_at: Some(at(opened + 1100)),
+                program_began_at: None,
+            };
+            assert!(opening.turns_over_before().unwrap() <= first_turn);
+        }
     }
 }

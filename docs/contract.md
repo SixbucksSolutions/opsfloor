@@ -136,10 +136,10 @@ Codex writes nothing when it opens a thread. So a chat that was killed in a turn
 | `#0007` knows | A turn is over when it began before |
 |---|---|
 | **When the thread closed** | That moment. Every turn on file by then is over |
-| **When it was opened,** and not that it closed | 1 second before the report of that. A new chat's first turn begins about 0.02 seconds after its lock, and the report comes 0.1 seconds later |
+| **When it was opened,** and not that it closed | 2 seconds before the report of that. A new chat's first turn begins about 0.02 seconds after its lock. The report comes 0.1 seconds later, and up to about 1.1 seconds on Windows, when a program that runs already opens a chat whose lock file was left behind (1.06 measured by `#0083` on 2026-12-30) |
 | **When the program began that holds the lock,** since OpsFloor itself started later | That moment |
 
-- **When another program takes a thread over, both reports come at once,** and its first turn can have begun just before them. So the moment is never later than 1 second before the report of
+- **When another program takes a thread over, both reports come at once,** and its first turn can have begun just before them. So the moment is never later than 2 seconds before the report of
   the opening.
 - **It holds for a reviewer's thread too,** by its own moment and by that of the thread that it answers: a review from before the chat was opened again answers no prompt.
 - **An open question is not ended by this,** since nobody answered it. [Its own rule](#a-question-to-a-person) says when it is over.
@@ -193,6 +193,9 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 | **A newer one,** which asks and goes on or ends its turn | Its `AgentMessage` with the `delivery` `async`. The question's ID is the `call_id` | A later `UserMessage`, or a `turn_aborted` of the turn that asked |
 | **An older one,** which waits inside its turn | The call that asks | The call's output, or the end of its turn. A next turn's beginning is that end too, when none is on file |
 
+- **Known gap: OpsFloor does not see an older model's question,** and shows the agent as `working`. The file has an `exec` call like any other, and only the text of its input names the question
+  tool. A reader MUST NOT search a command's text for that name: a command that only mentions it would be a false call. The GPT-6 models, the present ones, ask in the way that the reader sees.
+  So `#0085` leaves the second row out. It stands here for a day when Codex marks such a question.
 - **For a newer model, the start of the next turn MUST NOT end a question,** since a message can come inside a turn that runs. The call's output MUST NOT end it either: it is there at once, says `accepted`, and is no answer.
 - **OpsFloor does not claim that a question was answered.** Codex does not say whether it was answered or dropped, so all that is known is that it is over.
 - **No line marks a question whose chat was closed.** The chat leaves the list, and its question with it. When the chat is opened again, the question counts again.
