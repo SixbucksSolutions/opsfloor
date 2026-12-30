@@ -84,7 +84,7 @@ OpsFloor is a project in agentspace since 2026-12-29, for `linux/arm64`. This li
 time, since a mistyped disk name makes a second disk:
 
 ```
-agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --memory 128 --disk opsfloor-git-repo:64 --label 0030 --wait
+agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --memory 128 --disk opsfloor-git-repo:64 --label 0032 --wait
 ```
 
 - **It is run on Terry's laptop,** by the session that keeps OpsFloor's lease. `--label` is the ticket that the host is for.

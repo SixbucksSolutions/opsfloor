@@ -52,8 +52,12 @@ These came with the first task or from Terry, and hold until Terry says otherwis
 - **What there is:** a live tree of every Claude agent on the laptop, with who started whom, folding and two logos in each row, and a light that says whether anybody needs Terry. It is
   yellow with a number, green, or "STALE" on caution tape ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). How the parts fit is in [contract.md](contract.md).
 - **Sprint 03 is not started and not split.** `#0032` is the epic, `#0033` its demo, and `#0007` the one card under it. All are in Backlog.
-- **The host is small,** with 2 vCPUs and 4 GiB. It is enough to plan and for changes of documents. The full check passes here in about 100 seconds, if no other browser or build runs. A
-  sprint's work needs a bigger one, and a change of size ends your turn.
+- **The host for the whole sprint was asked for before your memory was cleared,** by Terry's wish: 32 vCPUs and 128 GiB, as in sprint 02. `nproc` says whether it is there. If it says 2, tell
+  Terry before anything else, since a change of size ends your turn.
+  - **Why this size:** a smaller one would do for most of the time, but a change in the middle of the sprint costs a turn, and Terry said on 2026-12-29: "Time >> money".
+  - **A new host has an empty `/tmp` and `/dev/shm`.** What the architect keeps is in `/data/opsfloor-git-repo/kept`. For the page's tests in a browser, set
+    `OPSFLOOR_BROWSER_LIBRARIES` to the folder `browser-libraries` in it.
+  - **It is no word to start.** The plan still needs Terry's yes.
 - **On this host Codex 0.180.0 is there and signed in,** seen on 2026-12-30 with `codex --version` and `codex login status`. So much can be tried here. The Codex app is on the laptop alone.
 - **The Windows test host is gone,** with its disk. Another one took 11 minutes to be ready.
 - **Leftovers:** many worktrees under `.claude/worktrees`, and local branches, of both sprints. All that matters of them is merged.
@@ -113,8 +117,8 @@ For the staffing plan and the AWS resource plan. All on a host with 32 vCPUs and
 | T02 | 4 | About 135 minutes | 1.9 and 31 | 47 GiB, 38 of them builds |
 | T03 | 1 | About 65 minutes | 0.7 and 23 | 23 GiB, 14 of them builds |
 
-- **Reviews and corrections set the pace again, and not the machine.** More than 28 cores were busy for less than 1% of T01. So 32 vCPUs and 128 GiB were more than it needed: weigh a
-  smaller host.
+- **Reviews and corrections set the pace again, and not the machine.** More than 28 cores were busy for less than 1% of T01. So a smaller host
+  would have done for most of the time.
 - **One Windows test host was enough.** Nobody waited more than about 10 minutes for it. Terry chose to keep the kind with a GPU, for its signed-in desktop: "keep the g6".
 - **A test host that waits SHOULD be stopped, and not retired** (AGENTS.md).
 
