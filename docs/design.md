@@ -44,7 +44,8 @@ The same fields for every lab. A field that a lab does not report is empty, and 
 | `kind` | Session or subagent |
 | `lab`, `model`, `effort` | For the first logo |
 | `site` | Laptop, an AWS host or another machine, for the second logo |
-| `project`, `folder`, `ticket` | Where it works, and on which card |
+| `project`, `folder` | Where it works |
+| `ticket` | The card that it works on, whole: its number, title, board and link |
 | `title` | The session's title |
 | `status` | `working`, `waiting`, `idle`, `ended` or `unknown` |
 | `waiting_for` | `permission`, `answer` or `other` |
