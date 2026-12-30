@@ -152,12 +152,12 @@ Codex writes nothing when it opens a thread. So a chat that was killed in a turn
 | Part | Fills it | Uses it |
 |---|---|---|
 | `Thread` with its rules, `Opening`, `names` | Done, `#0082` | `#0085`, `#0007` |
-| `read::open`, which gives a `Reader` for a file | `#0085` | `#0007` |
+| `read::open`, which gives a `Reader` for a file | Done, `#0085` | `#0007` |
 | `opsfloor-codex-threads` | `#0007` | The program, `#0089` |
 
 - **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone. It takes a question out of `Thread::questions` when that is over, by [the rule below](#a-question-to-a-person).
 - **`#0085` MUST fill the turns with `Thread::begin_turn`, `Thread::end_turn` and `Thread::fail_turn`.** They know which turns to keep.
-- **`#0007` MUST take what opens a reader as a value, `read::Open`.** Its tests then give it made-up threads, and it needs nothing of `#0085`. Until `#0085` is merged, `read::open` gives a reader that says that it cannot read.
+- **`#0007` MUST take what opens a reader as a value, `read::Open`.** Its tests then give it made-up threads, and it needs nothing of `#0085`.
 - **A `Reader` waits for the disk,** and a long thread can have 100 MB. So it MUST run where waiting is allowed, and MUST NOT hold up the heartbeat.
 
 ### A prompt for permission
@@ -194,13 +194,19 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 - **`codex exec` answers by itself** (`answers_itself`), so such a thread never waits for permission.
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
 - **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
-- **A prompt is over with the output of the call in which Codex asked,** and at the latest with the turn. That is often long before an allowed command ends: while a prompt of a thread waits for a person, Codex holds back the
-  output of each `exec` and `wait` of that thread (read in its source at 0.180.0, and tried on 2026-12-30 on Linux). So such an output that comes after the prompt says that nothing waits anymore. It comes at once after
-  a denial. After a yes it comes when the command has ended, or when the call gives back what it has so far, which is 10 seconds after it began unless the model asks for another time (read).
+- **A prompt is over with the output of the call in which Codex asked,** and at the latest with the turn that was open when it was asked. While a person is asked, Codex holds back the output of each `exec` and `wait` of that thread (read in its
+  source at 0.180.0, and tried on 2026-12-30 on Linux). So such an output that comes after the prompt says that nothing waits anymore. It comes at once after a denial. After a yes it comes when the command has ended, or when the call gives
+  back what it has so far: 30 seconds after an `exec` began and 10 seconds after a `wait` did, unless the model asks for another time (read).
+- **A prompt that is still open when that turn ends is refused by Codex itself** (tried once on 2026-12-30 on Linux): the server said that the thread is idle, and the command ended as `declined`. While no turn runs, a script in the background asks nothing (read, and tried once).
 - **An output does not count that can have been on its way before the prompt was shown,** so `Reader::is_over` goes by these: the output of another call that was open at the same moment ends nothing alone, nor one within half a second
   after the note, since Codex shows the prompt only when the hook has ended. Nor does one in another thread's file, such as a subagent's: each thread holds back its own.
 - **What cannot be told:** with two prompts side by side in one call, nothing on file says that the first one was answered until both are. Even the end of the first command is written only then (tried). So both stay open until the last
   answer, and the agent does wait until then. When the answer comes and the call goes on for long, `waiting` lasts until its output.
+- **Known gaps of this rule:**
+  - **Another program's `PermissionRequest` hook that is slow** makes the half second too short. Codex waits for all hooks before it shows the prompt, so an output from that time can end the note too early.
+  - **An `exec` or `wait` that Codex refuses for its form** gets its output at once, also while a person is asked (read). It ends a note that is open.
+  - **"Approve for this session"** makes Codex run the hook again for each such command, and ask nobody (tried once). So the light is yellow until the next output that is held back, which is as long as that command runs. Its own end is on file no
+    sooner than that output.
 
 ### A question to a person
 
