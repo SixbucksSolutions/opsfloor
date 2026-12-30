@@ -72,8 +72,8 @@ On Linux and macOS it is the same, with Git, Node and rustup from wherever you g
   `LOCALSWIM_URL` and `LOCALSWIM_TOKEN` in its environment.
 
 **Keep the tab open, and tell Chrome to leave it alone.** Chrome can put a tab that nobody looks at to sleep, to save memory, and the tab then says what it said last. In Chrome:
-Settings, Performance, "Always keep these sites active", "Add", and there `opsfloor.localhost`. That is where Chromium 161 has it (seen on 2026-12-30). What Chrome does to the tab
-without it was not tried.
+Settings, Performance, "Always keep these sites active", "Add", and there `opsfloor.localhost`. That is where Google Chrome 159 on Windows and Chromium 161 have it (seen on 2026-12-30). A tab
+that was put to sleep by hand went on saying "Nobody needs you" (tried in Chromium, 2026-12-30). When Chrome does so by itself was not tried.
 
 **To see for yourself that silence turns the light gray,** run [a drill](crates/opsfloor/README.md#a-drill).
 
