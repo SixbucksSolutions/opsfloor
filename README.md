@@ -9,7 +9,7 @@ room for a third lab later.
 
 ## Status
 
-**The first sprint is nearly done.** OpsFloor shows every Claude Code agent on this computer on one page, with its status, the moment it changes. The tree of
+**The first sprint is done.** OpsFloor shows every Claude Code agent on this computer on one page, with its status, the moment it changes. The tree of
 all sites, the light for "who needs you", Codex and the chat come in the next sprints.
 
 ## Start it

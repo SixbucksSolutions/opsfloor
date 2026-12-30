@@ -7,6 +7,7 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
 1. [docs/vision.md](docs/vision.md): what Terry wants, and the words we use for it.
 2. [docs/adr/README.md](docs/adr/README.md): what is decided, and what is only proposed.
 3. [docs/existing-tools.md](docs/existing-tools.md), before you say that a tool can or cannot do something.
+4. **OpsFloor's architect, after a `/clear` or in a new session:** [the handoff of sprint 02](docs/handoff-mvp-sprint02.md), before anything else.
 
 ## Where things live
 
@@ -41,6 +42,23 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
   - It MUST be sized from measured use where there is some, and MUST say where there is none.
   - It MUST give a difference in price as a percent. agentspace's own rules for sizes and test hosts apply.
 
+### The steps of laying out an epic
+
+Terry asked for them on 2026-12-30: "full planning (stories, lay stories into turn plan, create staffing plan, create aws resourcing plan)". The architect does them in this
+order, and the rules above say what each result has to look like.
+
+1. **Clear the memory first.** Terry, 2026-12-30: "before we context switch, we free up context memory!" The architect writes a handoff for the next sprint in `docs/`,
+   which MUST be enough for an agent that remembers nothing, and gives Terry a prompt that starts with reading it. Terry then runs `/clear` and sends that prompt.
+2. **Read** the handoff, the epic, its demo, each card under it, and the list of small findings for later.
+3. **Find what is missing.** Walk the demo step by step, and ask of each step what has to be there for it. What nobody has tried and the demo rests on MUST be tried by a
+   story of the first turn, or before.
+4. **Split the work into stories,** each with its card. The card MUST say in one sentence what it is for, when it is done, and which files are its own.
+5. **Lay the stories into turns,** name them, put them under the epic, and set in localswim which blocks which. The demo gets the final turn.
+6. **Write the staffing plan** on the epic's card.
+7. **Write the AWS resource plan** there too, sized from what the last sprint measured.
+8. **Read it all once more against the demo:** each step of it MUST have a story that makes it work.
+9. **Show Terry the plan, and stop.** It says what he has to decide. No story MAY start before he says so.
+
 ## The development host
 
 OpsFloor is a project in agentspace since 2026-12-29, for `linux/arm64`. This line takes its host, and is to be copied from here each
@@ -66,7 +84,7 @@ agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --m
 - **The keeper MUST NOT archive, delete or stop the architect's session.**
 - **Sessions are named as agentspace's are:** `OpsFloor keeper (laptop)`, under it `OpsFloor Architect (EC2)`, and under that a dev lead for each
   story, such as `OpsFloor Sprint01 T01-S01 dev lead`. Terry, 2026-12-29: "mirror agentspace naming".
-- [The handoff of sprint 01](docs/handoff-mvp-sprint01.md) has the details.
+- [The handoff of sprint 02](docs/handoff-mvp-sprint02.md) says how things stand, and [that of sprint 01](docs/handoff-mvp-sprint01.md) how a turn runs.
 
 ## Rules for the design
 
