@@ -23,6 +23,8 @@ use std::{
 };
 
 use notify as _;
+#[cfg(unix)]
+use opsfloor_codex_live::LOOKS_EVERY;
 use opsfloor_codex_live::{
     Ending, Held, LiveThreads, Missing, OpenThread, Report, Seen, look_once,
 };
@@ -325,6 +327,27 @@ async fn a_computer_without_codex_is_told_from_one_that_cannot_be_read() {
     } else {
         assert_eq!(told, Report::Snapshot(vec![first]));
     }
+}
+
+/// The system refuses the watch too then, and does so for a while longer. So the thread at the end is found by a look alone.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_folder_that_may_not_be_read_is_silence_until_it_may() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let home = home();
+    let may = |mode| fs::set_permissions(folder(home.path()), fs::Permissions::from_mode(mode));
+    let mut codex = StandIn::start(home.path());
+    let first = codex.open(FIRST);
+    may(0o000).unwrap();
+    let mut threads = LiveThreads::watch(home.path());
+    assert!(matches!(next(&mut threads).await, Report::CannotSee(_)));
+    let more = timeout(2 * LOOKS_EVERY, threads.next()).await;
+    assert!(more.is_err(), "It says {more:?} and sees nothing");
+    may(0o700).unwrap();
+    assert_eq!(next(&mut threads).await, Report::Snapshot(vec![first]));
+    let second = codex.open(SECOND);
+    assert_eq!(next(&mut threads).await, Report::Opened(second));
 }
 
 /// Does `meanwhile` at least 1000 times while the stand-in opens and closes threads. Gives how often one could not be opened or closed.

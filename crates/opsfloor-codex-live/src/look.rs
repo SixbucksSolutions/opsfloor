@@ -141,28 +141,44 @@ mod system {
         let locks = fs::read_to_string("/proc/locks")
             .map_err(|why| CannotSee::new("The system's list of locks cannot be read", &why))?;
         let locks: Vec<Lock> = locks.lines().filter_map(lock).collect();
-        Ok(there
-            .into_iter()
-            .map(|(thread, device, inode)| {
-                // The system gives that list in pieces, and leaves a lock out when another one goes in between. With 250 locks of which
-                // 100 came and went all the time, 5 of 100 lists lacked one that was held (tried on 2026-12-30).
-                let holder = holder(&locks, device, inode).or_else(|| {
-                    let asked = match ask {
-                        Ask::Holders(holders) => {
-                            holders.get(&thread).copied().into_iter().collect()
+        // The system gives that list in pieces, and leaves a lock out when another one goes in between. With 250 locks of which 100 came
+        // and went all the time, 5 of 100 lists lacked one that was held (tried on 2026-12-30).
+        let mut found = BTreeMap::new();
+        let mut unlisted = Vec::new();
+        for (thread, device, inode) in there {
+            let holder = holder(&locks, device, inode);
+            if holder.is_none() {
+                unlisted.push((thread, (device, inode)));
+            }
+            found.insert(thread, held_by(holder));
+        }
+        match ask {
+            Ask::Holders(holders) => {
+                for (thread, file) in unlisted {
+                    let holder = holders.get(&thread).copied();
+                    let holder =
+                        holder.filter(|process| locked_by(*process, &[file]).contains(&file));
+                    found.insert(thread, held_by(holder));
+                }
+            }
+            Ask::Everybody if unlisted.is_empty() => {}
+            Ask::Everybody => {
+                let files: Vec<_> = unlisted.iter().map(|(_, file)| *file).collect();
+                for process in everybody() {
+                    for file in locked_by(process, &files) {
+                        let threads = unlisted.iter().filter(|(_, unlisted)| *unlisted == file);
+                        for (thread, _) in threads {
+                            found.insert(*thread, held_by(Some(process)));
                         }
-                        Ask::Everybody => everybody(),
-                    };
-                    asked
-                        .into_iter()
-                        .find(|process| holds(*process, device, inode))
-                });
-                (
-                    thread,
-                    holder.map_or(Held::Nobody, |process| Held::By(Some(process))),
-                )
-            })
-            .collect())
+                    }
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn held_by(process: Option<u32>) -> Held {
+        process.map_or(Held::Nobody, |process| Held::By(Some(process)))
     }
 
     /// Reads a line such as `4: FLOCK  ADVISORY  WRITE 63539 103:02:28439 0 EOF`. One that waits for a lock has `->` after its number.
@@ -186,7 +202,7 @@ mod system {
         same()
             .find(|lock| lock.device == (major(device), minor(device)))
             // Some file systems, such as Btrfs, have another device in that list than in a file's own data.
-            .or_else(|| same().find(|lock| holds(lock.process, device, inode)))
+            .or_else(|| same().find(|lock| !locked_by(lock.process, &[(device, inode)]).is_empty()))
             .map(|lock| lock.process)
     }
 
@@ -200,23 +216,26 @@ mod system {
             .collect()
     }
 
-    /// Whether a process holds the lock of this very file. That is asked of the process, and the file is not opened.
-    fn holds(process: u32, device: u64, inode: u64) -> bool {
+    /// Which of these files a process holds the lock of. Each is a device and a number there. That is asked of the process, and no file is
+    /// opened.
+    fn locked_by(process: u32, files: &[(u64, u64)]) -> Vec<(u64, u64)> {
         let of_process = PathBuf::from(format!("/proc/{process}"));
-        fs::read_dir(of_process.join("fd")).is_ok_and(|open| {
-            open.flatten()
-                .filter(|file| {
-                    fs::metadata(file.path())
-                        .is_ok_and(|file| (file.dev(), file.ino()) == (device, inode))
-                })
-                .filter_map(|file| {
-                    fs::read_to_string(of_process.join("fdinfo").join(file.file_name())).ok()
-                })
-                .any(|about| {
-                    let mut locks = about.lines().filter_map(|line| line.strip_prefix("lock:"));
-                    locks.any(|line| lock(line).is_some())
-                })
-        })
+        let Ok(open) = fs::read_dir(of_process.join("fd")) else {
+            return Vec::new();
+        };
+        open.flatten()
+            .filter_map(|open| {
+                let metadata = fs::metadata(open.path()).ok()?;
+                let file = (metadata.dev(), metadata.ino());
+                if !files.contains(&file) {
+                    return None;
+                }
+                let about = of_process.join("fdinfo").join(open.file_name());
+                let about = fs::read_to_string(about).ok()?;
+                let mut locks = about.lines().filter_map(|line| line.strip_prefix("lock:"));
+                locks.any(|line| lock(line).is_some()).then_some(file)
+            })
+            .collect()
     }
 
     #[cfg(test)]
@@ -264,9 +283,10 @@ mod system {
             let metadata = file.as_file().metadata().unwrap();
             let own = std::process::id();
             assert!(everybody().contains(&own));
-            assert!(!holds(own, metadata.dev(), metadata.ino()));
+            let locked = || locked_by(own, &[(0, 0), (metadata.dev(), metadata.ino())]);
+            assert_eq!(locked(), []);
             file.as_file().lock().unwrap();
-            assert!(holds(own, metadata.dev(), metadata.ino()));
+            assert_eq!(locked(), [(metadata.dev(), metadata.ino())]);
         }
 
         #[test]
