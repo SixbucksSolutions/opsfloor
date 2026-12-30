@@ -17,36 +17,31 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::{
     collections::BTreeMap,
-    env,
-    fs::{self, File, OpenOptions},
-    io::{BufRead as _, BufReader, ErrorKind, Write as _, stdin},
+    env, fs,
+    io::{BufRead as _, BufReader, ErrorKind, stdin},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::{
-        Mutex,
-        atomic::{AtomicU32, Ordering},
-        mpsc,
-    },
+    sync::{Mutex, mpsc},
     time::Duration,
 };
 
-use jiff::{SignedDuration, Timestamp, tz::TimeZone};
+use jiff::SignedDuration;
 #[cfg(not(target_os = "linux"))]
 use notify as _;
 use opsfloor_codex::{
-    read::{Open, Prompt, Reader, Unreadable},
-    thread::{Sort, Thread},
+    read::{Prompt, Reader, Unreadable},
+    thread::Thread,
 };
-use opsfloor_codex_hook::{Kind, Note, Notes};
+use opsfloor_codex_hook::Kind;
 use opsfloor_codex_live as _;
 use opsfloor_codex_threads::{CodexThreads, READS_WITHIN};
 use opsfloor_core::{
     agent::{Status, WaitingFor},
-    fake::laptop,
     floor::{Floor, Now},
     source::{HEARTBEAT_EVERY, Report, Reporter, Source as _, SourceReport, reports},
 };
-use tempfile::TempDir;
+use sysinfo as _;
+use tempfile as _;
 use tokio::{
     sync::mpsc::Receiver,
     task::JoinHandle,
@@ -67,184 +62,12 @@ const WORKS: (Status, Option<WaitingFor>) = (Status::Working, None);
 const IDLE: (Status, Option<WaitingFor>) = (Status::Idle, None);
 const UNKNOWN: (Status, Option<WaitingFor>) = (Status::Unknown, None);
 
+#[path = "made_up/codex.rs"]
+mod codex;
+
+use codex::{Codex, id_from, lock, made_up, now};
+
 type Does = (Status, Option<WaitingFor>);
-
-/// Reads the made-up file of a thread from its beginning, each time.
-struct MadeUp {
-    file: PathBuf,
-    over: Vec<Timestamp>,
-}
-
-impl Reader for MadeUp {
-    fn read(&mut self) -> Result<Option<Thread>, Unreadable> {
-        let text = fs::read_to_string(&self.file).map_err(|why| Unreadable(why.kind()))?;
-        let whole = text.rsplit_once('\n').map_or("", |(whole, _)| whole);
-        let mut thread = None;
-        self.over.clear();
-        for line in whole.lines() {
-            let words: Vec<&str> = line.split(' ').collect();
-            let Some(thread) = &mut thread else {
-                let sort = match words[1] {
-                    "chat" => Sort::Chat,
-                    "subagent" => Sort::Subagent {
-                        session: words[2].to_owned(),
-                        parent: words[2].to_owned(),
-                    },
-                    "reviewer" => Sort::Reviewer {
-                        of: words[2].to_owned(),
-                    },
-                    other => panic!("There is no {other}"),
-                };
-                thread = Some(Thread::new(words[0].to_owned(), sort));
-                continue;
-            };
-            let at = words[1].parse().unwrap();
-            match words[0] {
-                "begin" => thread.begin_turn(words[2].to_owned(), at, true),
-                "end" => thread.end_turn(words[2], at),
-                "over" => self.over.push(at),
-                other => panic!("There is no {other}"),
-            }
-        }
-        Ok(thread)
-    }
-
-    fn is_over(&self, prompt: &Prompt) -> bool {
-        self.over.contains(&prompt.asked_at)
-    }
-}
-
-fn made_up(file: &Path) -> Box<dyn Reader> {
-    Box::new(MadeUp {
-        file: file.to_path_buf(),
-        over: Vec::new(),
-    })
-}
-
-/// Now, as exact as a note says it.
-fn now() -> Timestamp {
-    Timestamp::from_millisecond(Timestamp::now().as_millisecond()).unwrap()
-}
-
-/// The ID of a new thread that was made at this time.
-fn id_from(made_at: Timestamp) -> Uuid {
-    static LAST: AtomicU32 = AtomicU32::new(0);
-    let time = u128::try_from(made_at.as_millisecond()).unwrap() << 80;
-    let number = u128::from(LAST.fetch_add(1, Ordering::Relaxed));
-    Uuid::from_u128(time | 0x7000_8000_0000_0000_0000 | number)
-}
-
-/// The homes of Codex and of the hook's notes, and the locks that this process holds.
-struct Codex {
-    folder: TempDir,
-    locks: BTreeMap<Uuid, File>,
-}
-
-impl Codex {
-    fn new() -> Self {
-        let codex = Self {
-            folder: tempfile::tempdir().unwrap(),
-            locks: BTreeMap::new(),
-        };
-        fs::create_dir_all(codex.home().join("thread-writer-locks")).unwrap();
-        codex
-    }
-
-    fn home(&self) -> PathBuf {
-        self.folder.path().join(".codex")
-    }
-
-    fn notes(&self) -> Notes {
-        Notes::within(self.folder.path().join(".opsfloor").join("codex-hook"))
-    }
-
-    fn source(&self, open: Open) -> CodexThreads {
-        CodexThreads::new(laptop(), self.home(), Some(self.notes()), open)
-    }
-
-    fn lock_file(&self, thread: Uuid) -> PathBuf {
-        let folder = self.home().join("thread-writer-locks");
-        folder.join(format!("{thread}.lock"))
-    }
-
-    fn open(&mut self, thread: Uuid) {
-        self.locks.insert(thread, lock(&self.lock_file(thread)));
-    }
-
-    fn close(&mut self, thread: Uuid) {
-        drop(self.locks.remove(&thread).unwrap());
-        fs::remove_file(self.lock_file(thread)).unwrap();
-    }
-
-    /// The file of a thread that was made at this time.
-    fn file(&self, thread: Uuid) -> PathBuf {
-        let (seconds, nanoseconds) = thread.get_timestamp().unwrap().to_unix();
-        let made_at = Timestamp::new(seconds.try_into().unwrap(), nanoseconds.try_into().unwrap());
-        let made_at = made_at.unwrap().to_zoned_datetime(TimeZone::system());
-        self.home()
-            .join("sessions")
-            .join(made_at.strftime("%Y").to_string())
-            .join(made_at.strftime("%m").to_string())
-            .join(made_at.strftime("%d").to_string())
-            .join(format!(
-                "rollout-{}-{thread}.jsonl",
-                made_at.strftime("%Y-%m-%dT%H-%M-%S")
-            ))
-    }
-
-    fn write(&self, thread: Uuid, line: &str) {
-        let file = self.file(thread);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let mut file = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(file)
-            .unwrap();
-        writeln!(file, "{line}").unwrap();
-    }
-
-    fn note(&self, kind: Kind, chat: Uuid, at: Timestamp) {
-        let note = Note {
-            at,
-            kind,
-            chat,
-            subagent: None,
-            turn: None,
-            process: 1,
-        };
-        self.notes().leave(&note).unwrap();
-    }
-
-    fn name(&self, thread: Uuid, name: &str) {
-        let index = self.home().join("session_index.jsonl");
-        let line = format!(
-            r#"{{"id":"{thread}","thread_name":"{name}","updated_at":"2026-12-30T10:00:00Z"}}"#
-        );
-        let before = fs::read_to_string(&index).unwrap_or_default();
-        // Codex puts another file in its place at times.
-        let new = self.home().join("session_index.new");
-        fs::write(&new, format!("{before}{line}\n")).unwrap();
-        fs::rename(new, index).unwrap();
-    }
-
-    /// Opens a new chat in which somebody has just started a turn, and the hook spoke.
-    fn new_chat(&mut self) -> Uuid {
-        let thread = id_from(now());
-        self.open(thread);
-        self.write(thread, &format!("{thread} chat"));
-        self.write(thread, &format!("begin {} 1", now()));
-        self.note(Kind::Turn, thread, now());
-        thread
-    }
-}
-
-fn lock(path: &Path) -> File {
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true).truncate(false);
-    let file = options.open(path).unwrap();
-    file.lock().unwrap();
-    file
-}
 
 /// Another program that has a thread open. It is killed when the test is done with it.
 struct Program(Child);

@@ -924,6 +924,7 @@ dependencies = [
  "opsfloor-codex-hook",
  "opsfloor-codex-live",
  "opsfloor-core",
+ "sysinfo",
  "tempfile",
  "tokio",
  "tracing",
