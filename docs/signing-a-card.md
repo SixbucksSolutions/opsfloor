@@ -26,7 +26,8 @@ Signed: claude://claude.ai/epitaxy/local_00000000-0000-4000-8000-000000000001
 
 ## The rule for agents
 
-This is the text for Terry's global CLAUDE.md. **It MUST NOT be put there before Terry has said yes to it.** That yes is asked for on `#0031`.
+This is the text for Terry's global CLAUDE.md. **Terry agreed to it on 2026-12-30:** asked whether it should go in, with yes as the architect's recommendation, Terry said "whatever you recommend".
+The keeper puts it there. **A change of this text MUST NOT go into that file before Terry has said yes to it.**
 
 ```markdown
 ## Sign your localswim card, so that Terry's "Answer" opens your chat
