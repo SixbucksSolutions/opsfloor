@@ -27,7 +27,7 @@ You do this once. After that, `npm start` keeps the program up to date. Each com
 1. **Build the program, and put it in its place:**
 
    ```powershell
-   cargo build --release --locked -p opsfloor-codex-hook --target-dir target/for-codex --config "build.build-dir='target/for-codex'"; if ($LASTEXITCODE -eq 0) { New-Item -ItemType Directory -Force "$HOME\.opsfloor\bin" | Out-Null; Copy-Item target\for-codex\release\opsfloor-codex-hook.exe "$HOME\.opsfloor\bin\" }
+   cargo build --release --locked -p opsfloor-codex-hook --target-dir target/by-hand --config "build.build-dir='target/by-hand'"; if ($LASTEXITCODE -eq 0) { New-Item -ItemType Directory -Force "$HOME\.opsfloor\bin" | Out-Null; Copy-Item target\by-hand\release\opsfloor-codex-hook.exe "$HOME\.opsfloor\bin\" }
    ```
 
 2. **Copy the entries for Codex.** This puts the whole file on the clipboard, with the path on your computer, and changes no file:
@@ -126,7 +126,7 @@ the Codex app can see another `AppData\Local` than you do.
 - **Each of its commits is on `main` on GitHub,** as far as this checkout knows from its last `git pull`. Only what a reviewer has passed gets there. A commit that exists on your computer alone does not count.
 - **It comes from OpsFloor's own GitHub,** and not from a copy of another checkout.
 
-**It builds the program in a folder that nothing else uses,** `target\for-codex`, so what a branch built into a folder that several checkouts share cannot get there. OpsFloor's own build does not wait for it either, and OpsFloor waits 3 seconds at the most.
+**It builds the program from the commit itself,** and not from the files in your checkout. So it does no harm when somebody goes to a branch while it builds. It does that in a folder that nothing else uses, `target\for-codex`, so what a branch built into a folder that several checkouts share cannot get there. OpsFloor's own build does not wait for it either, and OpsFloor waits 3 seconds at the most.
 
 **It writes nothing in Codex's folder.** The new program is written whole beside the old one, and then takes its name in one step. So Codex finds the old one or the new one, and never a part of one. While Codex runs the old one,
 Windows does not let it go: `npm start` tries for about a second, and otherwise leaves it for the next start.

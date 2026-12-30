@@ -76,11 +76,7 @@ async function main(words: readonly string[]): Promise<number> {
   console.log("Building OpsFloor. The first time takes some minutes.");
   await install(["rust", "web"]);
   return startBesideHook(build(), async (program) => {
-    for (const signal of ["SIGINT", "SIGHUP", "SIGBREAK"] as const) {
-      process.on(signal, () => {
-        // The program got it too, and ends by itself.
-      });
-    }
+    // Ctrl+C reaches the program too, and it ends by itself
     const { status } = await watched(program, words, "inherit");
     return status;
   });

@@ -13,13 +13,14 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { after, afterEach, before, beforeEach, describe, it } from "node:test";
-import { setTimeout as sleep } from "node:timers/promises";
+import { setImmediate, setTimeout as sleep } from "node:timers/promises";
 import { placeIn, type Settings, startBesideHook } from "../codex-hook.ts";
 import { need, type Options, root, run } from "../run.ts";
 import { Repository } from "./repository.ts";
@@ -41,7 +42,7 @@ async function powershell(
   folder: string,
   words: string,
 ): Promise<string> {
-  const setUp = `$ErrorActionPreference = 'Stop'; Set-Variable HOME '${folder}' -Force; function Set-Clipboard { param([Parameter(ValueFromPipeline)]$Text) process { $Text } }; function cargo { New-Item -ItemType Directory -Force target\\for-codex\\release | Out-Null; Copy-Item ..\\made.exe target\\for-codex\\release\\opsfloor-codex-hook.exe; Write-Output ($args -join '|'); $global:LASTEXITCODE = 0 };`;
+  const setUp = `$ErrorActionPreference = 'Stop'; Set-Variable HOME '${folder}' -Force; function Set-Clipboard { param([Parameter(ValueFromPipeline)]$Text) process { $Text } }; function cargo { New-Item -ItemType Directory -Force target\\by-hand\\release | Out-Null; Copy-Item ..\\made.exe target\\by-hand\\release\\opsfloor-codex-hook.exe; Write-Output ($args -join '|'); $global:LASTEXITCODE = 0 };`;
   const output = await need(
     shell,
     ["-NoProfile", "-NonInteractive", "-Command", `${setUp} ${words}`],
@@ -295,6 +296,36 @@ describe("OpsFloor's start", () => {
     assertThere("old");
   });
 
+  it("Says nothing more of the hook after Ctrl+C, which ends its build too", async () => {
+    const said: string[] = [];
+    const build = Promise.withResolvers<string>();
+    const isBuilding = Promise.withResolvers<string>();
+    await startBesideHook(
+      isBuilding.promise,
+      async () => {
+        process.emit("SIGINT");
+        build.reject(new Error("Cargo ended with 1"));
+        // Long enough for everything that is ready to go on
+        await setImmediate();
+      },
+      {
+        repository: repository.folder,
+        home,
+        build: async () => {
+          isBuilding.resolve("opsfloor");
+          return build.promise;
+        },
+        waitsFor: 1,
+        say: (line) => {
+          said.push(line);
+        },
+      },
+    );
+    assert.equal(said.length, 1, said.join("\n"));
+    assert.match(said[0] ?? "", /takes longer/u);
+    assertThere("old");
+  });
+
   it("Does not happen when OpsFloor cannot be built, and nothing changes then", async () => {
     const failed = Promise.reject(new Error("The page could not be built"));
     await assert.rejects(
@@ -363,6 +394,48 @@ const runsAs = async (): Promise<string> =>
 /** Without this in the settings, the real one builds. */
 const real = (): Settings => ({ repository: repository.folder, home });
 
+/** Starts with the real build, waits for it without a limit, and gives what was said. */
+async function startReal(opsFloor: Promise<string> = built): Promise<string> {
+  const said: string[] = [];
+  await startBesideHook(opsFloor, async () => 0, {
+    ...real(),
+    waitsFor: 1_000_000,
+    say: (line) => {
+      said.push(line);
+    },
+  });
+  return said.join("\n");
+}
+
+/** Lets the build of the hook say that it started, and wait for a file. It waits for a minute at the most, also when the test is long gone. */
+const waitsInBuild = (): { started: string; goOn: string } => {
+  const started = path.join(home, "started");
+  const goOn = path.join(home, "go-on");
+  repository.write(
+    "crates/opsfloor-codex-hook/build.rs",
+    `fn main() {
+      std::fs::write(${JSON.stringify(started)}, "").unwrap();
+      for _ in 0..6000 {
+        if std::path::Path::new(${JSON.stringify(goOn)}).exists() {
+          break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+      }
+    }\n`,
+  );
+  return { started, goOn };
+};
+
+/** Waits until something holds. The limit is only for a failure, which would otherwise never end. */
+const waiting =
+  (tooLong = AbortSignal.timeout(60_000)) =>
+  async (holds: () => boolean): Promise<void> => {
+    while (!holds()) {
+      tooLong.throwIfAborted();
+      await sleep(10);
+    }
+  };
+
 /** A branch in another checkout builds its hook into a folder that main could use too. */
 async function staysReviewed(shared: string): Promise<void> {
   await reviewedNow();
@@ -375,17 +448,11 @@ async function staysReviewed(shared: string): Promise<void> {
     );
     // The first is told to build into main's own folder. The second is a setting of the person, which holds for both.
     const forBoth = shared === "CARGO_BUILD_BUILD_DIR";
-    const said: string[] = [];
-    await withFolders(forBoth ? { [shared]: folder } : {}, async () =>
-      startBesideHook(built, async () => 0, {
-        ...real(),
-        waitsFor: 1_000_000,
-        say: (line) => {
-          said.push(line);
-        },
-      }),
+    const said = await withFolders(
+      forBoth ? { [shared]: folder } : {},
+      async () => startReal(),
     );
-    assert.match(said.join("\n"), /^Replaced /u);
+    assert.match(said, /^Replaced /u);
     assert.equal(await runsAs(), "main");
   } finally {
     other.remove();
@@ -412,28 +479,87 @@ describe("The real build", () => {
     });
   }
 
-  it("Can hang without holding up OpsFloor's own, and goes on beside it", async () => {
-    const started = path.join(home, "started");
-    const goOn = path.join(home, "go-on");
-    crate("crates/opsfloor", "opsfloor", saying("OpsFloor"));
-    repository.write(
-      "crates/opsfloor-codex-hook/build.rs",
-      `fn main() {
-        std::fs::write(${JSON.stringify(started)}, "").unwrap();
-        while !std::path::Path::new(${JSON.stringify(goOn)}).exists() {
-          std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-      }\n`,
-    );
+  it("Is of main also when somebody goes to a branch and back meanwhile", async () => {
+    const { started, goOn } = waitsInBuild();
     await reviewedNow();
-    // Only for a failure, which would otherwise never end
-    const tooLong = AbortSignal.timeout(60_000);
-    const until = async (holds: () => boolean): Promise<void> => {
-      while (!holds()) {
-        tooLong.throwIfAborted();
-        await sleep(10);
-      }
+    await repository.git("switch", "--quiet", "--create", "branch");
+    repository.write(
+      "crates/opsfloor-codex-hook/src/main.rs",
+      saying("branch"),
+    );
+    await repository.git("add", "--all");
+    await commit();
+    await repository.git("switch", "--quiet", "main");
+    const program = path.basename(place);
+    const isBuilt = (): boolean =>
+      ["target/for-codex/build", "target/for-codex", "target"].some((folder) =>
+        existsSync(path.join(repository.folder, folder, "release", program)),
+      );
+    const until = waiting();
+    // The hook is looked at once more after this, and by then the checkout is back
+    const visit = async (): Promise<string> => {
+      await until(() => existsSync(started));
+      await repository.git("switch", "--quiet", "branch");
+      writeFileSync(goOn, "");
+      await until(isBuilt);
+      await repository.git("switch", "--quiet", "main");
+      return "opsfloor";
     };
+    try {
+      const said = await withFolders({}, async () => startReal(visit()));
+      assert.match(said, /^Replaced /u);
+    } finally {
+      writeFileSync(goOn, "");
+    }
+    assert.equal(await runsAs(), "main");
+  });
+
+  it("Takes nothing that is not in the commit", async () => {
+    const hook = "crates/opsfloor-codex-hook";
+    const seen = 'if cfg!(seen) { "something else" } else { "main" }';
+    repository.write(
+      `${hook}/src/main.rs`,
+      `fn main() { println!("{}", ${seen}); }\n`,
+    );
+    // git says nothing of these settings, and Cargo would take them from above the source
+    repository.write(".gitignore", "target/\n.cargo/\n");
+    await reviewedNow();
+    repository.write(
+      ".cargo/config.toml",
+      '[build]\nrustflags = ["--cfg", "seen"]\n',
+    );
+    // Somebody left these where the source goes
+    const left = `target/for-codex/source/${hook}`;
+    repository.write(
+      `${left}/build.rs`,
+      'fn main() { println!("cargo::rustc-cfg=seen"); }\n',
+    );
+    repository.write(`${left}/src/main.rs`, saying("something else"));
+    await withFolders({}, async () => startReal());
+    assert.equal(await runsAs(), "main");
+    assert.equal(
+      existsSync(path.join(repository.folder, left, "build.rs")),
+      false,
+    );
+    assert.equal(await repository.status(), "");
+  });
+
+  it("Is not held up for good by what a stopped start left locked", async () => {
+    await reviewedNow();
+    const lock = "target/for-codex/source-index.lock";
+    repository.write(lock, "");
+    const longAgo = new Date(Date.now() - 60_000);
+    utimesSync(path.join(repository.folder, lock), longAgo, longAgo);
+    await withFolders({}, async () => startReal());
+    assert.equal(await runsAs(), "main");
+  });
+
+  it("Can hang without holding up OpsFloor's own, and goes on beside it", async () => {
+    const { started, goOn } = waitsInBuild();
+    crate("crates/opsfloor", "opsfloor", saying("OpsFloor"));
+    await reviewedNow();
+    const tooLong = AbortSignal.timeout(60_000);
+    const until = waiting(tooLong);
     const opsFloor = async (): Promise<string> => {
       await until(() => existsSync(started));
       const { status } = await run(
@@ -544,7 +670,7 @@ describe("The commands in docs/codex-hook.md", { skip: !isWindows }, () => {
     // As Cargo gets it: the quotes around the folder are TOML's
     assert.match(
       await says(command("cargo build")),
-      /--target-dir\|target\/for-codex\|--config\|build\.build-dir='target\/for-codex'/u,
+      /--target-dir\|target\/by-hand\|--config\|build\.build-dir='target\/by-hand'/u,
     );
     assert.equal(readFileSync(there, "utf8"), "new");
 
