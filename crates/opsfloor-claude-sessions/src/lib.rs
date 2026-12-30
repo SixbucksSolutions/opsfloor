@@ -1,13 +1,123 @@
 //! The source that knows which Claude Code sessions run on this machine, and what each does.
 //!
-//! `#0006` fills this crate. It implements [`opsfloor_core::source::Source`], names each session with [`opsfloor_claude::session`],
-//! and states the `state`, `folder` and `open_url` of sessions, and nothing that `opsfloor-claude-details` states. The folder with
-//! Claude Code's records is an argument, so that a test can point at a recording.
+//! RFC 2119 keywords; the capitals are load-bearing.
+//!
+//! It implements [`Source`], names each session with [`opsfloor_claude::session`], and states the `state`, `folder` and `open_url`
+//! of sessions. It MUST NOT state what `opsfloor-claude-details` states.
+//!
+//! # Where the news comes from
+//!
+//! | News | Who tells |
+//! |---|---|
+//! | A session starts or changes | Claude Code writes `sessions/<pid>.json`, and the system reports each write |
+//! | A session ends | The system reports that its process ended. After a kill, the file stays as it was |
+//! | A file cannot be understood | `claude agents --json`, which is documented and the files are not. It is asked once |
+//!
+//! Nothing is asked on a timer, with one exception: a process that the system does not let us wait for is looked at with each
+//! heartbeat. Nobody has seen one yet.
+//!
+//! # When a file says nothing
+//!
+//! A file can be read while it is half written, and on Windows the first write has no status. So such a file gets a moment before
+//! it counts ([`SETTLES_WITHIN`]). After that the session is `unknown`, and never `idle`. A session never leaves because of its
+//! file: only the end of its process ends it, or another session in the same process. `/clear` does that: the file of the process
+//! then names a new session (tried on 2026-12-29 with 2.1.358, on Linux).
+//!
+//! # What it does not see
+//!
+//! A session in the background without a process has no status file. `claude agents --json` lists it (read, and not tried), and
+//! nothing would say when it changes. So it is not reported.
 
-// Until the story uses them, so that every story finds its libraries in the lock file. The story removes this block, and from
-// Cargo.toml what it did not need. That changes `Cargo.lock` too, which is committed with it. Cargo reports only some of the
-// dependencies that nobody uses, so the list SHOULD be read once more by hand.
-use {
-    notify as _, opsfloor_claude as _, opsfloor_core as _, serde as _, serde_json as _,
-    sysinfo as _, thiserror as _, tokio as _, tracing as _,
+mod folder;
+mod list;
+mod process;
+mod record;
+mod sessions;
+mod work;
+
+use std::{
+    ffi::OsString,
+    io,
+    path::{self, PathBuf},
+    time::Duration,
 };
+
+use opsfloor_core::source::{Reporter, Running, Source, SourceInfo, SourceSite};
+
+use crate::list::ListCommand;
+
+/// How long a file may say nothing before its session is `unknown`. On Windows, a new session's status came about 0.02 s after its
+/// file. On Linux it once came 0.57 s after it (seen on 2026-12-29 with 2.1.358), and such a session is `unknown` meanwhile.
+pub const SETTLES_WITHIN: Duration = Duration::from_millis(100);
+
+/// How long a session keeps its state after its file is gone. When a chat is closed, its process ends 0.2 to 0.8 s after its file.
+pub const CLOSES_WITHIN: Duration = Duration::from_secs(1);
+
+/// Why this source cannot go on.
+#[derive(Debug, thiserror::Error)]
+pub enum CannotWatch {
+    /// The system does not report changes of the folder.
+    #[error("The system does not report changes of the folder with Claude Code's sessions")]
+    Watch(#[from] notify::Error),
+    /// The folder is there, and cannot be read.
+    #[error("The folder with Claude Code's sessions cannot be read")]
+    Read(#[from] io::Error),
+}
+
+/// Watches the Claude Code sessions of this machine.
+#[derive(Debug)]
+pub struct ClaudeSessions {
+    info: SourceInfo,
+    /// Where the status files are.
+    folder: PathBuf,
+    list: Option<ListCommand>,
+}
+
+impl ClaudeSessions {
+    /// Watches the sessions whose records are in `claude_folder`, which is `~/.claude` unless `CLAUDE_CONFIG_DIR` names another. It
+    /// need not be there yet. The folder MUST be the one that the command `claude` uses too. For any other, use
+    /// [`Self::without_list`].
+    #[must_use]
+    pub fn new(site: SourceSite, claude_folder: impl Into<PathBuf>) -> Self {
+        let folder = claude_folder.into().join("sessions");
+        Self {
+            info: SourceInfo::new("claude-sessions", site),
+            // The folders above it are looked at too, and a relative path does not name them all.
+            folder: path::absolute(&folder).unwrap_or(folder),
+            list: Some(ListCommand::claude()),
+        }
+    }
+
+    /// Never asks `claude agents --json`. The files alone are enough, as on a machine without the command.
+    #[must_use]
+    pub fn without_list(self) -> Self {
+        Self { list: None, ..self }
+    }
+
+    /// Asks this command, and not `claude agents --json`. It MUST print the same.
+    #[must_use]
+    pub fn with_list(self, program: impl Into<OsString>, args: Vec<OsString>) -> Self {
+        Self {
+            list: Some(ListCommand::new(program.into(), args)),
+            ..self
+        }
+    }
+}
+
+impl Source for ClaudeSessions {
+    fn info(&self) -> SourceInfo {
+        self.info.clone()
+    }
+
+    fn run(self: Box<Self>, reporter: Reporter) -> Running {
+        Box::pin(async move {
+            tokio::select! {
+                () = reporter.closed() => Ok(()),
+                why = work::watch(self.folder, self.list, &reporter) => match why {
+                    work::End::FloorClosed => Ok(()),
+                    work::End::CannotWatch(why) => Err(why.into()),
+                },
+            }
+        })
+    }
+}
