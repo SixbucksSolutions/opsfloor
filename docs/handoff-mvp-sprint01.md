@@ -94,6 +94,9 @@ Terry said on 2026-12-29 that work on the sprint starts with the architect's ses
 - **A recording MUST NOT hold anything of a real chat.** The repository is public.
 - **On Windows, piping a script from PowerShell into `ssh` adds a carriage return to its lines.** Pipe it from Git Bash, with Windows' own
   `ssh.exe` by its full path.
+- **On the laptop, plain `localswim` does not work, tried on 2026-12-29.** That name starts a leftover of its older Python install. The program itself
+  works, by its full path and with the token that the board watcher's helper loads. agentspace's keeper calls it that way. On the host, plain
+  `localswim` works.
 - **The project's GitHub token can push,** as a dry run showed. Opening a pull request with it has not been tried.
 
 ## Not decided
