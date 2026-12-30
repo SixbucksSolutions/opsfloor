@@ -37,6 +37,16 @@ own ([ADR 0001](adr/0001-use-what-exists-first.md)).
 **Requests at Anthropic, read:** [an agent tree](https://github.com/anthropics/claude-code/issues/24537) is open.
 [Subagents in the sidebar](https://github.com/anthropics/claude-code/issues/105682) was closed for inactivity.
 
+**Which session started another one, tried on 2026-12-30:** the chat's own file in `~/.claude/projects` has a line `derived-from`. An entry with `via: launch` names the
+session that started the chat, by its Claude Code ID.
+- All five sessions of sprint 01 that an agent had started name their starter: three on Linux, and two on Windows, where the keeper looked.
+- `type: unknown` stands there when nobody on this machine started it, such as for the architect, whom the keeper started from the laptop.
+- After `/clear`, the new file names the old session, with `via: clear`. The list of a chat can also hold earlier selves of its starter.
+- The line can come again with a longer list. Throwaway chats outside of the app had none, or one with `via: subprocess`. It is not documented.
+
+**An agent knows its own link, tried on 2026-12-30:** its environment has `CLAUDE_CODE_HOST_SESSION_ID`, on the host and on the laptop. That is the ID in the link below.
+Seen in two sessions. It stayed the same when the architect's memory was cleared.
+
 **Opening a session from outside, read:**
 - The app gives each session a link, `claude://claude.ai/epitaxy/` and its ID, also for sessions on AWS hosts. Nobody has clicked one yet.
 - `claude --desktop --resume` and an ID does the same, and needs Claude Code 2.1.285.
@@ -223,7 +233,13 @@ small, and its README says that parts of its Windows support are untested. Read,
 
 - **localswim** forbids other pages to embed it. Every agentspace host already has its command.
 - **swimcoach's** command and token are on the laptop alone, so an agent on AWS cannot report to it directly.
-- **localswim pushes its changes, read in its code:** one stream of live events covers up to 100 boards, with a heartbeat every 15 seconds.
+- **localswim pushes its changes, tried on 2026-12-30:** `GET /api/2026-11-10/events` has a heartbeat every 15 seconds. With no board named, it sends a change of
+  the `catalog` within about a second after something was written on any board that we wrote to. It does not say which board. The list of boards then has a
+  count `needs_input` for each open one. One connection can name one board at most. This page said 100 before, from its code.
+- **localswim's address and token on the laptop, read in its `docs/windows-operations.md` by the keeper on 2026-12-30:** `service.json` in
+  `%LOCALAPPDATA%\localswim-v2` names a folder with the credentials, which only Terry's Windows user can decrypt. Each cold start makes new ones. There is
+  no token that only reads.
+- **A card in localswim has no address of its own, as far as we found on 2026-12-30.** `/board/` and an ID opens its board.
 - **agentspace** plans one page of hosts, holders and costs as its own `#0645`. OpsFloor SHOULD NOT build that twice.
 - **agentspace's `agentspace-agents` is no live list, read:** it divides the tool calls of a recording among its agents, afterwards.
 - **An SSH connection to an agentspace host can cost money, read:** it starts a stopped host while a lease is live, and it can count as a sign

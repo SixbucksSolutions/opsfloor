@@ -70,7 +70,8 @@ Terry, 2026-12-29: "yeah I prefer push based tech to polling".
   to `waiting` arrived less than 0.2 seconds after Claude's request, in the Claude app too. The files are not documented. `claude agents --json`
   is, and says the same, so OpsFloor reads it once at its start and whenever a file looks wrong.
 - **Codex:** one Codex server, started by OpsFloor, pushes the events of its own chats. For all others OpsFloor watches the session files.
-- **localswim:** its live events cover up to 100 boards, with a heartbeat every 15 seconds. It needs no change.
+- **localswim:** its live events say that something changed on some board, with a heartbeat every 15 seconds. OpsFloor then asks which one ([tried](existing-tools.md#terrys-own-tools)). It needs
+  no change.
 - **AWS hosts:** the same collector, built for Linux, writes its changes into one SSH connection that the laptop opens. No host calls in.
 - **Silence is not calm.** Every stream has a heartbeat. After 45 seconds without one, that machine's agents are `unknown` and gray.
 
