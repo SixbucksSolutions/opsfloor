@@ -1,6 +1,6 @@
 //! The whole program, started as a person starts it: with the page, the guard, the API and every source.
 //!
-//! It gets folders of its own, so it sees no chat of this computer and touches no file of the person's `OpsFloor`.
+//! It gets folders of its own, so it sees no chat of this computer, of either lab, and touches no file of the person's `OpsFloor`.
 //!
 //! **No test here may reach the person's localswim,** whose cards are real. So the program gets an environment that is empty but for what
 //! [`Place::other_window`] names. Neither the address nor the token is in it, and the program has no other way to either. Every test MUST start the
@@ -80,6 +80,11 @@ impl Place {
             .env("LOCALAPPDATA", self.folder.path())
             .env("XDG_STATE_HOME", self.folder.path())
             .env("CLAUDE_CONFIG_DIR", self.folder.path().join("claude"))
+            // Not there, unless a test makes it.
+            .env("CODEX_HOME", self.folder.path().join("codex"))
+            // Where the hook of Codex leaves its notes, on Linux and on Windows. Without a name, the system would say where the real home is.
+            .env("HOME", self.folder.path())
+            .env("USERPROFILE", self.folder.path())
             // So that it does not find the command `claude`, which knows the real chats.
             .env("PATH", "")
             .stdout(Stdio::piped())
