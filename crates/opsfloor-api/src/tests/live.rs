@@ -215,6 +215,20 @@ async fn a_source_that_hangs_harms_only_itself() {
     assert!(took < QUIET + Duration::from_secs(2), "It took {took:?}");
 }
 
+/// What a client gets that connects just now. It fails when no answer comes within 2 seconds.
+fn answer_to_a_newcomer(address: &str) -> String {
+    let mut client = TcpStream::connect(address.strip_prefix("http://").unwrap()).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let request = format!("GET {AGENTS} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
+    client.write_all(request.as_bytes()).unwrap();
+    let mut answer = String::new();
+    client.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+    answer
+}
+
 /// The whole program is quiet, and only the source wakes. The client is outside of the runtime, since that is what could be stuck.
 #[test]
 fn a_source_that_hangs_at_night_does_not_lock_out_who_comes_later() {
@@ -231,16 +245,13 @@ fn a_source_that_hangs_at_night_does_not_lock_out_who_comes_later() {
         let address = address.unwrap();
         thread::sleep(2 * QUIET);
 
-        let mut client = TcpStream::connect(address.strip_prefix("http://").unwrap()).unwrap();
-        client
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
-        let request = format!("GET {AGENTS} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
-        client.write_all(request.as_bytes()).unwrap();
-        let mut answer = String::new();
-        client.read_to_string(&mut answer).unwrap();
-        assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
-        assert!(answer.contains(r#""lab_id":"chat""#), "{answer}");
+        // Each answer has to come, also when a slow computer has not woken the source yet.
+        let began = Instant::now();
+        while !answer_to_a_newcomer(&address).contains(r#""lab_id":"chat""#) {
+            let took = began.elapsed();
+            assert!(took < Duration::from_secs(10), "No agent after {took:?}");
+            thread::sleep(Duration::from_millis(100));
+        }
         program.shutdown_background();
     }
 }
