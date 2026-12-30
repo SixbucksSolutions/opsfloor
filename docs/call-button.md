@@ -49,7 +49,8 @@ An agent that is stopped at a prompt cannot run a command, so its app presses fo
 | **Asks a question** | `PreToolUse` on `AskUserQuestion` | No documented event, so the agent MUST press first |
 | **Prompt is over** | `PostToolUse`, `PostToolUseFailure`, `Stop` or `Interrupt` | `PostToolUse`, `Stop` or `Interrupt` |
 
-These come from both labs' documentation, and none has been tried. Codex runs a hook only after somebody has trusted it.
+These come from both labs' documentation. In the Claude app, `Notification`, `PreToolUse` and `Interrupt` were tried on 2026-12-29, and so was
+`PermissionRequest`, which runs there at once for a permission and for a question. Codex's are not tried. Codex runs a hook only after somebody has trusted it.
 
 ## Turning it off
 

@@ -67,7 +67,7 @@ The same fields for every lab. A field that a lab does not report is empty, and 
 Terry, 2026-12-29: "yeah I prefer push based tech to polling".
 
 - **Claude on the laptop:** Claude Code keeps a small status file for each running session. OpsFloor watches that folder. Tried: the change
-  to `waiting` arrived 0.02 seconds after Claude asked for permission. The files are not documented. `claude agents --json`
+  to `waiting` arrived less than 0.2 seconds after Claude's request, in the Claude app too. The files are not documented. `claude agents --json`
   is, and says the same, so OpsFloor reads it once at its start and whenever a file looks wrong.
 - **Codex:** one Codex server, started by OpsFloor, pushes the events of its own chats. For all others OpsFloor watches the session files.
 - **localswim:** its live events cover up to 100 boards, with a heartbeat every 15 seconds. It needs no change.
@@ -125,5 +125,7 @@ Terry, 2026-12-29: "Each sprint ends in a demo". A sprint is done when Terry has
 
 ## Not known yet
 
-- Whether a prompt inside the Claude or Codex app itself shows up as `waiting`. MVPDemo01 tests it, because the light depends on it.
+- Whether a prompt inside the Codex app shows up as `waiting`. In the Claude app on the laptop it does ([tried](existing-tools.md#can-another-program-see-that-a-chat-in-the-claude-app-waits-for-terry)
+  on 2026-12-29). A chat of the Claude app that runs on an AWS host is not tried (`#0034`).
+- How long `waiting` stays on after Terry's click. Nobody has measured that moment.
 - Whether Terry's own subscriptions may be used this way ([ADR 0005](adr/0005-chat-is-in-the-mvp.md)).

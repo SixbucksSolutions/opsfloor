@@ -20,8 +20,9 @@ separate button waits until after the MVP (`#0004`). Terry, on a card in Needs T
 this: an agent moves its card and says in one line what it needs, and there is nothing new to build. Two cases stay
 uncovered: an agent that is frozen on a permission prompt, and one that has no card. Tests on
 2026-12-29 found a way to cover the first with no hook, because both labs report it as a status: `claude agents --json` says that a
-session waits, and for what, and Codex's server says `waitingOnApproval`. Not tested: a prompt inside the labs' own apps, and an AWS
-host. The draft of a separate button is in [call-button.md](../call-button.md).
+session waits, and for what, and Codex's server says `waitingOnApproval`. A prompt inside the Claude app
+shows up in the same way, [tried the same day](../existing-tools.md#can-another-program-see-that-a-chat-in-the-claude-app-waits-for-terry). Not tested: a prompt inside the
+Codex app, and an AWS host. The draft of a separate button is in [call-button.md](../call-button.md).
 
 **To watch.** An old card in Needs Terry keeps the light on for good, and then nobody trusts it. That day, two of the three cards
 that would light it had not been touched since 2026-11-12.

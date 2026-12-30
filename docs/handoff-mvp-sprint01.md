@@ -86,8 +86,9 @@ Terry said on 2026-12-29 that work on the sprint starts with the architect's ses
 
 ## What we know that is easy to get wrong
 
-- **The answer to `#0002` decides sprint 02.** If a prompt inside the Claude app cannot be seen from outside, there MUST be another signal first.
-- **The files in `~/.claude/sessions` are not documented.** They showed `waiting` 0.02 s after the question. `claude agents --json` is documented,
+- **`#0002` said yes on 2026-12-29:** a prompt inside the Claude app on the laptop [can be seen from outside](existing-tools.md#can-another-program-see-that-a-chat-in-the-claude-app-waits-for-terry).
+  So sprint 02 needs no other signal for it.
+- **The files in `~/.claude/sessions` are not documented.** They showed `waiting` less than 0.2 s after Claude's request. `claude agents --json` is documented,
   takes about 0.3 s, and does not list subagents.
 - **`svelte-check` on TypeScript 7 checks no Svelte file** until `contentMappers` is in `tsconfig.json`.
 - **ESLint and Svelte's language server need TypeScript 6,** in folders of their own.
