@@ -27,17 +27,13 @@ pub(crate) enum Waited {
     Failed,
 }
 
-/// A thread that only waits needs little. With the usual 2 MiB, Linux gave each one a whole huge page of memory (measured on
-/// 2026-12-29: 100 MB for 50 sessions).
-const STACK: usize = 128 * 1024;
-
 /// Waits until a process ends. The system tells that to a thread, which stays until then, also when nobody waits for this anymore.
-/// It keeps no program from ending.
+/// It keeps no program from ending. On Linux with glibc 2.43 each thread costs 2 MiB, tokio's own too: `malloc` gives it an arena in
+/// a huge page. With `GLIBC_TUNABLES=glibc.malloc.arena_max=1`, 50 sessions took 4 MB and not 170 (tried on 2026-12-29).
 pub(crate) async fn ended(handle: Handle) -> Waited {
     let (tell, told) = oneshot::channel();
     let thread = thread::Builder::new()
         .name("claude-session-end".to_owned())
-        .stack_size(STACK)
         .spawn(move || {
             if tell.send(handle.wait()).is_err() {
                 trace!("A process ended after its source did");
