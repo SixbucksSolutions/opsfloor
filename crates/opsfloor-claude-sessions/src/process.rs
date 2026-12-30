@@ -1,21 +1,41 @@
 //! Whether the process of a session runs, and the moment when it ends.
 
-use std::thread;
+use std::{
+    thread,
+    time::{Duration, SystemTime},
+};
 
 use tokio::sync::oneshot;
 use tracing::trace;
 
-pub(crate) use system::{Handle, find};
+pub(crate) use system::{Handle, find, is_later};
+
+/// The clocks of files and of processes are not the same, and some systems count whole seconds.
+const CLOCKS_DIFFER_BY: Duration = Duration::from_secs(2);
+
+/// Whether something that began this long after 1970 did so after `moment`.
+fn is_after(began: Duration, moment: SystemTime) -> bool {
+    moment
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .is_ok_and(|moment| began > moment + CLOCKS_DIFFER_BY)
+}
 
 /// What came of looking for a process.
 #[derive(Debug)]
 pub(crate) enum Found {
-    /// It runs. Without a handle, the system does not tell us when it ends.
-    Runs(Option<Handle>),
+    /// It runs.
+    Runs {
+        /// Without one, the system does not tell us when it ends.
+        handle: Option<Handle>,
+        /// When it started, as this system counts. Another process with its number has another start.
+        began: Option<u64>,
+    },
     /// It does not run.
     Ended,
     /// A process with this number runs, and it did not start at that moment.
     Another,
+    /// The system does not say, such as when this program may not open more files. So it may be long gone.
+    Unsure,
 }
 
 /// How waiting for the end of a process ended.
@@ -38,6 +58,8 @@ pub(crate) async fn ended(handle: Handle) -> Waited {
             if tell.send(handle.wait()).is_err() {
                 trace!("A process ended after its source did");
             }
+            // On Windows, nobody else gets the number of the process before this. So its end is told first.
+            drop(handle);
         });
     match thread {
         Ok(_runs) => told.await.unwrap_or(Waited::Failed),
@@ -48,7 +70,12 @@ pub(crate) async fn ended(handle: Handle) -> Waited {
 /// Linux has a handle for a process, which becomes readable when it ends.
 #[cfg(target_os = "linux")]
 mod system {
-    use std::{fs, io::ErrorKind, os::fd::OwnedFd};
+    use std::{
+        fs,
+        io::ErrorKind,
+        os::fd::OwnedFd,
+        time::{Duration, SystemTime},
+    };
 
     use rustix::{
         event::{PollFd, PollFlags, poll},
@@ -56,13 +83,13 @@ mod system {
         process::{Pid, PidfdFlags, pidfd_open},
     };
 
-    use super::{Found, Waited};
+    use super::{Found, Waited, is_after};
 
     #[derive(Debug)]
     pub(crate) struct Handle(OwnedFd);
 
     impl Handle {
-        pub(super) fn wait(self) -> Waited {
+        pub(super) fn wait(&self) -> Waited {
             loop {
                 match poll(&mut [PollFd::new(&self.0, PollFlags::IN)], None) {
                     Ok(_ready) => return Waited::Ended,
@@ -86,10 +113,35 @@ mod system {
         };
         match fs::read_to_string(format!("/proc/{pid}/stat")) {
             Ok(stat) if has_ended(&stat) => Found::Ended,
-            Ok(stat) if !fits(&stat, started) => Found::Another,
+            Ok(stat) => {
+                let began = began(&stat);
+                if fits(began, started) {
+                    Found::Runs { handle, began }
+                } else {
+                    Found::Another
+                }
+            }
             Err(why) if why.kind() == ErrorKind::NotFound => Found::Ended,
-            _ => Found::Runs(handle),
+            // It ended while its file was read.
+            Err(why) if why.raw_os_error() == Some(Errno::SRCH.raw_os_error()) => Found::Ended,
+            Err(_why) => Found::Unsure,
         }
+    }
+
+    /// Whether the process started after `moment`. `false` when the system does not say.
+    pub(crate) fn is_later(pid: u32, moment: SystemTime) -> bool {
+        let read = |file: &str| fs::read_to_string(file).ok();
+        let since_1970 = || {
+            let all = read("/proc/stat")?;
+            let booted = all.lines().find_map(|line| line.strip_prefix("btime "))?;
+            let began = began(&read(&format!("/proc/{pid}/stat"))?)?;
+            // Linux gives programs 100 ticks for each second, whatever it counts itself.
+            Some(
+                Duration::from_secs(booted.trim().parse().ok()?)
+                    + Duration::from_millis(began * 10),
+            )
+        };
+        since_1970().is_some_and(|began| is_after(began, moment))
     }
 
     /// The fields of the file from the third on. The name of the program stands before them in brackets, and can hold anything.
@@ -104,8 +156,11 @@ mod system {
     }
 
     /// The start is field 22.
-    fn fits(stat: &str, started: Option<u64>) -> bool {
-        let began: Option<u64> = fields(stat).nth(19).and_then(|began| began.parse().ok());
+    fn began(stat: &str) -> Option<u64> {
+        fields(stat).nth(19)?.parse().ok()
+    }
+
+    fn fits(began: Option<u64>, started: Option<u64>) -> bool {
         started.is_none() || began.is_none() || began == started
     }
 
@@ -118,9 +173,11 @@ mod system {
 
         #[test]
         fn the_start_tells_a_process_from_a_later_one() {
-            assert!(fits(STAT, Some(298_443)));
-            assert!(fits(STAT, None));
-            assert!(!fits(STAT, Some(298_444)));
+            let began = began(STAT);
+            assert_eq!(began, Some(298_443));
+            assert!(fits(began, Some(298_443)));
+            assert!(fits(began, None));
+            assert!(!fits(began, Some(298_444)));
         }
 
         #[test]
@@ -129,7 +186,11 @@ mod system {
                 .arg("60")
                 .spawn()
                 .unwrap();
-            let Found::Runs(Some(handle)) = find(child.id(), None) else {
+            let Found::Runs {
+                handle: Some(handle),
+                began: Some(_),
+            } = find(child.id(), None)
+            else {
                 panic!("It runs");
             };
             child.kill().unwrap();
@@ -150,9 +211,11 @@ mod system {
 /// every 10 ms by itself if Windows does not let it wait, which nobody has seen with a program of the same user.
 #[cfg(not(target_os = "linux"))]
 mod system {
+    use std::time::{Duration, SystemTime};
+
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-    use super::{Found, Waited};
+    use super::{Found, Waited, is_after};
 
     #[derive(Debug)]
     pub(crate) struct Handle {
@@ -162,7 +225,7 @@ mod system {
     }
 
     impl Handle {
-        pub(super) fn wait(self) -> Waited {
+        pub(super) fn wait(&self) -> Waited {
             let process = self.system.process(self.pid);
             match process.and_then(sysinfo::Process::wait) {
                 Some(_status) => Waited::Ended,
@@ -176,7 +239,7 @@ mod system {
         let pid = Pid::from_u32(pid);
         let own = Pid::from_u32(std::process::id());
         let Ok(mut system) = System::new().map(Box::new) else {
-            return Found::Runs(None);
+            return Found::Unsure;
         };
         system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[pid, own]),
@@ -185,11 +248,22 @@ mod system {
         );
         match system.process(pid) {
             Some(process) if !fits(process.start_time(), started) => Found::Another,
-            Some(_process) => Found::Runs(Some(Handle { pid, system })),
+            Some(process) => Found::Runs {
+                began: Some(process.start_time()).filter(|began| *began != 0),
+                handle: Some(Handle { pid, system }),
+            },
             None if system.process(own).is_some() => Found::Ended,
             // Not even our own process was found, so this says nothing about any other.
-            None => Found::Runs(None),
+            None => Found::Unsure,
         }
+    }
+
+    /// Whether the process started after `moment`. `false` when the system does not say.
+    pub(crate) fn is_later(pid: u32, moment: SystemTime) -> bool {
+        matches!(
+            find(pid, None),
+            Found::Runs { began: Some(began), .. } if is_after(Duration::from_secs(began), moment)
+        )
     }
 
     /// `sysinfo` knows the start in whole seconds since 1970, and gives 0 when Windows does not say.
@@ -215,5 +289,19 @@ mod system {
             assert!(fits(0, Some(STARTED)));
             assert!(!fits(1_798_591_062, Some(STARTED)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_older_than_a_process_that_got_the_number_of_its_writer() {
+        let now = SystemTime::now();
+        let own = std::process::id();
+        assert!(!is_later(own, now));
+        assert!(is_later(own, now - Duration::from_hours(24 * 365)));
+        assert!(!is_later(u32::MAX, SystemTime::UNIX_EPOCH));
     }
 }
