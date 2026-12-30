@@ -1,0 +1,15 @@
+{
+  "name": "opsfloor-svelte-server",
+  "private": true,
+  "description": "Svelte's language server, with the TypeScript 6 that it needs, and what the tests' web project needs",
+  "behind": {
+    "svelte": "5.63.1 is of 2026-12-29, and a version younger than 3 days waits (ADR 0012). A project's own Svelte is used where there is one",
+    "typescript": "svelte-language-server 0.19.3, the latest, accepts 5.9 and 6, and not 7"
+  },
+  "dependencies": {
+    "@sveltejs/ts-content-mapper": "0.2.2",
+    "svelte": "5.63.0",
+    "svelte-language-server": "0.19.3",
+    "typescript": "6.0.3"
+  }
+}

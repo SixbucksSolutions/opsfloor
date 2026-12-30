@@ -11,8 +11,10 @@ RFC 2119 keywords; the capitals are load-bearing.
   text of the file.
 - `refuses`: it refuses `initialize`. `says`: what it logs once the file `load` exists.
 - `late`: seconds that it takes to report on a file, and until then it knows nothing of it.
-- `forgets`: with `late`, it reports only on the file that it was told of last.
+- `pulls`: it gives its diagnostics for a file only when it is asked for them, and refuses the first such question.
 - `slow`: seconds from a save until it gives a diagnostic for it, for which it says that it is at work.
+- `rechecks`: seconds that a check takes after each save. What it finds is the same each time, so it is reported once by
+  the first check, and from then on it is in every other report.
 - A word in a file's text makes it do something: CRASH, HANG, FLOOD, GARBAGE, BROKEN, NONSENSE, RELOAD, and
   "D<severity> <words>" on a line gives a diagnostic there. USE is a mistake while there is no DEF.
 
@@ -30,6 +32,12 @@ import time
 import urllib.parse
 
 LIFE = 60
+CHECKED = {
+    "range": {"start": {"line": 0, "character": 0}},
+    "severity": 1,
+    "message": "Of the last check",
+    "source": "rustc",
+}
 
 
 def start_time(pid):
@@ -96,6 +104,10 @@ def main(orders):
             if words == "USE" and "DEF" not in text
         ]
         path = urllib.parse.unquote(urllib.parse.urlsplit(uri).path)
+        if orders.get("checked"):
+            found.append(CHECKED)
+        if orders.get("pulls"):
+            return found
         # A server may spell a file's URI in its own way.
         send(
             {
@@ -143,6 +155,7 @@ def main(orders):
                     send({"method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": []}})
 
             threading.Thread(target=flood, daemon=True).start()
+        return found
 
     note(
         {
@@ -189,11 +202,7 @@ def main(orders):
             uri = params["textDocument"]["uri"]
             text = (params["textDocument"] if method.endswith("Open") else params["contentChanges"][0])["text"]
 
-            orders["newest"] = (uri, text)
-
             def learn(uri=uri, text=text):
-                if orders.get("forgets") and orders["newest"] != (uri, text):
-                    return
                 texts[uri] = text
                 look(uri)
 
@@ -201,6 +210,17 @@ def main(orders):
                 threading.Timer(orders["late"], learn).start()
             else:
                 learn()
+        elif method == "textDocument/didSave" and orders.get("rechecks"):
+
+            def check(uri=params["textDocument"]["uri"]):
+                time.sleep(orders["rechecks"])
+                send({"method": "$/progress", "params": {"token": "flycheck/0", "value": {"kind": "begin"}}})
+                if not orders.get("checked"):
+                    orders["checked"] = True
+                    look(uri)
+                send({"method": "$/progress", "params": {"token": "flycheck/0", "value": {"kind": "end"}}})
+
+            threading.Thread(target=check, daemon=True).start()
         elif method == "textDocument/didSave" and orders.get("slow"):
             send({"method": "$/progress", "params": {"token": 1, "value": {"kind": "begin"}}})
             late = {"range": {"start": {"line": 0, "character": 0}}, "severity": 1, "message": "Late"}
@@ -212,6 +232,11 @@ def main(orders):
                 },
             )
             later(orders["slow"] + 0.1, {"method": "$/progress", "params": {"token": 1, "value": {"kind": "end"}}})
+        elif method == "textDocument/diagnostic" and not orders.get("refused"):
+            orders["refused"] = True
+            send({"id": number, "error": {"code": -32802, "message": "Ask again"}})
+        elif method == "textDocument/diagnostic":
+            send({"id": number, "result": {"kind": "full", "items": look(params["textDocument"]["uri"])}})
         elif method == "textDocument/didClose":
             texts.pop(params["textDocument"]["uri"], None)
         elif method == "$/cancelRequest":

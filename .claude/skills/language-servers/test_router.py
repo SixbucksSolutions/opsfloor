@@ -2,12 +2,12 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-"""Tests of router.py with stand-in servers, on Linux.
+"""Tests of router.py on Linux, with stand-in servers, and in the class Real with the real ones.
 
-    uv run .claude/skills/language-servers/test_router.py
+    uv run .claude/skills/language-servers/test_router.py [Class ...]
 
-Everything they write is in a temporary folder. They start no real language server, and signal no process but one that
-they started and still hold.
+Each class can run beside the others. Everything they write is in a temporary folder, and they signal no process but one
+that they started and still hold. Real is skipped while a server is missing.
 """
 
 import concurrent.futures
@@ -172,8 +172,8 @@ class RouterTest(unittest.TestCase):
         }
         (self.folder / "table.json").write_text(json.dumps(table))
         self.environment = os.environ | {
-            "AGENTSPACE_LSP_TABLE": str(self.folder / "table.json"),
-            "AGENTSPACE_LSP_LOG": str(self.folder / "log"),
+            "OPSFLOOR_LSP_TABLE": str(self.folder / "table.json"),
+            "OPSFLOOR_LSP_LOG": str(self.folder / "log"),
         }
         client = Client(command or [sys.executable, str(HERE / "router.py")], self.environment)
         self.clients.append(client)
@@ -539,27 +539,6 @@ class Disk(RouterTest):
             client.open(root / "a.one")
         self.assertEqual([client.diagnostics(uri(root / "a.one"), 8) for root in roots], [[(1, "Bad")]] * 3)
         self.assertTrue(self.until(lambda: len(self.left()) == 2))
-
-    def test_a_server_that_forgets_is_told_of_one_file_at_a_time(self):
-        root = self.checkout()
-        client = self.router(late=0.3, forgets=True, one={"single": True})
-        paths, begun = [root / f"{one}.one" for one in range(4)], time.monotonic()
-        for path in paths:
-            path.write_text("D1 Bad")
-            client.open(path)
-        self.assertEqual([client.diagnostics(uri(path), 8) for path in paths], [[(1, "Bad")]] * 4)
-        self.assertLess(time.monotonic() - begun, 3.5)  # Well under the time after which it is told again
-        for path in paths[:2]:  # It has loaded now. The second is on disk before the word of the first has come
-            path.write_text("D1 Worse")
-        for path in paths[:2]:
-            client.open(path)
-        self.assertEqual([client.diagnostics(uri(path), 12) for path in paths[:2]], [[(1, "Worse")]] * 2)
-        new = [root / f"new{one}.one" for one in range(2)]
-        for path in new:
-            path.write_text("D1 New")
-        for path in new:
-            client.open(path)
-        self.assertEqual([client.diagnostics(uri(path), 12) for path in new], [[(1, "New")]] * 2)
 
     def test_what_the_client_has_not_edited_is_not_shown(self):
         root = self.checkout(one="Text")
@@ -1051,58 +1030,280 @@ class Hooks(RouterTest):
         shutil.rmtree(FOLDER)
 
 
+class Pulls(RouterTest):
+    """A server that reports on a file only when it is asked, as TypeScript 7's."""
+
+    def test_an_edited_file_is_asked_about_and_again_when_another_changes(self):
+        root = self.checkout(one="Text")
+        client = self.router(pulls=True, one={"pulls": True})
+        (root / "a.one").write_text("USE\nD1 Bad")
+        client.open(root / "a.one")
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [(1, "Bad"), (1, "Not defined")])
+        (root / "a.one").write_text("DEF\nUSE")
+        client.edit("Change", uri(root / "a.one"))
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [])
+        asked = len(self.got("textDocument/diagnostic"))
+        (root / "b.one").write_text("D1 Worse")
+        client.open(root / "b.one")
+        self.assertEqual(client.diagnostics(uri(root / "b.one")), [(1, "Worse")])
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [])
+        self.assertEqual(len(self.got("textDocument/diagnostic")), asked + 2)
+
+    def test_a_file_that_was_only_asked_about_is_not_reported_on_until_it_is_edited(self):
+        root = self.checkout(one="D1 Bad")
+        client = self.router(pulls=True, one={"pulls": True})
+        client.about(root / "a.one")
+        self.assertIsNone(client.diagnostics(uri(root / "a.one"), 0.5))
+        client.open(root / "a.one")
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [(1, "Bad")])
+
+    def test_a_server_that_ends_while_it_is_asked(self):
+        root = self.checkout(one="Text")
+        client = self.router(pulls=True, one={"pulls": True})
+        client.open(root / "a.one")
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [])
+        (root / "a.one").write_text("CRASH")
+        client.open(root / "a.one")
+        (root / "a.one").write_text("D1 Bad")
+        self.assertEqual(client.about(root / "a.one")["result"]["text"], "D1 Bad")
+
+
+class Checks(RouterTest):
+    """A server whose mistakes come from a check of what is saved too, as rust-analyzer's from Cargo."""
+
+    def test_what_the_last_check_found_is_held_until_the_next_has_ended(self):
+        root = self.checkout(one="Text")
+        client = self.router(rechecks=1, one={"checks": True})
+        client.open(root / "a.one")
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [])
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [(1, "Of the last check")])
+        # The report that comes at once still has it, and the check finds nothing else, so says nothing.
+        (root / "a.one").write_text("D1 Bad")
+        client.open(root / "a.one")
+        begun = time.monotonic()
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [(1, "Bad")])
+        self.assertLess(time.monotonic() - begun, 0.8)
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [(1, "Bad"), (1, "Of the last check")])
+
+
+class Several(RouterTest):
+    """Servers that have to do with one another's files."""
+
+    def test_two_servers_that_speak_of_one_file(self):
+        root = self.checkout(one="Text", two="Text")
+        client = self.router(also=[uri(root / "c.json")])
+        client.open(root / "a.one")
+        self.assertEqual(client.diagnostics(uri(root / "c.json")), [(1, "Also")])
+        client.open(root / "a.two")
+        self.assertEqual(client.diagnostics(uri(root / "c.json")), [(1, "Also"), (1, "Also")])
+
+    def test_a_server_that_is_heard_on_its_own_files_alone(self):
+        root = self.checkout(one="D1 Bad")
+        client = self.router(also=[uri(root / "c.json")], one={"own_alone": True})
+        client.open(root / "a.one")
+        self.assertEqual(client.diagnostics(uri(root / "a.one")), [(1, "Bad")])
+        self.assertIsNone(client.diagnostics(uri(root / "c.json"), 0.5))
+
+    def test_a_file_of_another_language_is_told_of_and_never_opened(self):
+        root = self.checkout(one="Text", two="Text")
+        client = self.router(one={"watched": [".one", ".two"]})
+        client.about(root / "a.one")
+        (root / "a.two").write_text("New text")
+        client.about(root / "a.one")
+        self.assertEqual(
+            self.got("workspace/didChangeWatchedFiles"), [{"changes": [{"uri": uri(root / "a.two"), "type": 2}]}]
+        )
+        self.assertEqual(
+            [one["textDocument"]["uri"] for one in self.got("textDocument/didOpen")], [uri(root / "a.one")]
+        )
+
+    def test_an_install_of_packages_starts_a_server_anew(self):
+        root = self.checkout(one="Text")
+        (root / "web" / "node_modules" / "x").mkdir(parents=True)
+        client = self.router(one={"watched": [".one", *servers.INSTALLED]})
+        first = client.about(root / "a.one")["result"]["pid"]
+        (root / "web" / "node_modules" / "x" / "b.one").write_text("Text")
+        self.assertEqual(client.about(root / "a.one")["result"]["pid"], first)
+        (root / "web" / "node_modules" / ".package-lock.json").write_text("{}")
+        self.assertNotEqual(client.about(root / "a.one")["result"]["pid"], first)
+
+    def test_the_name_of_a_language_by_the_name_of_the_file(self):
+        root = self.checkout(one="Text")
+        (root / "b.one").write_text("Text")
+        client = self.router(one={"other_ids": {"b*.one": "other"}})
+        client.about(root / "a.one")
+        client.about(root / "b.one")
+        self.assertEqual(
+            [one["textDocument"]["languageId"] for one in self.got("textDocument/didOpen")], ["one", "other"]
+        )
+
+
+RUST = {
+    # A workspace of its own, wherever it lies.
+    "Cargo.toml": '[package]\nname = "trial"\nversion = "0.1.0"\nedition = "2024"\n\n[workspace]\n',
+    "src/lib.rs": 'pub mod greeting;\n\npub fn first() -> String {\n    greeting::greeting("Ada")\n}\n',
+    "src/greeting.rs": 'pub fn greeting(name: &str) -> String {\n    format!("Hello, {name}")\n}\n',
+}
+WEB = {
+    "tsconfig.json": """{
+  // The content mapper lets TypeScript 7 read Svelte files.
+  "contentMappers": [{ "package": "@sveltejs/ts-content-mapper" }],
+  "compilerOptions": {
+    "strict": true,
+    "noEmit": true,
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "types": ["svelte"]
+  },
+  "include": ["src"]
+}
+""",
+    "src/greeting.ts": "export function greeting(name: string): string {\n  return `Hello, ${name}`;\n}\n",
+    "src/main.ts": 'import { greeting } from "./greeting";\n\nexport const first: string = greeting("Ada");\n',
+    "src/App.svelte": """<script lang="ts">
+  import { greeting } from "./greeting";
+
+  let { name }: { name: string } = $props();
+</script>
+
+<p>{greeting(name)}</p>
+""",
+}
+
+
 @unittest.skipUnless(all(not one.missing(HERE) for one in servers.LANGUAGES), "Not every language server is here")
 class Real(RouterTest):
-    """The real servers' first answers, and those right after files have changed on disk."""
+    """The real servers, each on a small project."""
 
-    def answers(self, first, files, line, column, method="textDocument/references"):
+    def project(self, files):
         root = self.folder / "repo"
-        root.mkdir()
         for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
             (root / name).write_text(text)
         self.commit(root)
-        environment = {name: value for name, value in os.environ.items() if name != "AGENTSPACE_LSP_TABLE"}
+        if "tsconfig.json" in files:  # As `npm ci` would leave it, but for its size
+            packages = root / "node_modules"
+            (packages / "@sveltejs").mkdir(parents=True)
+            svelte = servers.install.place("svelte-server") / "node_modules"
+            (packages / "svelte").symlink_to(svelte / "svelte")
+            (packages / "@sveltejs" / "ts-content-mapper").symlink_to(svelte / "@sveltejs" / "ts-content-mapper")
+            (packages / "typescript").symlink_to(servers.install.place("node-servers") / "node_modules" / "typescript")
+        environment = {name: value for name, value in os.environ.items() if name != "OPSFLOOR_LSP_TABLE"}
         client = Client([sys.executable, str(HERE / "router.py")], environment)
         self.clients.append(client)
         client.answer(client.ask("initialize", {}))
-        more = {"position": {"line": line, "character": column}, "context": {"includeDeclaration": True}}
+        return root, client
 
-        def ask():
-            return len(client.about(root / first, method, **more)["result"] or [])
+    def places(self, client, path, line, column, method="textDocument/references"):
+        """Where an answer points to, as the name of a file and a line that counts from 1."""
+        answer = client.about(
+            path, method, position={"line": line - 1, "character": column}, context={"includeDeclaration": True}
+        )
+        self.assertIn("result", answer)
+        return sorted((one["uri"].rsplit("/", 1)[1], one["range"]["start"]["line"] + 1) for one in answer["result"])
 
-        yield ask()
-        for name, text in files.items():
-            (root / f"new-{name}").write_text(text)
-        yield ask()
-        for name in files:
-            (root / f"new-{name}").unlink()
-        yield ask()
+    def mistakes(self, client, path, old, new, words, seconds=30):
+        """Plants a mistake as an edit does, waits until it is reported, mends it, and waits until it is gone."""
+        good = path.read_text()
+        self.assertIn(old, good)
+        path.write_text(good.replace(old, new))
+        client.open(path)
+        client.edit("Save", uri(path))
+        self.reported(client, path, lambda found: any(words in one for _, one in found), seconds)
+        path.write_text(good)
+        client.edit("Change", uri(path))
+        client.edit("Save", uri(path))
+        self.reported(client, path, lambda found: not found, seconds)
 
-    def test_python(self):
-        files = {"a.py": "def one():\n    return 1\n", "b.py": "import a\na.one()\n"}
-        self.assertEqual(list(self.answers("a.py", files, 0, 4)), [2, 3, 2])
+    def reported(self, client, path, right, seconds=30):
+        """Waits for a report on a file that is right. What a server says before that, as while it loads, may differ."""
+        limit, last = time.monotonic() + seconds, None
+        while (left := limit - time.monotonic()) > 0:
+            last = client.diagnostics(uri(path), left)
+            if last is not None and right(last):
+                return
+        self.fail(f"The last report on {path.name}: {last}")
 
-    def test_shell(self):
+    def test_rust(self):
+        root, client = self.project(RUST)
+        everywhere = [("greeting.rs", 1), ("lib.rs", 4)]
+        self.assertEqual(self.places(client, root / "src/greeting.rs", 1, 8), everywhere)
         self.assertEqual(
-            list(self.answers("a.sh", {"a.sh": "one() {\n  :\n}\n", "b.sh": ". ./a.sh\none\n"}, 0, 1)), [2, 4, 2]
+            self.places(client, root / "src/lib.rs", 4, 15, "textDocument/definition"), [("greeting.rs", 1)]
+        )
+        self.mistakes(client, root / "src/greeting.rs", 'format!("Hello, {name}")', "7", "mismatched types")
+        # From the compiler alone.
+        self.mistakes(client, root / "src/lib.rs", "{\n    g", "{\n    let unused = 1;\n    g", "unused variable")
+
+    def test_a_mended_mistake_of_the_rust_compiler_is_not_shown_again(self):
+        root, client = self.project(RUST)
+        path = root / "src/lib.rs"
+        good, reports = path.read_text(), []
+        for text in (good.replace('"Ada"', "7"), good):
+            path.write_text(text)
+            client.open(path)
+            client.edit("Save", uri(path))
+            found = []
+            while (one := client.diagnostics(uri(path), 5 if found else 30)) is not None:
+                found.append([words.split("\n")[0] for _, words in one])
+            reports.append(found)
+        self.assertIn("mismatched types", reports[0][-1])
+        self.assertEqual({len(one) for one in reports[1]}, {0}, reports[1])
+
+    def test_typescript(self):
+        root, client = self.project(WEB)
+        everywhere = [("App.svelte", 2), ("App.svelte", 7), ("greeting.ts", 1), ("main.ts", 1), ("main.ts", 3)]
+        self.assertEqual(self.places(client, root / "src/greeting.ts", 1, 17), everywhere)
+        self.assertEqual(
+            self.places(client, root / "src/main.ts", 3, 30, "textDocument/definition"), [("greeting.ts", 1)]
+        )
+        self.mistakes(client, root / "src/main.ts", "first: string", "first: number", "not assignable to type 'number'")
+        # An edit that breaks files that were edited before it, in both languages. Svelte's server watches for it itself.
+        for name in ("src/main.ts", "src/App.svelte"):
+            client.open(root / name)
+            self.reported(client, root / name, lambda found: not found)
+        good = (root / "src/greeting.ts").read_text()
+        (root / "src/greeting.ts").write_text(good.replace("name: string", "name: number"))
+        client.open(root / "src/greeting.ts")
+        for name in ("src/main.ts", "src/App.svelte"):
+            self.reported(client, root / name, lambda found: any("type 'number'" in one for _, one in found))
+
+    def test_svelte(self):
+        root, client = self.project(WEB)
+        everywhere = [("App.svelte", 2), ("App.svelte", 7), ("greeting.ts", 1), ("main.ts", 1), ("main.ts", 3)]
+        self.assertEqual(self.places(client, root / "src/App.svelte", 7, 5), everywhere)
+        self.assertEqual(
+            self.places(client, root / "src/App.svelte", 7, 5, "textDocument/definition"), [("greeting.ts", 1)]
+        )
+        self.mistakes(client, root / "src/App.svelte", "greeting(name)", "greeting(5)", "not assignable")
+        # Svelte's own compiler, and the one for its CSS.
+        self.mistakes(client, root / "src/App.svelte", "<p>", '<img src="a.png" /><p>', "alt attribute")
+        self.mistakes(
+            client, root / "src/App.svelte", "</p>\n", "</p>\n<style>p { colour: red; }</style>\n", "Unknown property"
         )
 
-    def test_powershell(self):
-        self.assertEqual(
-            list(self.answers("a.ps1", {"a.ps1": "function Get-One {\n  1\n}\n", "b.ps1": "Get-One\n"}, 0, 11)),
-            [2, 4, 2],
-        )
-
-    def test_toml(self):
-        self.assertEqual(
-            list(self.answers("a.toml", {"a.toml": "[one]\ntwo = 1\n"}, 0, 0, "textDocument/documentSymbol")), [1, 1, 1]
-        )
+    def test_yaml_json_toml_and_markdown(self):
+        files = {
+            "a.yaml": "one: 1\n",
+            "a.json": '{ "one": 1 }\n',
+            "tsconfig.app.json": '{\n  // Why\n  "one": 1\n}\n',
+            "a.toml": "one = 1\n",
+            "a.md": "# One\n\n[Two](b.md)\n",
+            "b.md": "# Two\n",
+        }
+        root, client = self.project(files)
+        self.mistakes(client, root / "a.yaml", "one: 1", "one: [1", "Flow sequence")
+        self.mistakes(client, root / "a.json", '"one": 1', '"one" 1', "Colon expected")
+        self.mistakes(client, root / "tsconfig.app.json", '"one": 1', '"one" 1', "Colon expected")
+        self.mistakes(client, root / "a.toml", "one = 1", "one = ", "")
+        self.mistakes(client, root / "a.md", "# One\n", "# One\n### Three\n", "")
 
 
 class Table(unittest.TestCase):
     def test_the_plugin_names_the_languages_of_the_table(self):
-        plugin = json.loads((HERE / ".lsp.json").read_text())["agentspace"]
-        languages = {ending: one.id for one in servers.LANGUAGES for ending in one.extensions}
+        plugin = json.loads((HERE / ".lsp.json").read_text())["opsfloor"]
+        languages = {ending: one.id_of(f"a{ending}") for one in servers.LANGUAGES for ending in one.extensions}
         self.assertEqual(plugin["extensionToLanguage"], languages)
         self.assertGreater(plugin["requestTimeout"], servers.LIMITS["answer"] * 1000)
 

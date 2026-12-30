@@ -10,7 +10,7 @@ Claude Code starts a plugin's server once, in the folder where the session began
 git worktree. A server rooted in the main checkout would then answer for a worktree's file from the wrong code. So this
 router starts one real server for each language and checkout, rooted there, at the first use. servers.py lists them.
 
-- LSP over stdin and stdout. stdout MUST carry nothing else. With AGENTSPACE_LSP_LOG set, a log goes to that file.
+- LSP over stdin and stdout. stdout MUST carry nothing else. With OPSFLOOR_LSP_LOG set, a log goes to that file.
 - The disk is what counts: Claude Code writes a file before it tells of the edit, and a shell command or another agent
   changes files without a word. So before each question and at each edit a server gets the text of every file that has
   changed. When very many have, as after a rebase, it is started anew.
@@ -46,8 +46,10 @@ from hook import checkout
 HERE = pathlib.Path(__file__).resolve().parent
 MANY = 20  # Files changed at once, above which a server is started anew
 REPORT = 4  # Seconds that a server has to report on a file that it was told of
-SKIPPED = {".git", "target", "node_modules", "__pycache__", ".venv"}
+SKIPPED = {".git", "target", "node_modules", "__pycache__", ".venv", "dist"}
 ERROR, MODIFIED = -32803, -32801  # LSP's RequestFailed, and ContentModified, after which one asks again
+CHECKERS = {"rustc", "clippy"}  # What a mistake of rust-analyzer's check names as its source
+CANCELLED = -32802  # LSP's ServerCancelled, after which one asks for diagnostics again
 
 # Each question that is handed on, and what a server MUST offer for it.
 OFFERS = {
@@ -102,7 +104,7 @@ class Refused(Exception):
 
 
 def log(line: str) -> None:
-    if name := os.environ.get("AGENTSPACE_LSP_LOG"):
+    if name := os.environ.get("OPSFLOOR_LSP_LOG"):
         with open(name, "a", encoding="utf-8") as file:
             file.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S%z')} {line}\n")
 
@@ -157,7 +159,9 @@ def snapshot(root: str, endings: tuple[str, ...]) -> dict[str, tuple[int, int]]:
         folders[:] = [
             one for one in folders if one not in SKIPPED and not os.path.exists(os.path.join(folder, one, ".git"))
         ]
-        for path in (os.path.join(folder, one) for one in files if one.endswith(endings)):
+        # A packages' folder is passed over, but for what tells of an install.
+        named = [one for one in files if one.endswith(endings)] + [one for one in endings if "/" in one]
+        for path in (os.path.join(folder, one) for one in named):
             with contextlib.suppress(OSError):  # It went meanwhile
                 about = os.stat(path)
                 found[path] = (about.st_mtime_ns, about.st_size)
@@ -197,14 +201,16 @@ class Server:
         self.problem: str | None = None  # Why it cannot answer, as it says itself
         self.waiting: dict[int, asyncio.Future[Any]] = {}  # The future of each question that it has, by its number
         self.questions: set[asyncio.Task[None]] = set()  # The tasks of the client's questions to it
+        self.pulls: dict[str, asyncio.Task[None]] = {}  # The task that asks for a file's mistakes, by its path
         # By path: what it has open, and in which version
         self.texts: dict[str, str] = {}
         self.versions: collections.Counter[str] = collections.Counter()
         self.files = snapshot(root, language.watched) if root and language.watched else {}
         self.saved: str | None = None  # The file last saved
-        # Edited files that it has not reported on since it was told: when that was, how often
-        self.unreported: dict[str, tuple[float, int]] = {}
+        self.unreported: dict[str, float] = {}  # Edited files that it has not reported on since it was told, and when
         self.working: set[Number] = set()  # What it says that it is at work on
+        self.check_due = False  # From a save until its check begins
+        self.held: dict[str, list[Message]] = {}  # The last report on a file, if it had to be cut (see `reported`)
         self.loaded = asyncio.Event()
         self.spawned = asyncio.Event()
         self.closing = False
@@ -234,7 +240,7 @@ class Server:
         """Starts it and reads what it says, until it ends."""
         log(f"{self.name}: started")
         try:
-            with open(os.environ.get("AGENTSPACE_LSP_LOG") or os.devnull, "ab") as errors:  # noqa: ASYNC230  # A local file
+            with open(os.environ.get("OPSFLOOR_LSP_LOG") or os.devnull, "ab") as errors:  # noqa: ASYNC230  # A local file
                 self.process = await asyncio.create_subprocess_exec(
                     *self.language.command(),
                     cwd=self.root or HERE,
@@ -320,18 +326,12 @@ class Server:
         elif method == "textDocument/publishDiagnostics":
             path = to_path(params["uri"])
             if path and checkout(path) == self.root:
-                shown = [one for one in params["diagnostics"] if one.get("severity", 1) <= servers.WARNING]
-                if params.get("version") in (None, self.versions[path]):
-                    self.unreported.pop(path, None)
-                if path in self.router.quiet and not self.language.checks:
-                    self.router.quiet[path] = shown
-                else:
-                    self.router.publish(self, path, shown)
-                if self.language.single:
-                    self.sync()
-                self.router.report()
+                self.reported(path, params["diagnostics"], params.get("version"))
         elif method == "$/progress" and params["value"]["kind"] in ("begin", "end"):
-            (self.working.add if params["value"]["kind"] == "begin" else self.working.discard)(params["token"])
+            begins = params["value"]["kind"] == "begin"
+            (self.working.add if begins else self.working.discard)(params["token"])
+            if self.language.checks and "flycheck" in str(params["token"]):
+                self.checked(begins=begins)
             self.router.report()
         elif method == "experimental/serverStatus":
             self.problem = (params.get("message") or "unknown") if params.get("health") == "error" else None
@@ -343,10 +343,60 @@ class Server:
         if words and method in ("window/logMessage", "$/progress") and words in json.dumps(params):
             self.now_loaded()
 
-    def sync(self, *, now: bool = False) -> bool:
+    def reported(self, path: str, diagnostics: list[Message], version: int | None) -> None:
+        """Takes what it says of a file."""
+        if self.language.own_alone and not path.endswith(self.language.extensions):
+            return
+        shown = [one for one in diagnostics if one.get("severity", 1) <= servers.WARNING]
+        # Until a new check begins, a report still has what the last one found, mended or not. That is held back, and shown
+        # at the end of the new check if no other report has come by then.
+        self.held.pop(path, None)
+        if self.check_due and any(one.get("source") in CHECKERS for one in shown):
+            self.held[path] = shown
+            shown = [one for one in shown if one.get("source") not in CHECKERS]
+        if version in (None, self.versions[path]):
+            self.unreported.pop(path, None)
+        if path in self.router.quiet and not self.language.checks:
+            self.router.quiet[path] = shown
+        else:
+            self.router.publish(self, path, shown)
+        self.router.report()
+
+    def checked(self, *, begins: bool) -> None:
+        """At the begin and the end of a check of what is saved."""
+        if begins:
+            self.check_due = False
+        elif not self.check_due:
+            for path, shown in self.held.items():
+                self.router.publish(self, path, shown)
+            self.held.clear()
+
+    def pull(self, path: str) -> None:
+        """Asks for a file's mistakes, in place of an older question for the same."""
+        if older := self.pulls.pop(path, None):
+            older.cancel()
+        self.unreported.setdefault(path, time.monotonic())
+        self.pulls[path] = task = asyncio.create_task(self.pulled(path, self.versions[path]))
+        task.add_done_callback(lambda task: self.pulls.pop(path) if self.pulls.get(path) is task else None)
+
+    async def pulled(self, path: str, version: int) -> None:
+        params = {"textDocument": {"uri": self.router.uris[path]}}
+        while not self.closing:
+            try:
+                answer = await self.ask("textDocument/diagnostic", params)
+            except Refused as why:
+                if why.code not in {MODIFIED, CANCELLED}:
+                    log(f"{self.name}: refused to report on a file: {why}")
+                    return
+                await asyncio.sleep(0.2)
+            else:
+                self.reported(path, answer["items"], version)
+                return
+
+    def sync(self) -> bool:
         """Tells it what has changed on disk. False when that was so much that a new server takes its place.
 
-        A file that the client has not edited is opened quietly. `now` is for a question, which needs all told."""
+        A file that the client has not edited is opened quietly."""
         key = (self.language.name, self.root)
         files, quiet = self.router.documents[key], self.router.quiet
         before: dict[str, tuple[int, int]] = {}
@@ -355,14 +405,18 @@ class Server:
             before, self.files = self.files, snapshot(self.root, self.language.watched)
             changes = [path for path in before.keys() | self.files.keys() if before.get(path) != self.files.get(path)]
             # A server that settles never forgets a file, so one that has gone needs a new server too.
-            if len(changes) > MANY or (self.language.settles and any(path not in self.files for path in changes)):
+            if (
+                len(changes) > MANY
+                or any(path.endswith(servers.INSTALLED) for path in changes)
+                or (self.language.settles and any(path not in self.files for path in changes))
+            ):
                 log(f"{self.name}: {len(changes)} files changed")
                 self.router.end(self, again=True)
                 if any(files.values()):
                     self.router.server(self.language, self.root)
                 return False
             for path in changes:
-                if path in self.files and path not in files:
+                if path in self.files and path not in files and path.endswith(self.language.extensions):
                     files[path] = False
                     quiet.setdefault(path, None)
                     self.router.uris.setdefault(path, to_uri(path))
@@ -373,19 +427,19 @@ class Server:
             del self.texts[path]
             self.unreported.pop(path, None)
             self.send({"method": "textDocument/didClose", "params": {"textDocument": {"uri": self.router.uris[path]}}})
+        told = bool(changes)
         for path in sorted(files, key=lambda one: one not in quiet):
             changed = self.texts.get(path) != texts[path]
             if not changed and not files[path]:
                 continue
-            if self.language.single and path not in quiet and not now and self.unreported.keys() - {path}:
-                continue  # Its turn comes with the report on the one before
+            told = True
             if changed:
                 self.tell(path, texts[path])
             if files[path] or (self.language.checks and path not in quiet):
                 self.send(
                     {"method": "textDocument/didSave", "params": {"textDocument": {"uri": self.router.uris[path]}}}
                 )
-                files[path], self.saved = False, path
+                files[path], self.saved, self.check_due = False, path, True
         if changes:
             self.send(
                 {
@@ -398,9 +452,13 @@ class Server:
                     },
                 }
             )
+        if told and self.language.pulls:  # Of every edited file, since a change of one can break another
+            for path in self.texts:
+                if path not in quiet:
+                    self.pull(path)
         return True
 
-    def tell(self, path: str, text: str, times: int = 1) -> None:
+    def tell(self, path: str, text: str) -> None:
         self.versions[path] += 1
         document = {"uri": self.router.uris[path], "version": self.versions[path]}
         if path in self.texts:
@@ -414,24 +472,18 @@ class Server:
             self.send(
                 {
                     "method": "textDocument/didOpen",
-                    "params": {"textDocument": {**document, "languageId": self.language.id, "text": text}},
+                    "params": {"textDocument": {**document, "languageId": self.language.id_of(path), "text": text}},
                 }
             )
         self.texts[path] = text
         if self.language.settles or (not self.language.checks and path not in self.router.quiet):
-            self.unreported[path] = (time.monotonic(), times)
+            self.unreported[path] = time.monotonic()
 
     def look_after(self) -> None:
-        """Each second: tells it again of a file that it has not reported on, and of what a shell command mended."""
+        """Each second: gives up on a report that does not come, and tells it of what a shell command mended."""
         now = time.monotonic()
-        late = [path for path, (since, _) in self.unreported.items() if now - since > REPORT]
-        for path in late:
-            times = self.unreported.pop(path)[1]
-            if self.language.single and times < 3:
-                if path == late[0]:
-                    self.tell(path, self.texts[path], times + 1)
-                else:  # Its turn comes next
-                    self.unreported[path] = (now, times)
+        for path in [path for path, since in self.unreported.items() if now - since > REPORT]:
+            del self.unreported[path]
         holds = any(server is self and new for server, new in self.router.mistakes.values())
         if self.loaded.is_set() and (holds or any(self.router.documents[self.language.name, self.root].values())):
             self.sync()
@@ -483,6 +535,8 @@ class Router:
         self.quiet: dict[str, list[Message] | None] = {}
         # By file: the server that reports them, and what hook.py shows
         self.mistakes: dict[str, tuple[Server, list[list[Any]]]] = {}
+        # By file: what each server last said of it. Two can speak of one, as TypeScript's and JSON's of tsconfig.json.
+        self.reports: collections.defaultdict[str, dict[Server, list[Message]]] = collections.defaultdict(dict)
         self.written: Message | None = None  # What hook.py was last told
         self.folder = hook.session()
         self.scratch = str(self.folder / "tmp") if self.folder else None  # Where the servers leave what they leave
@@ -496,7 +550,10 @@ class Router:
 
         Errors go first, since Claude Code shows ten of a file, and those on lines that the last commit does not have
         before the others."""
-        lines = [line.strip() for line in (server.texts.get(path) or "").splitlines()]
+        self.reports[path] = {one: said for one, said in self.reports[path].items() if one in self.all}
+        self.reports[path][server] = diagnostics
+        diagnostics = [one for said in self.reports[path].values() for one in said]
+        lines = [line.strip() for line in (server.texts.get(path) or read(path) or "").splitlines()]
         old: set[str] = committed(path, server.root) if diagnostics else set()
         found: list[tuple[int, bool, int, Message, list[Any]]] = []
         for one in diagnostics:
@@ -583,6 +640,8 @@ class Router:
         server.closing = True
         for question in () if again else list(server.questions):
             question.cancel()
+        for pull in list(server.pulls.values()):
+            pull.cancel()
         for future in server.waiting.values() if again else ():
             if not future.done():
                 future.set_exception(Refused("Its server ended", MODIFIED))
@@ -610,7 +669,7 @@ class Router:
             if report is not None and server.texts.get(path) == read(path):
                 self.publish(server, path, report)  # It was seen on disk before the word of the edit came
             elif path in server.texts:
-                server.unreported.setdefault(path, (time.monotonic(), 1))
+                server.unreported.setdefault(path, time.monotonic())
         elif path not in files:
             self.quiet.setdefault(path, None)
         files[path] = edited or files.get(path, False)
@@ -633,7 +692,7 @@ class Router:
                         {
                             "range": {"start": start, "end": start},
                             "severity": servers.WARNING,
-                            "source": "agentspace",
+                            "source": "opsfloor",
                             "message": str(why),
                         }
                     ],
@@ -657,10 +716,10 @@ class Router:
                         raise Refused(
                             f"The {server.language.name} server could not load this checkout: {server.problem}"
                         )
-                    if server.offers.get(OFFERS[method]) in (None, False):  # PowerShell offers with an empty object
+                    if server.offers.get(OFFERS[method]) in (None, False):  # An empty object is an offer
                         raise Refused(f"The {server.language.name} server does not offer {method}")
                     try:
-                        if server.sync(now=True):
+                        if server.sync():
                             await server.settled()
                             result = await server.ask(method, params)
                             break

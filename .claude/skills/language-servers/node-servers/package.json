@@ -1,0 +1,10 @@
+{
+  "name": "opsfloor-node-servers",
+  "private": true,
+  "description": "The language servers that are npm packages, but for Svelte's",
+  "dependencies": {
+    "typescript": "7.1.2",
+    "vscode-json-languageserver": "1.3.4",
+    "yaml-language-server": "2.0.0"
+  }
+}

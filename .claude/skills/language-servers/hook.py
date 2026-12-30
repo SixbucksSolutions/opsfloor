@@ -23,7 +23,7 @@ import tempfile
 import time
 from typing import Any
 
-FOLDER = pathlib.Path(tempfile.gettempdir()) / "agentspace-language-servers"
+FOLDER = pathlib.Path(tempfile.gettempdir()) / "opsfloor-language-servers"
 WAIT = 10
 MOST = 10  # Mistakes shown at once
 
