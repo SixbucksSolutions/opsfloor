@@ -155,6 +155,8 @@ export interface components {
       readonly session: components["schemas"]["AgentId"] | null;
       /** @description Where it runs. */
       readonly site: components["schemas"]["SiteId"];
+      /** @description How fast the model answers. `null` when nobody knows, which a client MUST NOT show as `standard`. */
+      readonly speed: components["schemas"]["Speed"] | null;
       /** @description What it does right now. */
       readonly status: components["schemas"]["Status"];
       /** @description The card that it works on: the one that it signed last with its `open_url`. No other sign counts. */
@@ -331,6 +333,12 @@ export interface components {
       /** @description Why the light is not known, or why there may be more calls. */
       readonly gaps: readonly components["schemas"]["Gap"][];
       /**
+       * @description Agents that OpsFloor sees, and whose prompts it would not notice: one of them may wait and look as if it worked. They do not change
+       *     `state`, so a client MUST say in words which they are, also when the light is calm. Each is in the list of agents, and none is in
+       *     `unclear`.
+       */
+      readonly prompts_unseen: readonly components["schemas"]["AgentId"][];
+      /**
        * @description Whether it is on. It is `on` whenever there is a call. Without one, it is `calm` when `gaps` and `unclear` are
        *     empty, and `unknown` when not.
        */
@@ -402,6 +410,12 @@ export interface components {
      */
     readonly SiteKind: "laptop" | "aws" | "other";
     /**
+     * @description How fast its model answers, by what its lab was asked for. Each source puts the word of its lab into one of these, and what it does
+     *     not know into none: never into `standard`.
+     * @enum {string}
+     */
+    readonly Speed: "standard" | "fast" | "ultrafast";
+    /**
      * @description What an agent does right now.
      * @enum {string}
      */
@@ -443,6 +457,7 @@ export type Project = components["schemas"]["Project"];
 export type Site = components["schemas"]["Site"];
 export type SiteId = components["schemas"]["SiteId"];
 export type SiteKind = components["schemas"]["SiteKind"];
+export type Speed = components["schemas"]["Speed"];
 export type Status = components["schemas"]["Status"];
 export type WaitingFor = components["schemas"]["WaitingFor"];
 export type Watched = components["schemas"]["Watched"];

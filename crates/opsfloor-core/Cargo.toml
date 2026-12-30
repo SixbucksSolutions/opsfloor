@@ -18,6 +18,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tempfile.workspace = true
 # Lets a test, and the program that writes the generated files, wait 45 seconds in no time.
 tokio = { workspace = true, features = ["test-util"] }
 

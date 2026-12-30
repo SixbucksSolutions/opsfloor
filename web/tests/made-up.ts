@@ -22,6 +22,7 @@ export function agent(id: string, different: Partial<Agent> = {}): Agent {
     parent_from: null,
     model: "opus",
     effort: "high",
+    speed: "standard",
     site: "laptop",
     project: "Lighthouse",
     folder: "/work/lighthouse",
@@ -90,14 +91,24 @@ export function call(id: string, different: Partial<Call> = {}): Call {
   };
 }
 
-/** The light for these, with the state that OpsFloor gives it: a known call wins over what it cannot see. */
+/**
+ * The light for these, with the state that OpsFloor gives it: a known call wins over what it cannot see, and prompts that nobody would notice do
+ * not change it.
+ */
 export function light({
   calls = [],
   gaps = [],
   unclear = [],
+  prompts_unseen = [],
 }: Partial<Omit<Light, "state">> = {}): Light {
   const calm = gaps.length + unclear.length > 0 ? "unknown" : "calm";
-  return { state: calls.length > 0 ? "on" : calm, calls, gaps, unclear };
+  return {
+    state: calls.length > 0 ? "on" : calm,
+    calls,
+    gaps,
+    unclear,
+    prompts_unseen,
+  };
 }
 
 /** A machine whose agents nobody sees. */
@@ -120,6 +131,7 @@ const lead = "lead";
 export const busyFloor: readonly Agent[] = [
   agent("architect", {
     title: "Lighthouse architect",
+    speed: "fast",
     status: "working",
     commands: 2,
     open_url: "claude://resume?session=made-up-architect",
@@ -128,6 +140,7 @@ export const busyFloor: readonly Agent[] = [
     title: "Lamp dev lead",
     lab: "openai",
     model: "astra",
+    speed: "ultrafast",
     ticket: card("#0007", { title: "Make the lamp turn" }),
     parent: "architect",
     parent_from: "person",
@@ -178,6 +191,7 @@ export const busyFloor: readonly Agent[] = [
     project: null,
     model: null,
     effort: null,
+    speed: null,
     folder: "/work/harbor",
     status: "unknown",
     commands: null,

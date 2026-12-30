@@ -163,6 +163,33 @@ describe("The light on the floor", () => {
     ]);
   });
 
+  it("Names an agent whose prompts nobody would notice, and changes no state for it", () => {
+    for (const [seconds, state] of [
+      [1, "calm"],
+      [2, "on"],
+      [54, "unknown"],
+    ] as const) {
+      const { agents, light: now } = afterAll(...storyUntil(seconds));
+      expect(now.state).toBe(state);
+      expect(
+        now.prompts_unseen.map((id) => agents.get(id)?.title),
+      ).toStrictEqual(["Count the lamp's steps"]);
+    }
+    const { light: now } = afterAll(...storyUntil(9));
+    expect(now).toMatchObject({ state: "calm", prompts_unseen: [] });
+    expect(seesEverything(light({ prompts_unseen: ["a"] }))).toBe(true);
+  });
+
+  it("Has each speed, and none for a word that it does not know", () => {
+    const { agents } = afterAll(...storyUntil(7));
+    const speeds = new Set([...agents.values()].map(({ speed }) => speed));
+    expect(speeds).toStrictEqual(
+      new Set(["standard", "fast", "ultrafast", null]),
+    );
+    const strange = Object.assign(agent("a"), { speed: "warp" });
+    expect(afterAll(snapshot(strange)).agents.get("a")?.speed).toBeNull();
+  });
+
   describe("When an agent does what only this page has no word for", () => {
     const strange = Object.assign(agent("b"), { status: "dreaming" });
     const calm = afterAll(snapshot(agent("a"), agent("b")));
@@ -185,6 +212,14 @@ describe("The light on the floor", () => {
       { type: "agent_left", id: "b" },
     ])("Is calm again when that is over, by the news $type", (over) => {
       expect(after(unsure, over).light).toStrictEqual(calm.light);
+    });
+
+    it("Names it once, also when nobody would notice its prompts", () => {
+      const { light: now } = after(
+        unsure,
+        news(light({ prompts_unseen: ["a", "b"] })),
+      );
+      expect(now).toMatchObject({ unclear: ["b"], prompts_unseen: ["a"] });
     });
 
     it("Is on when somebody calls, and there may be more", () => {
