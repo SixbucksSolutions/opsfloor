@@ -921,14 +921,14 @@ dependencies = [
  "jiff",
  "notify",
  "opsfloor-codex",
+ "opsfloor-codex-hook",
+ "opsfloor-codex-live",
  "opsfloor-core",
- "opsfloor-recordings",
- "serde_json",
  "tempfile",
- "thiserror",
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

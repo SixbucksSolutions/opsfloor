@@ -1,0 +1,744 @@
+//! A made-up disk stands in for Codex's files, and each piece of news can come before or after any other.
+
+use opsfloor_codex::thread::{Question, Turn};
+use uuid::Uuid;
+
+use super::*;
+
+/// When the made-up day begins.
+const BASE: i64 = 1_800_000_000_000;
+
+const WORKS: State = State::Working;
+const CALLS: State = State::Waiting(Some(WaitingFor::Permission));
+
+fn at(milliseconds: i64) -> Timestamp {
+    Timestamp::from_millisecond(BASE + milliseconds).unwrap()
+}
+
+/// The ID of a thread that was made at this time.
+fn id(milliseconds: i64) -> Uuid {
+    let time = u128::try_from(BASE + milliseconds).unwrap() << 80;
+    Uuid::from_u128(time | 0x7000_8000_0000_0000_0000)
+}
+
+fn thread(made: i64, sort: Sort, turns: Vec<Turn>) -> Thread {
+    Thread {
+        turns,
+        ..Thread::new(id(made).to_string(), sort)
+    }
+}
+
+fn turn(began: i64, ended: Option<i64>) -> Turn {
+    Turn {
+        id: id(began).to_string(),
+        began_at: at(began),
+        ended_at: ended.map(at),
+        started_by_a_person: true,
+        failed: false,
+    }
+}
+
+fn chat(turns: Vec<Turn>) -> Thread {
+    thread(LEAD, Sort::Chat, turns)
+}
+
+fn subagent(turns: Vec<Turn>) -> Thread {
+    let sort = Sort::Subagent {
+        session: id(LEAD).to_string(),
+        parent: id(LEAD).to_string(),
+    };
+    thread(SUBAGENT, sort, turns)
+}
+
+fn reviewer(of: i64, turns: Vec<Turn>) -> Thread {
+    let sort = Sort::Reviewer {
+        of: id(of).to_string(),
+    };
+    thread(REVIEWER, sort, turns)
+}
+
+fn note(kind: Kind, milliseconds: i64) -> Note {
+    Note {
+        at: at(milliseconds),
+        kind,
+        chat: id(LEAD),
+        subagent: None,
+        turn: None,
+        process: 1,
+    }
+}
+
+/// Made at 0, 10 and 20 ms.
+const LEAD: i64 = 0;
+const SUBAGENT: i64 = 10;
+const REVIEWER: i64 = 20;
+
+/// What a read of one file gives.
+#[derive(Clone, Debug)]
+struct OnFile {
+    path: PathBuf,
+    says: Result<Option<Thread>, ErrorKind>,
+}
+
+/// All that is around the source.
+#[derive(Debug)]
+struct World {
+    chats: Chats,
+    start: Instant,
+    now: i64,
+    files: BTreeMap<String, OnFile>,
+    notes: Vec<Note>,
+    is_hook_heard: bool,
+    /// When the prompts are over by the file, by the time at which they were asked.
+    over: BTreeSet<Timestamp>,
+    /// Every state in which a thread was seen, and when that began.
+    seen: BTreeMap<String, Vec<(i64, Option<State>)>>,
+}
+
+impl World {
+    /// It has watched since before the first thread was made.
+    fn new(now: i64) -> Self {
+        let mut world = Self {
+            chats: Chats::default(),
+            start: Instant::now(),
+            now: -10,
+            files: BTreeMap::new(),
+            notes: Vec::new(),
+            is_hook_heard: true,
+            over: BTreeSet::new(),
+            seen: BTreeMap::new(),
+        };
+        world.find_open(&[], None);
+        world.now = now;
+        world
+    }
+
+    fn now(&self) -> Now {
+        let passed = Duration::from_millis(u64::try_from(self.now + 1_000_000).unwrap());
+        Now {
+            wall: at(self.now),
+            instant: self.start + passed,
+        }
+    }
+
+    /// Does what the loop does until nothing is left to do now.
+    fn settle(&mut self) -> Agents {
+        loop {
+            let now = self.now();
+            self.chats.keep_up(now);
+            let order = self.chats.order();
+            let reads = self.chats.reads(now);
+            if order.is_none() && reads.is_empty() {
+                break;
+            }
+            if let Some(order) = order {
+                let seen = self.look(&order);
+                self.chats.see(seen, now.instant, now);
+            }
+            for read in reads {
+                let on_file = self.files.get(&read.thread);
+                let on_file = on_file.filter(|on_file| on_file.path == read.file);
+                let says = on_file.map_or(Err(ErrorKind::NotFound), |on_file| on_file.says.clone());
+                let over = |note: &Note| self.over.contains(&note.at);
+                let done = Done {
+                    thread: read.thread,
+                    visit: read.visit,
+                    result: says.map_err(Unreadable),
+                    over: read.prompts.into_iter().filter(over).collect(),
+                };
+                self.chats.take_read(done, now);
+            }
+        }
+        let agents = self.chats.agents(self.now());
+        let known: BTreeSet<String> = agents.all.keys().chain(self.seen.keys()).cloned().collect();
+        for id in known {
+            let state = agents.all.get(&id).and_then(|facts| facts.state);
+            let seen = self.seen.entry(id).or_default();
+            if seen.last().is_none_or(|(_, last)| *last != state) {
+                seen.push((self.now, state));
+            }
+        }
+        agents
+    }
+
+    fn look(&self, order: &Order) -> Seen {
+        let files = self.files.iter();
+        Seen {
+            sought: order.near.clone(),
+            files: files
+                .filter(|(id, _)| order.near.contains(*id))
+                .map(|(id, on_file)| (id.clone(), on_file.path.clone()))
+                .collect(),
+            notes: order.notes.then(|| {
+                if self.is_hook_heard {
+                    Heard::Notes(self.notes.clone())
+                } else {
+                    Heard::Nothing
+                }
+            }),
+            names: None,
+        }
+    }
+
+    /// Lets time pass until this moment, and wakes up when the source asked for it.
+    fn until(&mut self, moment: i64) -> Agents {
+        loop {
+            let agents = self.settle();
+            let next = agents.next.map_or(moment, |next| {
+                let wait = next.duration_since(self.now().instant).as_millis();
+                self.now + i64::try_from(wait).unwrap().max(1)
+            });
+            if self.now >= moment {
+                return agents;
+            }
+            self.now = next.min(moment);
+        }
+    }
+
+    fn does(&mut self, made: i64) -> Option<State> {
+        let agents = self.settle();
+        agents.all.get(&id(made).to_string())?.state
+    }
+
+    fn was_ever(&self, made: i64, state: State) -> bool {
+        let seen = self.seen.get(&id(made).to_string());
+        seen.is_some_and(|seen| seen.iter().any(|(_, was)| *was == Some(state)))
+    }
+
+    /// Puts it into the file, and the system reports that.
+    fn write(&mut self, thread: &Thread) {
+        let path = self.put(thread);
+        self.chats.written(&thread.id, &path, self.now());
+    }
+
+    /// Puts it into the file. Nobody reports it.
+    fn put(&mut self, thread: &Thread) -> PathBuf {
+        let path = PathBuf::from(format!("{}.jsonl", thread.id));
+        let on_file = OnFile {
+            path: path.clone(),
+            says: Ok(Some(thread.clone())),
+        };
+        self.files.insert(thread.id.clone(), on_file);
+        path
+    }
+
+    fn note(&mut self, note: Note) {
+        self.notes.push(note);
+        self.chats.want_notes();
+    }
+
+    fn open(&mut self, made: i64, process: Option<u32>) {
+        let thread = OpenThread {
+            thread: id(made),
+            process,
+        };
+        self.chats.open(thread, None, self.now());
+    }
+
+    fn close(&mut self, made: i64) {
+        self.chats.close(&id(made).to_string(), self.now());
+    }
+
+    /// The first look at what is open: each thread, with the program that has it.
+    fn find_open(&mut self, threads: &[(i64, Option<u32>)], began: Option<i64>) {
+        let threads: Vec<_> = threads
+            .iter()
+            .map(|(made, process)| OpenThread {
+                thread: id(*made),
+                process: *process,
+            })
+            .collect();
+        self.chats
+            .take_all(&threads, |_process| began.map(at), self.now());
+    }
+}
+
+/// One piece of news.
+type News<'a> = &'a dyn Fn(&mut World);
+
+/// Every order in which this news can come.
+fn orders<'a>(news: &[News<'a>]) -> Vec<Vec<News<'a>>> {
+    let Some((last, others)) = news.split_last() else {
+        return vec![Vec::new()];
+    };
+    let mut all = Vec::new();
+    for order in orders(others) {
+        for place in 0..=order.len() {
+            let mut order = order.clone();
+            order.insert(place, *last);
+            all.push(order);
+        }
+    }
+    all
+}
+
+/// Tells the news in each order, with some time between two pieces, and has the end looked at.
+fn in_every_order(begin: i64, apart: i64, news: &[News<'_>], look: impl Fn(World)) {
+    for order in orders(news) {
+        let mut world = World::new(begin);
+        for piece in order {
+            piece(&mut world);
+            world.settle();
+            let next = world.now + apart;
+            world.until(next);
+        }
+        look(world);
+    }
+}
+
+#[test]
+fn a_prompt_for_a_person_is_a_call_in_whatever_order_it_is_heard_of() {
+    let news: [News<'_>; 4] = [
+        &|world| world.open(LEAD, Some(7)),
+        &|world| world.write(&chat(vec![turn(100, None)])),
+        &|world| world.note(note(Kind::Turn, 150)),
+        &|world| world.note(note(Kind::Asks, 1000)),
+    ];
+    for apart in [0, 40, 700] {
+        in_every_order(1010, apart, &news, |mut world| {
+            world.until(6000);
+            assert_eq!(world.does(LEAD), Some(CALLS));
+            let seen = &world.seen[&id(LEAD).to_string()];
+            let (since, _) = seen.last().unwrap();
+            let latest = 2000.max(1010 + 4 * apart);
+            assert!((2000..=latest).contains(since), "{since}: {seen:?}");
+        });
+    }
+}
+
+#[test]
+fn what_the_reviewer_answers_is_nobodys_call_in_whatever_order_it_is_heard_of() {
+    let news: [News<'_>; 5] = [
+        &|world| world.open(LEAD, Some(7)),
+        &|world| world.write(&chat(vec![turn(100, None)])),
+        &|world| world.note(note(Kind::Asks, 1000)),
+        &|world| world.open(REVIEWER, Some(7)),
+        &|world| world.write(&reviewer(LEAD, vec![turn(1015, None)])),
+    ];
+    for apart in [0, 40, 180] {
+        in_every_order(1020, apart, &news, |mut world| {
+            world.until(8000);
+            assert_eq!(world.does(LEAD), Some(WORKS));
+            // The reviewer has answered, and what it allowed runs for long.
+            world.write(&reviewer(LEAD, vec![turn(1015, Some(8000))]));
+            world.until(90_000);
+            assert_eq!(world.does(LEAD), Some(WORKS));
+            assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+            let reviewer = id(REVIEWER).to_string();
+            assert!(!world.seen.contains_key(&reviewer), "It is no agent");
+        });
+    }
+}
+
+#[test]
+fn a_reviewer_whose_line_nobody_reported_is_found_before_the_call() {
+    let mut world = World::new(500);
+    world.find_open(&[(LEAD, Some(7)), (REVIEWER, Some(7))], Some(-9000));
+    world.write(&chat(vec![turn(100, None)]));
+    world.write(&reviewer(LEAD, vec![]));
+    world.until(1000);
+    world.note(note(Kind::Asks, 1000));
+    world.until(1100);
+    world.put(&reviewer(LEAD, vec![turn(1010, None)]));
+    world.until(5000);
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+}
+
+#[test]
+fn a_review_that_fails_makes_it_a_call_and_an_answer_ends_that() {
+    let news: [News<'_>; 5] = [
+        &|world| world.open(LEAD, Some(7)),
+        &|world| world.write(&chat(vec![turn(100, None)])),
+        &|world| world.note(note(Kind::Asks, 1000)),
+        &|world| world.open(REVIEWER, Some(7)),
+        &|world| world.write(&reviewer(LEAD, vec![turn(1015, None)])),
+    ];
+    let failed = Turn {
+        failed: true,
+        ..turn(1015, Some(7000))
+    };
+    for is_closed in [false, true] {
+        in_every_order(1020, 40, &news, |mut world| {
+            world.until(7000);
+            assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+            // Codex lets go of a reviewer that failed, right after its last line.
+            if is_closed {
+                world.put(&reviewer(LEAD, vec![failed.clone()]));
+                world.close(REVIEWER);
+            } else {
+                world.write(&reviewer(LEAD, vec![failed.clone()]));
+            }
+            assert_eq!(world.does(LEAD), Some(CALLS), "It turns at that moment");
+            world.until(60_000);
+            assert_eq!(world.does(LEAD), Some(CALLS));
+
+            world.over.insert(at(1000));
+            world.write(&chat(vec![turn(100, None)]));
+            assert_eq!(world.does(LEAD), Some(WORKS), "A person answered");
+        });
+    }
+}
+
+#[test]
+fn an_answer_that_is_on_file_before_its_note_is_heard_of_makes_no_call() {
+    let news: [News<'_>; 3] = [
+        &|world| world.open(LEAD, Some(7)),
+        &|world| {
+            world.over.insert(at(1000));
+            world.write(&chat(vec![turn(100, None)]));
+        },
+        &|world| world.note(note(Kind::Asks, 1000)),
+    ];
+    in_every_order(4000, 100, &news, |mut world| {
+        world.until(9000);
+        assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+    });
+}
+
+#[test]
+fn a_chat_that_was_killed_while_its_prompt_waits_is_calm_when_it_is_opened_again() {
+    for process in [Some(8), None] {
+        let mut world = World::new(500);
+        world.open(LEAD, process.map(|_| 7));
+        world.write(&chat(vec![turn(100, None)]));
+        world.note(note(Kind::Asks, 1000));
+        world.until(5000);
+        assert_eq!(world.does(LEAD), Some(CALLS));
+        world.close(LEAD);
+        assert_eq!(world.does(LEAD), None, "Nobody has it open");
+        world.until(9000);
+        world.open(LEAD, process);
+        world.until(20_000);
+        assert_eq!(world.does(LEAD), Some(State::Idle));
+        // And it can call again.
+        world.write(&chat(vec![turn(100, Some(20_000)), turn(20_000, None)]));
+        world.note(note(Kind::Asks, 21_000));
+        world.until(23_000);
+        assert_eq!(world.does(LEAD), Some(CALLS));
+    }
+}
+
+#[test]
+fn a_chat_that_was_killed_before_we_started_is_calm_by_the_age_of_its_program() {
+    let start = |began: i64| {
+        let mut world = World::new(90_000);
+        world.put(&chat(vec![turn(100, None)]));
+        world.note(note(Kind::Asks, 1000));
+        world.find_open(&[(LEAD, Some(7))], Some(began));
+        world.until(95_000);
+        world.does(LEAD)
+    };
+    assert_eq!(start(80_000), Some(State::Idle));
+    assert_eq!(start(-5000), Some(CALLS), "This program asked itself");
+}
+
+#[test]
+fn a_program_that_took_a_chat_over_while_nobody_looked_did_not_ask() {
+    let mut world = World::new(500);
+    world.find_open(&[(LEAD, Some(7))], Some(-9000));
+    world.write(&chat(vec![turn(100, None)]));
+    world.note(note(Kind::Asks, 1000));
+    world.until(5000);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+    // The same one goes on.
+    world.find_open(&[(LEAD, Some(7))], Some(-9000));
+    assert_eq!(world.does(LEAD), Some(CALLS));
+    world.until(9000);
+    // This one is older than the turn, but was not the one that had it.
+    world.find_open(&[(LEAD, Some(8))], Some(-9000));
+    world.until(12_000);
+    assert_eq!(world.does(LEAD), Some(State::Idle));
+}
+
+#[test]
+fn what_a_closed_reviewer_allowed_goes_on_until_the_chat_is_closed_too() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.open(REVIEWER, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    world.write(&reviewer(LEAD, vec![turn(1010, Some(4000))]));
+    world.note(note(Kind::Asks, 1000));
+    world.until(5000);
+    world.close(REVIEWER);
+    world.until(90_000);
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+    world.close(LEAD);
+    world.settle();
+    assert!(world.chats.is_empty());
+}
+
+/// Its first line was not read yet when it closed, so nobody knew that it was one.
+#[test]
+fn a_reviewer_that_closes_before_its_file_was_read_counts() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    world.note(note(Kind::Asks, 1000));
+    world.until(1100);
+    world.open(REVIEWER, Some(7));
+    world.put(&reviewer(LEAD, vec![turn(1010, Some(1050))]));
+    world.close(REVIEWER);
+    world.until(90_000);
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+}
+
+/// A slow disk must not hide a call, and one that never answers is not calm either.
+#[test]
+fn a_file_that_cannot_be_read_hides_no_call_of_another_chat() {
+    let mut world = World::new(500);
+    world.find_open(&[(LEAD, Some(7)), (SUBAGENT, Some(7))], Some(-9000));
+    world.write(&chat(vec![turn(100, None)]));
+    world.write(&subagent(vec![]));
+    world.files.get_mut(&id(SUBAGENT).to_string()).unwrap().says = Err(ErrorKind::PermissionDenied);
+    world.note(note(Kind::Asks, 1000));
+    let agents = world.until(3001);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+    assert!(agents.is_settling);
+    let agents = world.until(3600);
+    assert!(!agents.is_settling, "It is given up on");
+    assert_eq!(world.does(SUBAGENT), Some(State::Unknown));
+
+    world.write(&subagent(vec![turn(200, None)]));
+    world.until(20_000);
+    assert_eq!(world.does(SUBAGENT), Some(WORKS));
+}
+
+#[test]
+fn a_chat_that_could_be_read_and_now_cannot_is_unknown_and_not_calm() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.write(&chat(vec![turn(100, Some(400))]));
+    assert_eq!(world.does(LEAD), Some(State::Idle));
+    let path = world.put(&chat(vec![]));
+    let lead = id(LEAD).to_string();
+    world.files.get_mut(&lead).unwrap().says = Err(ErrorKind::PermissionDenied);
+    world.chats.written(&lead, &path, world.now());
+    world.until(3400);
+    assert_eq!(world.does(LEAD), Some(State::Idle), "It may be one moment");
+    world.until(3600);
+    assert_eq!(world.does(LEAD), Some(State::Unknown));
+}
+
+#[test]
+fn a_chat_shows_with_its_first_line_and_leaves_when_its_file_is_gone_for_good() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    assert_eq!(world.does(LEAD), None, "Nobody wrote into it");
+    let path = world.put(&chat(vec![]));
+    let lead = id(LEAD).to_string();
+    let whole = world.files[&lead].clone();
+    world.files.get_mut(&lead).unwrap().says = Ok(None);
+    world.chats.written(&lead, &path, world.now());
+    world.until(5000);
+    assert_eq!(world.does(LEAD), None, "Its first line is not whole");
+    world.files.insert(lead.clone(), whole.clone());
+    world.chats.written(&lead, &path, world.now());
+    assert_eq!(world.does(LEAD), Some(State::Idle));
+
+    world.files.remove(&lead);
+    world.chats.written(&lead, &path, world.now());
+    world.until(5500);
+    assert_eq!(world.does(LEAD), Some(State::Idle), "Another one may come");
+    world.until(6100);
+    assert_eq!(world.does(LEAD), None);
+    world.files.insert(lead.clone(), whole);
+    world.chats.written(&lead, &path, world.now());
+    assert_eq!(world.does(LEAD), Some(State::Idle));
+}
+
+/// Codex begins another file for a chat whose last turns were taken back. What waits in the old one is over.
+#[test]
+fn the_newer_one_of_two_files_counts() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    let asks = Question {
+        id: "question".to_owned(),
+        asked_at: at(200),
+    };
+    world.write(&Thread {
+        questions: vec![asks],
+        ..chat(vec![turn(100, None)])
+    });
+    world.note(note(Kind::Asks, 1000));
+    world.until(5000);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+    let lead = id(LEAD).to_string();
+    let newer = OnFile {
+        path: PathBuf::from("newer.jsonl"),
+        says: Ok(Some(chat(vec![turn(50, Some(90))]))),
+    };
+    let path = newer.path.clone();
+    world.files.insert(lead.clone(), newer);
+    world.chats.written(&lead, &path, world.now());
+    assert_eq!(world.does(LEAD), Some(State::Idle));
+}
+
+#[test]
+fn a_subagent_calls_by_itself_and_leaves_with_its_turn_or_its_chat() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.open(SUBAGENT, Some(7));
+    world.write(&chat(vec![turn(100, Some(300))]));
+    world.write(&subagent(vec![turn(200, None)]));
+    assert_eq!(world.does(SUBAGENT), Some(WORKS));
+    world.note(Note {
+        subagent: Some(id(SUBAGENT)),
+        ..note(Kind::Asks, 1000)
+    });
+    world.until(3000);
+    assert_eq!(world.does(SUBAGENT), Some(CALLS));
+    assert_eq!(world.does(LEAD), Some(State::Idle));
+
+    // The reviewer of the chat answers nothing for its subagent.
+    world.open(REVIEWER, Some(7));
+    world.write(&reviewer(LEAD, vec![turn(1010, None)]));
+    assert_eq!(world.does(SUBAGENT), Some(CALLS));
+    world.write(&reviewer(SUBAGENT, vec![turn(1010, None)]));
+    assert_eq!(world.does(SUBAGENT), Some(WORKS));
+
+    world.write(&subagent(vec![turn(200, Some(3000))]));
+    assert_eq!(world.does(SUBAGENT), None);
+    world.write(&subagent(vec![turn(200, Some(3000)), turn(3100, None)]));
+    assert_eq!(world.does(SUBAGENT), Some(WORKS));
+    world.close(LEAD);
+    world.close(SUBAGENT);
+    world.close(REVIEWER);
+    assert!(world.until(9000).all.is_empty());
+}
+
+#[test]
+fn a_subagent_whose_chat_nobody_has_open_can_still_call() {
+    let mut world = World::new(500);
+    world.open(SUBAGENT, Some(7));
+    world.write(&subagent(vec![turn(200, None)]));
+    world.note(Note {
+        subagent: Some(id(SUBAGENT)),
+        ..note(Kind::Asks, 1000)
+    });
+    world.until(2400);
+    assert_eq!(world.does(SUBAGENT), None, "Its chat may be on its way");
+    world.until(2600);
+    assert_eq!(world.does(SUBAGENT), Some(CALLS));
+    assert_eq!(world.does(LEAD), Some(State::Idle));
+    world.open(LEAD, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    assert_eq!(world.does(LEAD), Some(WORKS));
+    assert_eq!(world.does(SUBAGENT), Some(CALLS));
+}
+
+fn is_unseen(world: &mut World, made: i64) -> bool {
+    world.settle().all[&id(made).to_string()].prompts_unseen
+}
+
+#[test]
+fn a_chat_in_which_the_hook_does_not_speak_says_so_after_its_time() {
+    let mut world = World::new(150);
+    world.open(LEAD, Some(7));
+    world.open(SUBAGENT, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    world.write(&subagent(vec![turn(200, None)]));
+    world.until(5050);
+    assert!(!is_unseen(&mut world, LEAD), "It may still speak");
+    world.until(5100);
+    assert!(is_unseen(&mut world, LEAD));
+    assert!(is_unseen(&mut world, SUBAGENT), "It goes by its chat");
+    world.note(note(Kind::Turn, 5200));
+    assert!(!is_unseen(&mut world, LEAD));
+    assert!(!is_unseen(&mut world, SUBAGENT));
+    // Its next turn begins, and the hook is late.
+    world.write(&chat(vec![turn(100, Some(8000)), turn(9000, None)]));
+    world.until(11_300);
+    world.note(note(Kind::Turn, 11_300));
+    world.until(20_000);
+    assert!(!is_unseen(&mut world, LEAD));
+}
+
+#[test]
+fn an_idle_chat_and_one_that_answers_itself_miss_nothing() {
+    for (answers_itself, ended) in [(true, None), (false, Some(300))] {
+        let mut world = World::new(500);
+        world.is_hook_heard = false;
+        world.open(LEAD, Some(7));
+        world.write(&Thread {
+            answers_itself,
+            ..chat(vec![turn(100, ended)])
+        });
+        world.note(note(Kind::Asks, 200));
+        world.until(20_000);
+        assert!(!is_unseen(&mut world, LEAD));
+        assert!(!world.was_ever(LEAD, CALLS));
+    }
+}
+
+#[test]
+fn notes_that_cannot_be_read_are_missed_at_once_and_the_known_call_stays() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    world.note(note(Kind::Turn, 150));
+    world.note(note(Kind::Asks, 1000));
+    world.until(4000);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+    world.is_hook_heard = false;
+    world.chats.want_notes();
+    assert!(is_unseen(&mut world, LEAD));
+    assert_eq!(world.does(LEAD), Some(CALLS));
+}
+
+#[test]
+fn a_clock_that_was_set_back_delays_no_call_for_long() {
+    let mut world = World::new(1000);
+    world.open(LEAD, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    // The note is an hour ahead.
+    world.note(note(Kind::Asks, 3_600_000));
+    world.until(2100);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+}
+
+#[test]
+fn an_old_thread_is_looked_for_everywhere_and_a_new_one_is_not() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    assert!(world.chats.order().unwrap().everywhere.is_empty());
+    let mut world = World::new(3_600_000);
+    world.open(LEAD, Some(7));
+    let order = world.chats.order().unwrap();
+    assert_eq!(order.everywhere, BTreeSet::from([id(LEAD).to_string()]));
+    assert_eq!(world.chats.order(), None, "Once is enough");
+}
+
+#[test]
+fn a_read_from_before_a_new_opening_is_passed_over() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    let order = world.chats.order().unwrap();
+    let seen = world.look(&order);
+    let now = world.now();
+    world.chats.see(seen, now.instant, now);
+    let old = world.chats.reads(now).pop().unwrap();
+    world.close(LEAD);
+    world.open(LEAD, Some(8));
+    let done = Done {
+        thread: old.thread,
+        visit: old.visit,
+        result: Ok(Some(chat(vec![turn(100, None)]))),
+        over: Vec::new(),
+    };
+    world.chats.take_read(done, now);
+    assert!(world.chats.agents(now).all.is_empty());
+    assert_eq!(world.does(LEAD), Some(WORKS));
+}
+
+#[test]
+fn a_chat_from_before_we_watched_has_only_the_turns_of_its_last_opening() {
+    for (watched_since, state) in [(-10, WORKS), (1000, State::Idle)] {
+        let mut world = World::new(watched_since);
+        world.find_open(&[], None);
+        world.put(&chat(vec![turn(100, None)]));
+        world.now = 4000;
+        world.open(LEAD, None);
+        assert_eq!(world.does(LEAD), Some(state));
+    }
+}

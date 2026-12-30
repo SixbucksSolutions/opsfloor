@@ -8,19 +8,18 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
-# What the story that fills this crate can be seen to need. It MAY take out what it does not use.
 [dependencies]
 jiff.workspace = true
 notify.workspace = true
 opsfloor-codex.workspace = true
+opsfloor-codex-hook = { path = "../opsfloor-codex-hook" }
+opsfloor-codex-live = { path = "../opsfloor-codex-live" }
 opsfloor-core.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
-opsfloor-recordings = { path = "../opsfloor-recordings" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tracing-subscriber.workspace = true
