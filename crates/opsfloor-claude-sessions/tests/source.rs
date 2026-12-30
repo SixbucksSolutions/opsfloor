@@ -23,7 +23,9 @@ use std::{
     time::Duration,
 };
 
-use opsfloor_claude_sessions::{CLOSES_WITHIN, ClaudeSessions, READS_WITHIN, SETTLES_WITHIN};
+use opsfloor_claude_sessions::{
+    CLOSES_WITHIN, ClaudeSessions, READS_WITHIN, SETTLES_WITHIN, STATES_WITHIN,
+};
 use opsfloor_core::{
     agent::{Agent, Status, WaitingFor},
     fake::laptop,
@@ -426,6 +428,8 @@ async fn a_first_write_without_a_status_is_unknown_when_nothing_follows() {
     let mut status = program.status("one", "idle");
     status.as_object_mut().unwrap().remove("status");
     claude.write(&program, &status.to_string());
+    // The light would turn gray for each chat that starts.
+    watching.hears_nothing_for(STATES_WITHIN / 2).await;
     watching.until(&[("one", UNKNOWN)]).await;
 }
 

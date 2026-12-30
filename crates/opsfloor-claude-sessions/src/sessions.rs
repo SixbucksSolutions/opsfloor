@@ -13,7 +13,7 @@ use tokio::{task::JoinSet, time::Instant};
 use tracing::warn;
 
 use crate::{
-    CLOSES_WITHIN, NAMED_WITHIN, READS_WITHIN, SETTLES_WITHIN,
+    CLOSES_WITHIN, NAMED_WITHIN, READS_WITHIN, SETTLES_WITHIN, STATES_WITHIN,
     folder::{file_name, process_of},
     list::Listed,
     process::{Found, Handle, Waited, ended, find, is_later},
@@ -82,7 +82,8 @@ impl Doubted {
         let now = Instant::now();
         let pause = match doubt {
             Doubt::Missing => CLOSES_WITHIN,
-            Doubt::NoStatus | Doubt::Unread => SETTLES_WITHIN,
+            Doubt::NoStatus => STATES_WITHIN,
+            Doubt::Unread => SETTLES_WITHIN,
         };
         Self {
             doubt,
