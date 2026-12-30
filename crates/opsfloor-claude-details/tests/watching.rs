@@ -320,3 +320,55 @@ async fn it_ends_when_nobody_listens() {
     drop(incoming);
     timeout(PATIENCE, running).await.unwrap().unwrap().unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_stands_under_its_starter_also_after_that_one_is_cleared() {
+    let root = tempfile::tempdir().unwrap();
+    let program = |number: u32, session: &str| {
+        let text = json!({"pid": std::process::id(), "sessionId": session, "cwd": "/work", "status": "busy",
+            "startedAt": Timestamp::now().as_millisecond() - 1000});
+        write(
+            root.path(),
+            &format!("sessions/{number}.json"),
+            &text.to_string(),
+        );
+    };
+    let chat = |session: &str, entry: serde_json::Value| {
+        let line = json!({"type": "derived-from", "v": 1, "sessions": [entry]});
+        write(
+            root.path(),
+            &format!("projects/-work/{session}.jsonl"),
+            &format!("{line}\n"),
+        );
+    };
+    program(1, "lead");
+    write(root.path(), "projects/-work/lead.jsonl", "");
+    let mut watching = Watching::start(ClaudeDetails::new(root.path().to_owned(), laptop()));
+    watching.session_works("child");
+    let child = opsfloor_claude::session("child");
+    let under = |starter: &str| {
+        let starter = AgentId::of(&opsfloor_claude::session(starter));
+        let child = child.clone();
+        move |watching: &Watching| {
+            watching.agent(&child).and_then(|agent| agent.parent) == Some(starter)
+        }
+    };
+
+    program(2, "child");
+    chat(
+        "child",
+        json!({"type": "claude_code_session", "id": "lead", "via": "launch", "started": "child"}),
+    );
+    let took = watching.until("the starter", under("lead")).await;
+    assert!(took < PROMISED, "It took {took:?}");
+
+    program(1, "cleared");
+    chat(
+        "cleared",
+        json!({"type": "claude_code_session", "id": "lead", "via": "clear"}),
+    );
+    let took = watching
+        .until("what the starter is now", under("cleared"))
+        .await;
+    assert!(took < PROMISED, "It took {took:?}");
+}

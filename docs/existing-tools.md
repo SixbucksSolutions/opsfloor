@@ -37,15 +37,19 @@ own ([ADR 0001](adr/0001-use-what-exists-first.md)).
 **Requests at Anthropic, read:** [an agent tree](https://github.com/anthropics/claude-code/issues/24537) is open.
 [Subagents in the sidebar](https://github.com/anthropics/claude-code/issues/105682) was closed for inactivity.
 
-**Which session started another one, tried on 2026-12-30:** the chat's own file in `~/.claude/projects` has a line `derived-from`. An entry with `via: launch` names the
-session that started the chat, by its Claude Code ID.
-- All five sessions of sprint 01 that an agent had started name their starter: three on Linux, and two on Windows, where the keeper looked.
+**Which session started another one, tried on 2026-12-30** with Claude Code 2.1.358, on Linux and Windows: the chat's own file in `~/.claude/projects` has a line `derived-from`.
+It is not documented. The last such line of a file counts.
+- **The first entry whose `started` is the chat itself names the direct starter.** After it come the starter's earlier selves, and those above it.
+- `via: launch` is a start by the Claude app. `via: subprocess` is a `claude` that an agent ran as a shell command. It names the session that ran it, by its ID of that moment, also after a
+  `/clear`.
 - `type: unknown` stands there when nobody on this machine started it, such as for the architect, whom the keeper started from the laptop.
-- After `/clear`, the new file names the old session, with `via: clear`. The list of a chat can also hold earlier selves of its starter.
-- The line can come again with a longer list. Throwaway chats outside of the app had none, or one with `via: subprocess`. It is not documented.
+- **After `/clear`,** the new file names the last self with `via: clear`. In the app it still says who started the session. Outside of the app, only the file of the first self does.
+- `via: compact` names the chat itself. After `via: fork`, which was tried on Linux alone, the list also holds what was copied from the other chat.
+- **The line is there early:** 0.08 to 0.19 seconds after the start of five sessions of the app on Linux. The app on Windows is not measured.
 
 **An agent knows its own link, tried on 2026-12-30:** its environment has `CLAUDE_CODE_HOST_SESSION_ID`, on the host and on the laptop. That is the ID in the link below.
-Seen in two sessions. It stayed the same when the architect's memory was cleared.
+Seen in two sessions. It stayed the same when the architect's memory was cleared. A chat that an agent starts with `claude -p` inherits it, on both, so that chat's link opens the chat of the
+agent that started it.
 
 **Opening a session from outside:**
 - The app gives each session a link, `claude://claude.ai/epitaxy/` and its ID, also for sessions on AWS hosts. **Tried on 2026-12-30** for a chat on the laptop: Terry pasted it into Chrome's

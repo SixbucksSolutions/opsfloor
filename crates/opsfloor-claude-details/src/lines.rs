@@ -8,6 +8,8 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::origin::Origin;
+
 /// The tools that run a shell command.
 const SHELLS: [&str; 2] = ["Bash", "PowerShell"];
 
@@ -61,6 +63,10 @@ pub(crate) struct Said {
     pub(crate) model: Option<String>,
     pub(crate) effort: Option<String>,
     pub(crate) folder: Option<String>,
+    /// Who started the chat, and what it was before a `/clear`. The last line that says so counts.
+    pub(crate) origin: Origin,
+    /// The time of the first line that has one.
+    pub(crate) began: Option<Timestamp>,
     /// Whether the last thing that happened is that somebody stopped the agent. It can go on after that.
     pub(crate) stopped: bool,
     /// When each task ended, by its own number and by the ID of the call that began it. A session's file has those of its subagents.
@@ -84,6 +90,7 @@ impl Said {
         match head.kind.as_deref() {
             Some("assistant") => self.answer(&whole(line)?),
             Some("user") => self.input(&whole(line)?),
+            Some("derived-from") => self.origin = Origin::from_line(&whole(line)?),
             Some("call-started") => {
                 self.started
                     .extend(text(&whole(line)?, "toolUseId").map(str::to_owned));
@@ -276,6 +283,7 @@ impl Said {
     /// What every line of the chat itself has.
     fn note(&mut self, line: &Value) {
         self.last = time(line).or(self.last);
+        self.began = self.began.or(self.last);
         if let Some(folder) = text(line, "cwd") {
             self.folder = Some(folder.to_owned());
         }

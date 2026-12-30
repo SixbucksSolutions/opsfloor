@@ -149,11 +149,10 @@ impl Desk {
                 };
                 let or = |text: &Option<String>| text.clone().unwrap_or_else(|| "-".to_owned());
                 let under = facts.parent.as_ref().map_or_else(String::new, |parent| {
-                    let AgentKind::Subagent { session } = &facts.kind else {
-                        panic!("Only a subagent has a parent here");
-                    };
-                    assert_eq!(session.lab_id, facts.key.lab_id.split('/').next().unwrap());
-                    assert_eq!(facts.state, Some(State::Working));
+                    if let AgentKind::Subagent { session } = &facts.kind {
+                        assert_eq!(session.lab_id, facts.key.lab_id.split('/').next().unwrap());
+                        assert_eq!(facts.state, Some(State::Working));
+                    }
                     format!(" < {}", short(&parent.key))
                 });
                 format!(
@@ -1232,4 +1231,273 @@ fn an_empty_model_is_no_model() {
         &json!({"type": "assistant", "message": {"model": "", "content": []}}),
     );
     assert_eq!(desk.tree(), ["chat: Lamp, lamp, -, -, 0"]);
+}
+
+// Who started whom. The lines are real ones of 2026-12-30, or have their form.
+
+fn made_up(number: usize) -> String {
+    format!("00000000-0000-4000-8000-{number:012}")
+}
+
+fn started_by(starter: &str, child: &str) -> Value {
+    json!({"type": "derived-from", "v": 1, "sessionId": child, "sessions": [
+        {"type": "claude_code_session", "id": starter, "via": "launch", "started": child},
+        {"type": "unknown", "id": null, "via": "launch", "started": child}]})
+}
+
+/// What a chat outside of the app says after a `/clear`.
+fn cleared_from(earlier: &str) -> Value {
+    json!({"type": "derived-from", "v": 1, "sessions": [
+        {"type": "claude_code_session", "id": earlier, "via": "clear"}]})
+}
+
+impl Desk {
+    /// `child < parent` for each session that has one, by the ends of their IDs.
+    fn sessions(&self) -> Vec<String> {
+        let short = |key: &AgentKey| {
+            let end = key.lab_id.rsplit('-').next().unwrap();
+            end.trim_start_matches('0').to_owned()
+        };
+        self.floor
+            .values()
+            .filter(|facts| facts.kind == AgentKind::Session)
+            .filter_map(|facts| {
+                let parent = facts.parent.as_ref()?;
+                assert_eq!(parent.from, ParentFrom::Lab);
+                Some(format!("{} < {}", short(&facts.key), short(&parent.key)))
+            })
+            .collect()
+    }
+
+    /// The same, and that OpsFloor sees it so too when it starts now.
+    fn sessions_now_and_anew(&mut self) -> Vec<String> {
+        let seen = self.sessions();
+        self.restart();
+        assert_eq!(self.sessions(), seen);
+        seen
+    }
+
+    /// These lines of the recording `launched` are written: those of the chats with these numbers.
+    fn launch(&mut self, system: &str, chats: std::ops::RangeInclusive<usize>) {
+        let files: Vec<String> = chats
+            .map(|chat| format!("{}.jsonl", made_up(chat)))
+            .collect();
+        for event in load(system, "launched").unwrap() {
+            if let Change::Append { file, .. } = &event.change
+                && files.iter().any(|name| file.ends_with(name.as_str()))
+            {
+                self.happen(&event);
+            }
+        }
+    }
+}
+
+#[test]
+fn on_linux_each_dev_lead_stands_under_the_architect_as_it_is_now() {
+    let mut desk = Desk::new();
+    // Sprint 01: the architect, in program 1, and its three dev leads
+    for chat in 1..=4 {
+        desk.open(
+            u32::try_from(chat).unwrap(),
+            &made_up(chat),
+            "busy",
+            moment(-60),
+        );
+    }
+    assert_eq!(desk.sessions(), Vec::<String>::new());
+    desk.launch("linux", 1..=4);
+    assert_eq!(desk.sessions_now_and_anew(), ["2 < 1", "3 < 1", "4 < 1"]);
+
+    // The architect is cleared, and nobody else has news
+    desk.open(1, &made_up(5), "busy", moment(-60));
+    desk.launch("linux", 5..=5);
+    assert_eq!(desk.sessions_now_and_anew(), ["2 < 5", "3 < 5", "4 < 5"]);
+
+    // It is cleared again, and starts the five dev leads of sprint 02
+    desk.open(1, &made_up(6), "busy", moment(-60));
+    desk.launch("linux", 6..=6);
+    assert_eq!(desk.sessions_now_and_anew(), ["2 < 6", "3 < 6", "4 < 6"]);
+    for chat in 7..=11 {
+        desk.open(
+            u32::try_from(chat).unwrap(),
+            &made_up(chat),
+            "busy",
+            moment(-60),
+        );
+    }
+    desk.launch("linux", 7..=11);
+    assert_eq!(
+        desk.sessions_now_and_anew(),
+        [
+            "2 < 6", "3 < 6", "4 < 6", "7 < 6", "8 < 6", "9 < 6", "10 < 6", "11 < 6"
+        ]
+    );
+}
+
+#[test]
+fn on_windows_each_dev_lead_stands_under_the_keeper_as_it_is_now() {
+    let mut desk = Desk::new();
+    // The keeper was cleared, from 1 to 2, before it started its two dev leads. Both name both
+    desk.open(1, &made_up(1), "busy", moment(-60));
+    desk.launch("windows", 1..=1);
+    assert_eq!(desk.sessions_now_and_anew(), Vec::<String>::new());
+    desk.open(1, &made_up(2), "busy", moment(-60));
+    desk.launch("windows", 2..=2);
+    assert_eq!(desk.sessions_now_and_anew(), Vec::<String>::new());
+    desk.open(3, &made_up(3), "busy", moment(-60));
+    desk.open(4, &made_up(4), "busy", moment(-60));
+    desk.launch("windows", 3..=4);
+    assert_eq!(desk.sessions_now_and_anew(), ["3 < 2", "4 < 2"]);
+}
+
+/// Who stands under whom after each event of the recording `cleared`. The chats are counted in the order in which they came.
+fn cleared(system: &str, anew: bool) -> Vec<String> {
+    let events = load(system, "cleared").unwrap();
+    let mut chats: Vec<&str> = Vec::new();
+    for event in &events {
+        if let Change::Write { json, .. } | Change::Append { line: json, .. } = &event.change
+            && let Some(chat) = json["sessionId"].as_str()
+            && !chats.contains(&chat)
+        {
+            chats.push(chat);
+        }
+    }
+    let number = |key: &AgentKey| 1 + chats.iter().position(|chat| *chat == key.lab_id).unwrap();
+    let mut desk = Desk::new();
+    let mut seen = Vec::new();
+    for event in &events {
+        if let Change::Append { line, .. } = &event.change
+            && line["sessions"][0]["via"] == "subprocess"
+        {
+            // The recorder did not see the program of a chat that was started by the other one, so it gets a number of ours
+            let child = line["sessionId"].as_str().unwrap();
+            let pid = u32::try_from(chats.iter().position(|chat| *chat == child).unwrap());
+            desk.open(pid.unwrap(), child, "busy", moment(-60));
+        }
+        desk.happen(event);
+        if anew {
+            desk.restart();
+        }
+        let parents = desk.floor.values().filter_map(|facts| {
+            let parent = facts.parent.as_ref()?;
+            let AgentKind::Session = facts.kind else {
+                return None;
+            };
+            Some(format!("{} < {}", number(&facts.key), number(&parent.key)))
+        });
+        seen.push(parents.collect::<Vec<_>>().join(" | "));
+    }
+    seen.dedup();
+    seen
+}
+
+#[test]
+fn a_chat_stays_under_its_starter_while_that_one_is_cleared_twice() {
+    for system in ["linux", "windows"] {
+        // The starter is 1, then 3, then 4. It starts 2 at first, and 5 when it is 4. Once it is closed, only its old names are known
+        let seen = cleared(system, false);
+        assert_eq!(
+            seen,
+            [
+                "",
+                "2 < 1",
+                "2 < 3",
+                "2 < 4",
+                "2 < 4 | 5 < 4",
+                "2 < 1 | 5 < 4",
+                ""
+            ],
+            "{system}"
+        );
+        // When OpsFloor starts between the first two files of a new session, it cannot know yet who that was before. Then it says
+        // the first name once more
+        let but_first = |mut seen: Vec<String>| {
+            seen.retain(|now| now != "2 < 1");
+            seen.dedup();
+            seen
+        };
+        assert_eq!(
+            but_first(cleared(system, true)),
+            but_first(seen),
+            "{system}"
+        );
+    }
+}
+
+#[test]
+fn a_line_that_is_missing_broken_or_new_costs_only_the_link() {
+    let mut desk = Desk::with_session();
+    desk.open(8, "lead", "busy", moment(-60));
+    let answer = json!({"type": "assistant", "timestamp": moment(0), "effort": "high",
+        "message": {"id": "m1", "model": "claude-opus-5-6", "content": []}});
+    desk.say("chat", &answer);
+    let without = desk.floor.clone();
+    assert_eq!(without.len(), 2);
+    let good = started_by("lead", "chat");
+    let mut newer = good.clone();
+    newer["v"] = json!(2);
+    let mut other = good.clone();
+    other["sessions"] = json!({"starter": "lead"});
+    for bad in [newer, other, json!({"type": "derived-from"})] {
+        // It comes late, and the last one counts
+        desk.say("chat", &good);
+        assert_eq!(desk.sessions(), ["chat < lead"]);
+        desk.say("chat", &bad);
+        assert_eq!(desk.floor, without);
+    }
+    desk.say("chat", &good);
+    let with = desk.floor.clone();
+    assert_eq!(desk.say("chat", &good), []);
+    // A line that is no JSON at all leaves what was known, apart from the count
+    let chat = format!("{HOME}/chat.jsonl");
+    let text = fs::read_to_string(desk.root.path().join(&chat)).unwrap();
+    let half = good.to_string();
+    let (start, end) = half.split_at(40);
+    desk.write(&chat, &format!("{text}{start}"));
+    assert_eq!(desk.floor, with);
+    desk.write(&chat, &format!("{text}{start}\n{end}\n"));
+    assert_eq!(desk.sessions(), ["chat < lead"]);
+    assert_eq!(desk.agents(), ["chat", "lead"]);
+}
+
+#[test]
+fn what_a_session_was_before_is_read_once_and_looked_for_again() {
+    let mut desk = Desk::new();
+    desk.open(1, "new", "busy", moment(-60));
+    desk.open(2, "child", "busy", moment(-60));
+    desk.say("new", &cleared_from("middle"));
+    desk.say("child", &started_by("old", "child"));
+    assert_eq!(desk.sessions(), ["child < old"]);
+    // The file of the one in between lies in another folder, and is there only now. Nobody tells of it
+    let file = desk.root.path().join("projects/-work-other/middle.jsonl");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, format!("{}\n", cleared_from("old"))).unwrap();
+    desk.look(Look::Tick);
+    assert_eq!(desk.sessions(), ["child < new"]);
+    // It is not read again
+    fs::write(&file, "").unwrap();
+    desk.look(Look::Tick);
+    assert_eq!(desk.sessions(), ["child < new"]);
+    assert_eq!(desk.agents(), ["child", "new"]);
+    // And forgotten with the session that it became
+    desk.alive.lock().unwrap().remove(&1);
+    desk.look(Look::Tick);
+    assert_eq!(desk.sessions(), ["child < old"]);
+    assert!(desk.records.earlier.is_empty());
+}
+
+#[test]
+fn a_session_that_a_program_opens_again_was_not_the_one_before() {
+    let mut desk = Desk::new();
+    desk.say(
+        "other",
+        &json!({"type": "user", "timestamp": moment(-600), "message": {"content": []}}),
+    );
+    desk.open(1, "lead", "busy", moment(-60));
+    desk.open(2, "child", "busy", moment(-60));
+    desk.say("child", &started_by("lead", "child"));
+    // `/resume` in the terminal
+    desk.open(1, "other", "busy", moment(-60));
+    assert_eq!(desk.agents(), ["child", "other"]);
+    assert_eq!(desk.sessions(), ["child < lead"]);
 }

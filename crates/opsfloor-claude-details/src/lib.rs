@@ -2,10 +2,11 @@
 //!
 //! RFC 2119 keywords; the capitals are load-bearing.
 //!
-//! - It states the project, title, model, effort and number of shell commands of a session, and never its state, folder or link:
-//!   those are for `opsfloor-claude-sessions` to say.
+//! - It states the project, title, model, effort and number of shell commands of a session and who started it, and never its state,
+//!   folder or link: those are for `opsfloor-claude-sessions` to say.
 //! - It states everything about a subagent. One that works is reported, and one that is over is not.
-//! - Only `claude` programs that run now count. Of all other chats it reads nothing.
+//! - Only `claude` programs that run now count. Of all other chats it reads nothing, apart from what a running one was before a
+//!   `/clear`.
 //! - It MUST NOT let any text of a chat out, apart from titles: not in a report, an error or a log.
 //!
 //! What stands where is in [`records`], and how we know it in the README of `opsfloor-recordings` and beside the code.
@@ -13,6 +14,7 @@
 mod chat_file;
 mod lines;
 mod note;
+mod origin;
 pub mod programs;
 pub mod project;
 mod records;

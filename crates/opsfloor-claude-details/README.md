@@ -2,7 +2,7 @@
 
 RFC 2119 keywords; the capitals are load-bearing.
 
-The source that says what each running Claude Code session runs on and works on, and which subagents it has.
+The source that says what each running Claude Code session runs on and works on, who started it, and which subagents it has.
 
 ## Watch it work
 
@@ -22,8 +22,18 @@ projects only with `--show-texts`.
   - **Which programs still run.** `opsfloor-claude-sessions` waits for the end of each program and says so at once, and the floor drops the subagents with
     their session. So this look only catches what is left, and is an exemption for that reason.
   - **Which project each folder belongs to.** Somebody can make a repository of it.
-  - **Where a chat's file is,** while a session has none yet.
+  - **Where a chat's file is,** while a session has none yet, or while that of an earlier self of a session is not there.
   - **A file that could not be read.** It is tried again after 50 ms, and then after twice as long each time, up to these 10 seconds.
+- **A session stands under the one that started it, as that one is now.** The chat's file names it in a line `derived-from`
+  ([what we know of it](../opsfloor-recordings/README.md#who-started-a-chat)).
+  - **A starter that was cleared** has a new ID, and its file names the old one. OpsFloor follows that back over any number of clears, and for this alone it reads
+    the files of sessions that are over: each once, and never again.
+  - **A session that was cleared itself** keeps its starter. The file of its first self says who that is.
+  - **When the starter does not run,** its last known name is given. Nobody on the floor has it, and a client shows the session at the top.
+  - **A chat that an agent starts as a shell command** counts too, such as a throwaway chat with `claude -p`.
+  - **A starter on another machine is not named here,** and neither is a person. Then nothing is reported.
+  - **In a circle, the session that began first loses its link,** since none that came later can have started it. A circle needs an old chat that is opened again.
+  - **A line that is missing, broken or of another version costs only this link.**
 - **When events were lost or a watch broke,** it lets go of all watches, takes them anew and reads everything again.
 - **A clock that is set back hides new subagents** until it is past the start of their program again, since their files then look older than it. One that
   works already stays.
@@ -74,3 +84,8 @@ Measured on 2026-12-29 on the development host, a Linux machine with arm64, with
 
 The memory is that of the whole example program, and it is the same with no chat at all: about 2 MiB for each of its threads, of which it starts
 one for each core of this machine.
+
+**Who started a session, measured on 2026-12-30** on the same machine, with its real chats:
+
+- **A new session was reported with its starter** 0.08 s after the start of its program, which was 0.01 s after the line came into the file. Twice, with `claude -p`.
+- **The first look took 0.05 s,** at six sessions. One had been cleared twice, and the file of its first self has 20 MB.

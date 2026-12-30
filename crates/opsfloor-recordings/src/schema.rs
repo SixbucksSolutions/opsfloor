@@ -15,6 +15,8 @@ pub const REMOVED: &str = "Text removed";
 pub const COMPUTER: &str = "computer";
 /// The chats that there are recordings of.
 pub const NAMES: [&str; 4] = ["alone", "subagents", "ended", "killed"];
+/// The recordings that show who started whom. Each has more than one chat, and `launched` has no program.
+pub const FAMILIES: [&str; 2] = ["launched", "cleared"];
 /// The systems that they were made on, and so the only folders for them.
 pub const SYSTEMS: [&str; 2] = ["windows", "linux"];
 /// Every file of this crate, apart from the recordings. A new one has to be added here, so that no raw recording lies beside
@@ -132,6 +134,10 @@ const FIELDS: &[(&str, Rule)] = &[
     ("agentName", Rule::Title),
     ("by", Rule::Word),
     ("at", Rule::Time),
+    // Where a chat comes from. Its list is `sessions`
+    ("v", Rule::Number(1, 9)),
+    ("via", Rule::Word),
+    ("started", Rule::Id),
     // The use of a tool, and its result
     ("id", Rule::Id),
     ("tool_use_id", Rule::Id),
@@ -244,10 +250,24 @@ pub const WORDS: &[&str] = &[
     "task_notification",
     "system",
     "human",
+    // Where a chat comes from. `clear` is a step of the recorder too
+    "derived-from",
+    "claude_code_session",
+    "unknown",
+    "launch",
+    "subprocess",
+    "clear",
+    "compact",
+    "mode",
 ];
 
 /// The tools whose names a recording may hold.
 pub const TOOLS: &[&str] = &["Agent", "AskUserQuestion", "Bash", "PowerShell"];
+
+/// The names of all recordings.
+pub fn all_names() -> impl Iterator<Item = &'static str> {
+    NAMES.into_iter().chain(FAMILIES)
+}
 
 /// The rule of a field, or nothing when a recording may not hold that field.
 #[must_use]
@@ -315,9 +335,7 @@ fn check_system(folder: &Path, system: &str, found: &mut Vec<Finding>) -> io::Re
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let file = entry.file_name();
-        let known = NAMES
-            .iter()
-            .find(|name| file.to_str() == Some(&format!("{name}.jsonl")));
+        let known = all_names().find(|name| file.to_str() == Some(&format!("{name}.jsonl")));
         // A link is refused: what it leads to is not in the repository
         let is_file = is_own(entry.file_type()?);
         let Some(name) = known.filter(|_| is_file) else {
@@ -571,9 +589,7 @@ pub fn folder_of(windows: bool, name: &str) -> String {
 }
 
 fn folders() -> impl Iterator<Item = String> {
-    NAMES
-        .iter()
-        .flat_map(|name| [folder_of(true, name), folder_of(false, name)])
+    all_names().flat_map(|name| [folder_of(true, name), folder_of(false, name)])
 }
 
 /// The name that Claude Code gives the folder of a project: every character but letters and digits becomes `-`.

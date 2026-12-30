@@ -2,15 +2,16 @@
 
 RFC 2119 keywords; the capitals are load-bearing.
 
-What Claude Code writes under `~/.claude` while a chat runs, recorded so that it can be tested against with no Claude at hand. Four throwaway
-chats, each once on Windows and once on Linux. All of it was **tried** on 2026-12-29 with Claude Code 2.1.358, unless a line says otherwise. The files
-are not documented, so a new version can change them.
+What Claude Code writes under `~/.claude` while a chat runs, recorded so that it can be tested against with no Claude at hand. Five throwaway
+chats, each once on Windows and once on Linux, and a few lines of real ones. All of it was **tried** on 2026-12-29 with Claude Code 2.1.358, unless a line
+says otherwise. The files are not documented, so a new version can change them.
 
 ## In short
 
 - **Who runs, and what it does right now:** `sessions/<pid>.json`, one small file for each running session.
 - **Model, effort and shell commands:** only in the chat's own file, a line at a time.
 - **Subagents:** a small file for each one, beside the chat. It is there 0.35 to 1.7 s **before** the chat's own file says anything.
+- **Who started a chat:** in the chat's own file, usually in its first or second line.
 - **A killed chat cleans up nothing.** Its status stays `busy`, its subagents never finish, and its commands run on.
 
 ## The fields
@@ -34,8 +35,40 @@ Files are named from `~/.claude`. "The chat's file" is `projects/<folder>/<sessi
 | **Its effort** | `effort` in the lines of `agent-<id>.jsonl` | 0.8 to 1.9 s after its start | Not in these chats | `subagents` |
 | **Count of shell commands** | **No number is recorded.** It has to be counted, see below | | | `subagents`, `ended` |
 
-**Not in any of these files:** which session started another session. We did not look for it in the Claude app's own folder, and no chat here was
-started by another one.
+## Who started a chat
+
+**Corrected on 2026-12-30:** until then, this file said that no file names the session that started another one. That was wrong. The chat's file has a line
+`derived-from`. The first four recordings have none, since a chat that a person or a program outside of Claude Code starts gets no such line. Tried on 2026-12-30 with Claude Code 2.1.358 for `#0056`.
+
+```json
+{"type":"derived-from","v":1,"sessionId":"<child>","sessions":[
+  {"type":"claude_code_session","id":"<starter>","via":"launch","started":"<child>"},
+  {"type":"unknown","id":null,"via":"launch","started":"<child>"}]}
+```
+
+| Entry | Means |
+|---|---|
+| `via: launch`, with `started` | The Claude app started the session `started`, for the session `id`. **The first one is the direct starter.** After it come the starter's earlier selves, and those above it |
+| `via: subprocess`, with `started` | The same for a `claude` that an agent ran as a shell command. `id` is the ID that the agent's session had at that moment, also after a `/clear` |
+| `type: unknown`, `id: null` | No session of this machine started it: a person, or an agent on another machine |
+| `via: clear` | What this chat was before `/clear` |
+| `via: compact` | The chat itself, after its memory was made smaller |
+| `via: fork` | The chat that this one was copied from with `--fork-session`. **What stands before it was copied from there too,** also a `clear`. `started` tells whose entry it is |
+
+- **The last such line counts.** It comes again when a chat is opened again or made smaller, with the same list or a longer one.
+- **When it is there:** it is among the first lines, and comes with the file.
+  - In the app on Linux, the file came 0.08 to 0.19 s after the start for the five dev leads of sprint 02, and 0.34 s for a session that was cleared.
+  - With `claude -p`, the file comes with the first question, 0.01 s after it. A chat without a question has none.
+  - After `/clear` in a running program, it comes with the new file, within 0.02 s of the moment when the status file names the new session. On Linux it came with
+    that or just after, and on Windows also before.
+  - On Windows, a chat that an agent started with `claude -p` had it 1.1 and 2.8 s after the command was allowed. That is with the start of the shell and of the
+    program. For the app on Windows, the time is not measured.
+- **After `/clear` in the app,** the new list still says who started the session. It names every earlier self with `launch`, and the last one with `clear` too.
+- **After `/clear` outside of the app,** the new list has the last self alone. Who started it is only in the file of the first self.
+- **Opened again by another session,** with `--resume`: that one stands in the list too, after the first starter.
+- **A chat that a person starts in a terminal has no such line,** until it is cleared.
+
+**Not tried:** a child of the app that is cleared itself, a copy of a chat that the app makes, and `/resume` within a terminal.
 
 ## Counting shell commands
 
@@ -92,6 +125,13 @@ All else was alike: the files, their fields and the order of the statuses.
 | `subagents` | One in the foreground, one in the background with a third one under it, and a command in the background |
 | `ended` | Two commands one after the other, then a normal end |
 | `killed` | Killed while a command and a subagent run |
+| `cleared` | Starts another chat with a shell command, and is cleared twice while that one runs on. Then it starts one more. Made on 2026-12-30 |
+| `launched` | **No recording of a program,** but the lines `derived-from` of real sessions of the Claude app, in the order of their files. `ms` only counts the lines. Taken on 2026-12-30 |
+
+`cleared` and `launched` of Windows were made on a laptop, and those of Linux on our development host.
+
+**In `launched` on Linux,** chat 1 is OpsFloor's architect, 2 to 4 are the dev leads that it started, 5 and 6 are what it became with each `/clear`, and 7 to 11
+are the dev leads that it started after that. **On Windows,** chat 1 is the keeper, 2 is what it became, and 3 and 4 are the dev leads that it started then.
 
 A recording is one event on each line, in the order in which they came. `ms` counts from the start of the program.
 
@@ -132,6 +172,9 @@ To record again, with a folder outside the repository, since the raw recordings 
 cargo run --bin record -- alone <raw folder>
 cargo run --bin clean -- linux <raw folder>
 ```
+
+A name behind it cleans that chat alone. The raw file of `launched` is made by hand: a first line `{"folder":"<any>"}`, and then for each line `derived-from`
+an event `append` with the file's name.
 
 The recorder reads the files of its own chat alone. The chats load no settings of the user.
 
