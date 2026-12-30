@@ -15,6 +15,9 @@ function afterAll(...events: readonly Event[]): Floor {
   return floor;
 }
 
+const doing = ({ agents }: Floor): unknown[] =>
+  [...agents.values()].map(({ status, waiting_for: need }) => [status, need]);
+
 const ids = ({ agents }: Floor): string[] => [...agents.keys()];
 
 describe("The floor", () => {
@@ -56,5 +59,22 @@ describe("The floor", () => {
     expect(
       after(floor, { type: "heartbeat", at: "2026-01-01T12:00:15Z" }),
     ).toBe(floor);
+  });
+
+  it("Makes what a newer OpsFloor says into what this page knows", () => {
+    const news = [
+      Object.assign(agent("a"), { status: "waiting", waiting_for: "payment" }),
+      Object.assign(agent("b"), { status: "dreaming" }),
+    ];
+    const wanted = [
+      ["waiting", "other"],
+      ["unknown", null],
+    ];
+    const single = afterAll(
+      ...news.map((one): Event => ({ type: "agent", agent: one })),
+    );
+    const whole = afterAll(snapshot(...news));
+    expect(doing(single)).toStrictEqual(wanted);
+    expect(doing(whole)).toStrictEqual(wanted);
   });
 });

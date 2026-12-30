@@ -43,12 +43,11 @@
   });
 </script>
 
-<li>
-  <!-- eslint-disable-next-line svelte/no-inline-styles -- CSS cannot count how deep it is. It is a number of ours, and no text of an agent. -->
+<!-- eslint-disable-next-line svelte/no-inline-styles -- CSS cannot count how deep it is. It is a number of ours, and no text of an agent. -->
+<li style:--depth={Math.min(depth, 8)}>
   <div
     class={["row", agent.status, { nested: depth > 0 }]}
     data-agent={agent.id}
-    style:--depth={Math.min(depth, 8)}
   >
     <div class="state">
       <div class="status">
@@ -287,8 +286,8 @@
       grid-template:
         "state state state" 1.35rem
         "title title title" 1.35rem
-        "details details details" 1.1rem
         "project model open" 1.35rem
+        "details details details" 1.1rem
         / minmax(0, 1fr) minmax(0, 1fr) 3rem;
       row-gap: 0.125rem;
     }

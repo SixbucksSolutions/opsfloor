@@ -67,6 +67,8 @@ interface Setup extends BrowserContextOptions {
   readonly time?: string;
   /** The test cuts the connection, so the browser may log that. */
   readonly losesConnection?: boolean;
+  /** The test sends what the page cannot draw, so the page may report that. */
+  readonly breaks?: boolean;
 }
 
 interface Opened {
@@ -83,6 +85,7 @@ async function open({
   floor = [],
   time,
   losesConnection = false,
+  breaks = false,
   ...options
 }: Setup = {}): Promise<Opened> {
   const standIn = await startStandIn({ page: built });
@@ -105,7 +108,9 @@ async function open({
     requested.push(request.url());
   });
   page.on("pageerror", (error) => {
-    wrong.push(`Thrown: ${error.message}`);
+    if (!breaks) {
+      wrong.push(`Thrown: ${error.message}`);
+    }
   });
   page.on("console", (message) => {
     const text = message.text();
@@ -283,6 +288,118 @@ async function takePicture(
     fullPage: true,
   });
 }
+
+/** How a row looks, in what a person notices before reading. */
+const lookOf = async (within: Locator): Promise<Look> =>
+  within.evaluate((one) => {
+    const style = getComputedStyle(one);
+    const word = one.querySelector(".word");
+    return {
+      fill: style.backgroundColor,
+      pattern: style.backgroundImage,
+      edge: `${style.borderInlineStartStyle} ${style.borderInlineStartColor}`,
+      ink: style.color,
+      word: word === null ? "" : getComputedStyle(word).color,
+    };
+  });
+
+interface Look {
+  readonly fill: string;
+  readonly pattern: string;
+  readonly edge: string;
+  readonly ink: string;
+  readonly word: string;
+}
+
+const noFill = "rgba(0, 0, 0, 0)";
+
+/** Whether a fill is one that a person sees on this ground. */
+const stands = (fill: string | undefined, ground: string): boolean =>
+  fill !== undefined && !fill.endsWith(", 0)") && fill !== ground;
+
+/** How much more green a color is than anything else. */
+function greenness(color: string): number {
+  const [red = 0, green = 0, blue = 0] = (color.match(/\d+/gu) ?? []).map(
+    Number,
+  );
+  return green - Math.max(red, blue);
+}
+
+/** Every text on the page that is hard to read, with its contrast. It runs in the page. */
+function faintTexts(): string[] {
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The page gets this one function, and nothing around it.
+  const numbers = (color: string): number[] =>
+    (color.match(/[\d.]+/gu) ?? []).map(Number);
+  const brightness = (color: string): number => {
+    const [red = 0, green = 0, blue = 0] = numbers(color).map((part) => {
+      const share = part / 255;
+      return share <= 0.04045
+        ? share / 12.92
+        : ((share + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const contrast = (one: string, other: string): number => {
+    const [dark = 0, light = 0] = [brightness(one), brightness(other)].toSorted(
+      (first, second) => first - second,
+    );
+    return (light + 0.05) / (dark + 0.05);
+  };
+  const isClear = (color: string): boolean => numbers(color)[3] === 0;
+  const chain = (from: Element | null): Element[] =>
+    from === null ? [] : [from, ...chain(from.parentElement)];
+  /** What is behind it: the nearest fill, and each stripe of a pattern before that. */
+  const behind = (element: Element): string[] => {
+    const styles = chain(element).map((one) => getComputedStyle(one));
+    const filled = styles.findIndex(
+      ({ backgroundColor }) => !isClear(backgroundColor),
+    );
+    const stripes = styles
+      .slice(0, filled + 1)
+      .flatMap(
+        ({ backgroundImage }) =>
+          backgroundImage.match(/rgba?\([^)]*\)/gu) ?? [],
+      );
+    return [
+      styles[filled]?.backgroundColor ?? "rgb(255, 255, 255)",
+      ...stripes.filter((color) => !isClear(color)),
+    ];
+  };
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The same.
+  const hasText = (element: Element): boolean =>
+    [...element.childNodes].some(
+      (node) =>
+        node.nodeType === Node.TEXT_NODE &&
+        (node.textContent ?? "").trim() !== "",
+    );
+  const opacity = (element: Element): number =>
+    Math.min(
+      ...chain(element).map((one) => Number(getComputedStyle(one).opacity)),
+    );
+  return [...document.body.querySelectorAll("*")]
+    .filter((element) => hasText(element))
+    .map((element) => {
+      const { color } = getComputedStyle(element);
+      const least = Math.min(
+        ...behind(element).map((back) => contrast(color, back)),
+      );
+      return { element, least: least * opacity(element) };
+    })
+    .filter(({ least }) => least < 4.5)
+    .map(({ element, least }) => `${least.toFixed(1)}: ${element.textContent}`);
+}
+
+/** One agent for each line of a long list, and the last one waits. */
+const longList: readonly Agent[] = [
+  ...Array.from({ length: 39 }, (_, place) =>
+    agent(`many-${String(place).padStart(2, "0")}`, { status: "working" }),
+  ),
+  agent("many-39", { status: "waiting", waiting_for: "permission" }),
+];
+
+/** What the types do not allow, as a newer OpsFloor would send it. */
+const fromTheFuture = (one: Agent, news: object): Event =>
+  is({ ...one, ...news });
 
 const anchors = async (within: Locator): Promise<number> =>
   within.locator("a").count();
@@ -582,30 +699,257 @@ describe("The page in a browser", () => {
     },
   );
 
-  it.for([
-    ["on the day of the news", "2026-01-01T12:10:00Z"],
-    ["on the day after", "2026-01-02T12:10:00Z"],
-  ] as const)(
-    "Rows do not move while their status changes, %s",
-    async ([, time]) => {
+  it.for(
+    [400, 860, 1600].flatMap((width) => [
+      { width, day: "that day", time: "2026-01-01T12:10:00Z" },
+      { width, day: "the day after", time: "2026-01-02T12:10:00Z" },
+    ]),
+  )(
+    "News about one agent moves no other one, at $width pixels on $day",
+    async ({ width, time }) => {
       const { page, standIn } = await open({
-        viewport: { width: 1600, height: 900 },
+        viewport: { width, height: 900 },
         timezoneId: "America/New_York",
         time,
         floor: [at(laptop()), ...all(busyFloor)],
       });
       await row(page, "silent").waitFor();
       const before = await layout(page);
-      const changing = busyFloor.filter(({ status }) => status !== "ended");
-      stir(standIn, changing, 200);
+      stir(standIn, busyFloor, 200);
       // And then all of them at each status in turn, which also shows that the changes above have arrived.
       for (const status of statuses) {
-        standIn.send(...changing.map((one) => now(one, status)));
-        await allSay(page, changing, words[status]);
+        standIn.send(...busyFloor.map((one) => now(one, status)));
+        await allSay(page, busyFloor, words[status]);
+        await expect(layout(page)).resolves.toStrictEqual(before);
+      }
+      const bare = { commands: 0, ticket: null, open_url: null, title: null };
+      const full = {
+        commands: 12,
+        ticket: "#0007",
+        open_url: "https://example.com/made-up",
+        title: oneLongWord,
+        project: oneLongWord,
+        model: oneLongWord,
+      };
+      for (const [different, sign] of [
+        [bare, "No title"],
+        [full, oneLongWord],
+      ] as const) {
+        standIn.send(
+          ...all(busyFloor.map((one) => ({ ...one, ...different }))),
+        );
+        const shown = page.locator(".title").getByText(sign, { exact: true });
+        await vi.waitFor(async () => {
+          await expect(shown.count()).resolves.toBe(busyFloor.length);
+        });
         await expect(layout(page)).resolves.toStrictEqual(before);
       }
     },
   );
+
+  it.for([400, 1600])(
+    "A text of 3000 letters makes no row higher, at %i pixels",
+    async (width) => {
+      const endless = "a".repeat(3000);
+      const { page } = await open({
+        viewport: { width, height: 900 },
+        floor: all([
+          agent("short"),
+          agent("titled", { title: endless, project: endless, model: endless }),
+          agent("placed", { title: null, folder: endless, ticket: endless }),
+        ]),
+      });
+      await row(page, "placed").waitFor();
+      const rows = await layout(page);
+      expect(new Set(rows.map(({ height }) => height)).size).toBe(1);
+      const tooltip = row(page, "titled").locator(".title");
+      await expect(tooltip.getAttribute("title")).resolves.toBe(endless);
+    },
+  );
+
+  it.for([
+    { name: "light", options: { colorScheme: "light" } },
+    { name: "dark", options: { colorScheme: "dark" } },
+    { name: "high contrast", options: { forcedColors: "active" } },
+  ] as const)(
+    "Only a row that waits is filled with a color, in $name",
+    async ({ options }) => {
+      const { page } = await open({ ...options, floor: all(busyFloor) });
+      await row(page, "silent").waitFor();
+      const ids = [
+        "lead",
+        "harbor",
+        "architect",
+        "counter",
+        "silent",
+        "orphan",
+      ];
+      const looks = await Promise.all(
+        ids.map(async (id) => lookOf(row(page, id))),
+      );
+      const ground = await lookOf(page.getByRole("banner"));
+      const [permission, answer, ...others] = looks.map(({ fill }) =>
+        stands(fill, ground.fill),
+      );
+      expect([permission, answer]).toStrictEqual([true, true]);
+      expect(others).toStrictEqual([false, false, false, false]);
+    },
+  );
+
+  it.for(["light", "dark"] as const)(
+    "Working is green, and unknown looks like nothing else, in %s",
+    async (colorScheme) => {
+      const { page } = await open({ colorScheme, floor: all(busyFloor) });
+      await row(page, "silent").waitFor();
+      const [working, idle, unknown] = await Promise.all(
+        ["architect", "counter", "silent"].map(async (id) =>
+          lookOf(row(page, id)),
+        ),
+      );
+      const word = working?.word;
+      expect(word).toSatisfy((color: string) => greenness(color) > 40);
+      expect(working?.edge).toBe(`solid ${word}`);
+      expect(idle).toMatchObject({ pattern: "none", edge: `solid ${noFill}` });
+      expect(unknown?.edge).toBe(`dashed ${unknown?.word}`);
+      expect(unknown?.pattern).toMatch(/gradient/u);
+    },
+  );
+
+  it("Who waits below the edge of the window is counted in its color at the top", async () => {
+    const { page, standIn } = await open({
+      viewport: { width: 1720, height: 1000 },
+      floor: [at(laptop()), ...all(longList)],
+    });
+    const last = row(page, "many-39");
+    await last.waitFor();
+    const box = await last.boundingBox();
+    expect(box?.y).toBeGreaterThan(1000);
+    const count = exactly(page.getByRole("banner"), "1 waiting");
+    const { fill } = await lookOf(last);
+    await expect(lookOf(count)).resolves.toMatchObject({ fill });
+    await last.scrollIntoViewIfNeeded();
+    const top = await count.boundingBox();
+    expect(top?.y).toBeGreaterThanOrEqual(0);
+    standIn.send(...longList.map((one) => now(one, "idle")));
+    await exactly(page.getByRole("banner"), "40 idle").waitFor();
+    await expect(page.getByText("waiting").count()).resolves.toBe(0);
+  });
+
+  it.for(["light", "dark"] as const)(
+    "Every text is easy to read, live and lost, in %s",
+    async (colorScheme) => {
+      const { page, stop } = await open({
+        colorScheme,
+        losesConnection: true,
+        floor: [
+          at(laptop({ reporting: false })),
+          at(laptop({ id: "other", name: "Other" })),
+          ...all(busyFloor),
+        ],
+      });
+      await row(page, "silent").waitFor();
+      await expect(page.evaluate(faintTexts)).resolves.toStrictEqual([]);
+      await stop();
+      await page.getByText("OpsFloor does not answer.").waitFor();
+      await expect(page.evaluate(faintTexts)).resolves.toStrictEqual([]);
+    },
+  );
+
+  it("On a lost page nothing is told as if it were true now", async () => {
+    const { page, stop } = await open({
+      losesConnection: true,
+      floor: [at(laptop()), ...all(busyFloor)],
+    });
+    await row(page, "silent").waitFor();
+    await stop();
+    await page.getByText("OpsFloor does not answer.").waitFor();
+    const said = await page.locator(".word").allTextContents();
+    expect(said.toSorted()).toStrictEqual([
+      "Ended",
+      "Needed an answer",
+      "Needed permission",
+      "Unknown",
+      "Was idle",
+      "Was idle",
+      "Was working",
+      "Was working",
+    ]);
+    const banner = page.getByRole("banner");
+    await expect(see(banner.getByText("Last known:"))).resolves.toBe(true);
+    // The count of those that waited has no color either.
+    await expect(
+      banner.evaluate((one) => getComputedStyle(one).filter),
+    ).resolves.toBe("grayscale(1)");
+  });
+
+  it("An empty list on a lost page is told as the past", async () => {
+    const { page, stop } = await open({
+      losesConnection: true,
+      floor: [at(laptop())],
+    });
+    await page.getByText("No agent is running.").waitFor();
+    await stop();
+    const said = page.getByText(
+      "No agent was running when the last news came.",
+    );
+    await expect(see(said)).resolves.toBe(true);
+    await expect(page.getByText("No agent is running").count()).resolves.toBe(
+      0,
+    );
+  });
+
+  it("What a newer OpsFloor says of an agent hides nobody", async () => {
+    const { page, standIn } = await open({ floor: [at(laptop())] });
+    const waiting = { status: "waiting", waiting_for: "payment" };
+    standIn.send(
+      fromTheFuture(agent("payer"), waiting),
+      fromTheFuture(agent("dreamer"), { status: "dreaming" }),
+      now(agent("one"), "waiting"),
+      now(agent("two"), "waiting"),
+    );
+    await exactly(page.getByRole("banner"), "3 waiting").waitFor();
+    const said = await page.locator(".word").allTextContents();
+    expect(said).toStrictEqual([
+      "Waiting",
+      "Unknown",
+      "Needs permission",
+      "Needs permission",
+    ]);
+    const { fill } = await lookOf(row(page, "payer"));
+    await expect(lookOf(row(page, "one"))).resolves.toMatchObject({ fill });
+    const { pattern } = await lookOf(row(page, "dreamer"));
+    expect(pattern).toMatch(/gradient/u);
+  });
+
+  it("A page that cannot draw what it was told never says that it is live", async () => {
+    const { page, standIn } = await open({
+      breaks: true,
+      losesConnection: true,
+      floor: [at(laptop()), is(agent("a"))],
+    });
+    await row(page, "a").waitFor();
+    // It is no text, and cannot be made into one.
+    const title = { toString: 1 };
+    standIn.send(fromTheFuture(agent("a"), { title }));
+    const said = page.getByRole("heading", {
+      name: "This page cannot show what OpsFloor sent",
+    });
+    await expect(see(said)).resolves.toBe(true);
+    standIn.send(now(agent("b"), "waiting"));
+    standIn.drop();
+    // It connects anew after 3 seconds, and gets a whole snapshot.
+    const news = (): number =>
+      standIn.asked.filter(({ path: name }) => name.endsWith("/events")).length;
+    await vi.waitFor(
+      () => {
+        expect(news()).toBe(2);
+      },
+      { timeout: 10_000 },
+    );
+    await expect(page.getByRole("status").textContent()).resolves.toBe(
+      "Not live",
+    );
+  });
 
   it("The page asks only for its own files, its news and its agents", async () => {
     const { page, standIn, address, requested } = await open({
@@ -632,6 +976,8 @@ describe("The page in a browser", () => {
       { name: "dark-1600", colorScheme: "dark", width: 1600 },
       { name: "light-400", colorScheme: "light", width: 400 },
       { name: "lost-1600", colorScheme: "light", width: 1600 },
+      { name: "light-1720", colorScheme: "light", width: 1720 },
+      { name: "light-860", colorScheme: "light", width: 860 },
     ] as const;
     for (const { name, colorScheme, width } of pictures) {
       await takePicture(name, colorScheme, width);
