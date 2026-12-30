@@ -6,7 +6,7 @@
   import type { Site } from "./api/types.ts";
   import { Live } from "./live.svelte.ts";
   import { treeOf } from "./tree.ts";
-  import { countWords, timeWords } from "./words.ts";
+  import { countsOf, timeWords } from "./words.ts";
 
   const live = new Live();
   $effect(() => live.start());
@@ -26,83 +26,109 @@
       : undefined;
   }
 
+  /** For the console of the browser, since a boundary keeps the mistake to itself. */
+  function note(mistake: unknown): void {
+    reportError(mistake);
+  }
+
   function isEmpty({ id }: Site): boolean {
     return agents.values().every(({ site }) => site !== id);
   }
 </script>
 
-<header>
-  <h1>OpsFloor</h1>
-  <p role="status" class={["link", link.state]}>
-    {#if link.state === "connecting"}
-      Connecting
-    {:else if link.state === "lost"}
-      Not connected
-    {:else if link.back === undefined}
-      Live
-    {:else}
-      Live again since {timeWords(link.back, live.today)}
-    {/if}
-  </p>
-  {#if agents.size > 0}
-    <p class="counts">
-      {#if isOld}Last known:{/if}
-      {countWords(agents.values())}
+<!-- Whatever goes wrong while the page is drawn takes away all of it. Otherwise it could say that it is live, and not show who waits. -->
+<svelte:boundary onerror={note}>
+  <header class={{ old: isOld }}>
+    <h1>OpsFloor</h1>
+    <p role="status" class={["link", link.state]}>
+      {#if link.state === "connecting"}
+        Connecting
+      {:else if link.state === "lost"}
+        Not connected
+      {:else if link.back === undefined}
+        Live
+      {:else}
+        Live again since {timeWords(link.back, live.today)}
+      {/if}
     </p>
-  {/if}
-</header>
-
-{#if link.state === "lost"}
-  <section class="notice lost" role="alert">
-    <h2>This page gets no news from OpsFloor</h2>
-    {#if link.reason !== undefined}
-      <p>{link.reason.what}</p>
-      <p>{link.reason.todo}</p>
-    {/if}
-    {#if link.news !== undefined}
-      <p>
-        What you see below is from {timeWords(link.news, live.today)}, and may
-        be wrong by now.
-      </p>
-    {/if}
-  </section>
-{/if}
-
-<main class={{ old: isOld }}>
-  {#each silentSites as site (site.id)}
-    <section class="notice silent">
-      <h2><bdi>{site.name}</bdi> does not report</h2>
-      <p>
-        {#if isEmpty(site)}
-          The list has no agent of it because nobody is watching. Some may be
-          running, and some may wait for you.
-        {:else}
-          Agents may be missing here, and what you see of them may be old.
-        {/if}
-        {#if site.seen_at === null}
-          It has not reported since OpsFloor started.
-        {:else}
-          It last reported at {timeWords(site.seen_at, live.today)}.
-        {/if}
-      </p>
-    </section>
-  {/each}
-
-  {#if branches.length > 0}
-    <ul>
-      {#each branches as branch (branch.agent.id)}
-        <AgentRow {branch} {isOld} today={live.today} {siteName} />
+    <p class="counts">
+      {#if isOld && agents.size > 0}<span>Last known:</span>{/if}
+      {#each countsOf(agents.values()) as { status, count } (status)}
+        <span class={status}>{count} {status}</span>
       {/each}
-    </ul>
-  {:else if hasNews && sites.length === 0}
-    <section class="notice silent">
-      <h2>OpsFloor watches no machine</h2>
-      <p>So it cannot see any agent, and some may be running.</p>
+    </p>
+  </header>
+
+  {#if link.state === "lost"}
+    <section class="notice lost" role="alert">
+      <h2>This page gets no news from OpsFloor</h2>
+      {#if link.reason !== undefined}
+        <p>{link.reason.what}</p>
+        <p>{link.reason.todo}</p>
+      {/if}
+      {#if link.news !== undefined}
+        <p>
+          What you see below is from {timeWords(link.news, live.today)}, and may
+          be wrong by now.
+        </p>
+      {/if}
     </section>
-  {:else if hasNews && silentSites.length === 0}
-    <p class="empty">No agent is running.</p>
   {/if}
-</main>
+
+  <main class={{ old: isOld }}>
+    {#each silentSites as site (site.id)}
+      <section class="notice silent">
+        <h2><bdi>{site.name}</bdi> does not report</h2>
+        <p>
+          {#if isEmpty(site)}
+            The list has no agent of it because nobody is watching. Some may be
+            running, and some may wait for you.
+          {:else}
+            Agents may be missing here, and what you see of them may be old.
+          {/if}
+          {#if site.seen_at === null}
+            It has not reported since OpsFloor started.
+          {:else}
+            It last reported at {timeWords(site.seen_at, live.today)}.
+          {/if}
+        </p>
+      </section>
+    {/each}
+
+    {#if branches.length > 0}
+      <ul>
+        {#each branches as branch (branch.agent.id)}
+          <AgentRow {branch} {isOld} today={live.today} {siteName} />
+        {/each}
+      </ul>
+    {:else if hasNews && sites.length === 0}
+      <section class="notice silent">
+        <h2>OpsFloor watches no machine</h2>
+        <p>So it cannot see any agent, and some may be running.</p>
+      </section>
+    {:else if hasNews && silentSites.length === 0}
+      <p class="empty">
+        {isOld
+          ? "No agent was running when the last news came."
+          : "No agent is running."}
+      </p>
+    {/if}
+  </main>
+
+  {#snippet failed()}
+    <header>
+      <h1>OpsFloor</h1>
+      <p role="status" class="link">Not live</p>
+    </header>
+    <section class="notice lost" role="alert">
+      <h2>This page cannot show what OpsFloor sent</h2>
+      <p>
+        Some agents may wait for you. Reload the page. OpsFloor may have been
+        updated while it was open.
+      </p>
+    </section>
+  {/snippet}
+</svelte:boundary>
 
 <style>
   :global(:root) {
@@ -152,12 +178,18 @@
     max-inline-size: 90rem;
   }
 
+  /* It stays in view, so that nobody who waits is only below the edge of the window. Its height never depends on the counts. */
   header {
     align-items: baseline;
-    display: flex;
-    flex-wrap: wrap;
+    background: var(--ground);
+    border-block-end: 1px solid var(--line);
+    display: grid;
     gap: 0 1.5rem;
+    grid-template-columns: auto auto minmax(0, 1fr);
+    inset-block-start: 0;
     padding: 0.75rem 1rem;
+    position: sticky;
+    z-index: 1;
   }
 
   h1,
@@ -175,7 +207,6 @@
   }
 
   ul {
-    border-block-start: 1px solid var(--line);
     list-style: none;
     margin: 0;
     padding: 0;
@@ -190,7 +221,28 @@
   }
 
   .counts {
+    block-size: 1.35rem;
     color: var(--quiet);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .counts > span {
+    margin-inline-end: 0.75rem;
+  }
+
+  /* As its row looks. */
+  .counts > .waiting {
+    background: var(--alarm);
+    color: var(--on-alarm);
+    font-weight: 800;
+    padding-inline: 0.5rem;
+  }
+
+  h2 {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .notice {
@@ -213,9 +265,38 @@
     padding: 1rem;
   }
 
-  /* No color at all, so that nothing here looks as if it were true now. */
+  /* No color at all, so that nothing here looks as if it were true now. It stays as easy to read. */
   .old {
+    --alarm: var(--quiet);
+    --busy: var(--quiet);
+    --doubt: var(--quiet);
+    --link: var(--quiet);
+    --on-alarm: var(--ground);
+
+    color: var(--quiet);
     filter: grayscale(1);
-    opacity: 0.6;
+  }
+
+  header.old .link {
+    color: var(--text);
+  }
+
+  @media (width < 60rem) {
+    header {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .counts {
+      grid-column: 1 / -1;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .counts > .waiting {
+      --alarm: Highlight;
+      --on-alarm: HighlightText;
+
+      forced-color-adjust: none;
+    }
   }
 </style>

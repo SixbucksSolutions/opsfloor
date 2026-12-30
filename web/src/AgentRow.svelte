@@ -44,32 +44,38 @@
 </script>
 
 <li>
-  <div class={["row", agent.status]} data-agent={agent.id}>
-    <div class="status">
-      <StatusMark status={agent.status} />
-      <div>
-        <div class="word">{statusWords(agent, isOld)}</div>
-        {#if since !== undefined}<div class="since">{since}</div>{/if}
+  <!-- eslint-disable-next-line svelte/no-inline-styles -- CSS cannot count how deep it is. It is a number of ours, and no text of an agent. -->
+  <div
+    class={["row", agent.status, { nested: depth > 0 }]}
+    data-agent={agent.id}
+    style:--depth={Math.min(depth, 8)}
+  >
+    <div class="state">
+      <div class="status">
+        <StatusMark status={agent.status} />
+        <span class="word">{statusWords(agent, isOld)}</span>
       </div>
+      <div class="since">{since}</div>
     </div>
-    <!-- eslint-disable-next-line svelte/no-inline-styles -- CSS cannot count how deep it is. It is a number of ours, and no text of an agent. -->
-    <div class="who" style:--depth={Math.min(depth, 8)}>
-      {#if depth > 0}<span class="elbow"></span>{/if}
-      <div class="text">
-        <div class={["title", { missing: agent.title === null }]}>
-          <bdi>{agent.title ?? "No title"}</bdi>
-        </div>
-        {#if details.length > 0}
-          <div class="details">
-            {#each details as text, place (place)}<bdi>{text}</bdi>{/each}
-          </div>
-        {/if}
-      </div>
+    <div
+      class={["title", { missing: agent.title === null }]}
+      title={agent.title}
+    >
+      <bdi>{agent.title ?? "No title"}</bdi>
     </div>
-    <div class={["project", { missing: agent.project === null }]}>
+    <div class="details" title={details.join(", ") || undefined}>
+      {#each details as text, place (place)}<bdi>{text}</bdi>{/each}
+    </div>
+    <div
+      class={["project", { missing: agent.project === null }]}
+      title={agent.project}
+    >
       <bdi>{agent.project ?? "Project not known"}</bdi>
     </div>
-    <div class={["model", { missing: agent.model === null }]}>
+    <div
+      class={["model", { missing: agent.model === null }]}
+      title={modelWords(agent)}
+    >
       <bdi>{modelWords(agent)}</bdi>
     </div>
     <div class="open">
@@ -101,27 +107,45 @@
     padding: 0;
   }
 
-  /* The columns have fixed widths, and every row has room for two lines. So a change in one row moves nothing in another. */
+  /*
+    Every line has a fixed height and is there when it is empty, and a text that is too long is cut. So news about one agent never moves another
+    one. The whole text is in the tooltip.
+  */
   .row {
+    --step: 1.5rem;
+
     border-block-end: 1px solid var(--line);
     border-inline-start: 0.375rem solid transparent;
     column-gap: 1rem;
     display: grid;
-    grid-template-columns: 13.5rem minmax(0, 1fr) 11rem 13rem 3rem;
-    min-block-size: 3.25rem;
+    grid-template:
+      "status title project model open" 1.35rem
+      "since details project model open" 1.1rem
+      / 13.5rem minmax(0, 1fr) 11rem 13rem 3rem;
     padding: 0.375rem 0.75rem;
   }
 
-  .row > div {
-    align-self: center;
+  .state {
+    display: contents;
+  }
+
+  .word,
+  .since,
+  .title > bdi,
+  .details,
+  .project,
+  .model {
     min-inline-size: 0;
-    overflow-wrap: anywhere;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .status {
     align-items: center;
     display: flex;
     gap: 0.625rem;
+    grid-area: status;
   }
 
   .word {
@@ -132,44 +156,59 @@
   .details {
     color: var(--quiet);
     font-size: 0.8125rem;
+    line-height: 1.1rem;
   }
 
   .since {
-    white-space: nowrap;
+    grid-area: since;
+    /* Under the word, and not under the shape. */
+    padding-inline-start: 1.625rem;
   }
 
-  .who {
+  .title {
     display: flex;
+    font-weight: 600;
     gap: 0.5rem;
-    padding-inline-start: calc((var(--depth) - 1) * 1.5rem);
+    grid-area: title;
+    min-inline-size: 0;
   }
 
-  .elbow {
+  .details {
+    grid-area: details;
+  }
+
+  .details > bdi + bdi {
+    margin-inline-start: 1rem;
+  }
+
+  .nested .title {
+    padding-inline-start: calc((var(--depth) - 1) * var(--step));
+  }
+
+  .nested .title::before {
     block-size: 0.75rem;
     border: solid var(--quiet);
     border-width: 0 0 1.5px 1.5px;
+    content: "";
     flex: none;
     inline-size: 0.75rem;
     margin-inline-start: 0.25rem;
   }
 
-  .text {
-    min-inline-size: 0;
+  .nested .details {
+    padding-inline-start: calc((var(--depth) - 1) * var(--step) + 1.5rem);
   }
 
-  .title {
-    display: -webkit-box;
-    font-weight: 600;
-    -webkit-box-orient: vertical;
-    line-clamp: 4;
-    -webkit-line-clamp: 4;
-    overflow: hidden;
+  .project {
+    grid-area: project;
   }
 
-  .details {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 1rem;
+  .model {
+    grid-area: model;
+  }
+
+  .open {
+    grid-area: open;
   }
 
   .missing {
@@ -242,43 +281,51 @@
 
   @media (width < 60rem) {
     .row {
+      --step: 0.75rem;
+
       column-gap: 0.75rem;
       grid-template:
-        "status status open"
-        "who who who"
-        "project model model" / minmax(0, 1fr) minmax(0, 1fr) 3rem;
-      row-gap: 0.25rem;
+        "state state state" 1.35rem
+        "title title title" 1.35rem
+        "details details details" 1.1rem
+        "project model open" 1.35rem
+        / minmax(0, 1fr) minmax(0, 1fr) 3rem;
+      row-gap: 0.125rem;
+    }
+
+    .state {
+      align-items: center;
+      display: flex;
+      gap: 0.75rem;
+      grid-area: state;
+      min-inline-size: 0;
     }
 
     .status {
-      grid-area: status;
-    }
-
-    .status > div {
-      column-gap: 0.75rem;
-      display: flex;
-      flex-wrap: wrap;
+      flex: none;
     }
 
     .since {
-      align-self: center;
+      padding: 0;
+    }
+  }
+
+  /* Windows takes away every background here, and with it what makes this row stand out. Its own colors for what is chosen stay. */
+  @media (forced-colors: active) {
+    .row {
+      border-inline-start-color: Canvas;
     }
 
-    .who {
-      grid-area: who;
-      padding-inline-start: calc((var(--depth) - 1) * 0.75rem);
+    .waiting {
+      --alarm: Highlight;
+      --on-alarm: HighlightText;
+
+      forced-color-adjust: none;
     }
 
-    .project {
-      grid-area: project;
-    }
-
-    .model {
-      grid-area: model;
-    }
-
-    .open {
-      grid-area: open;
+    .working,
+    .unknown {
+      border-inline-start-color: CanvasText;
     }
   }
 </style>

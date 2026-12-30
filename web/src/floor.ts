@@ -1,5 +1,13 @@
 // What the page knows of the floor, and how one event changes it.
-import type { Agent, AgentId, Event, Site, SiteId } from "./api/types.ts";
+import type {
+  Agent,
+  AgentId,
+  Event,
+  Site,
+  SiteId,
+  Status,
+  WaitingFor,
+} from "./api/types.ts";
 
 /**
  * Both maps are in the order of the page. An entry keeps its place for as long as it is there, whatever changes about it, and a new one comes
@@ -37,20 +45,45 @@ function placed<Entry extends { readonly id: string }>(
   return all;
 }
 
+const statuses: readonly Status[] = [
+  "working",
+  "waiting",
+  "idle",
+  "ended",
+  "unknown",
+];
+const needs: readonly WaitingFor[] = ["permission", "answer", "other"];
+
+/**
+ * An agent in words that this page knows. A page that stays open while OpsFloor is updated can get new ones. A new status is unknown to it, and
+ * an agent that waits for something new still waits.
+ */
+function understood(agent: Agent): Agent {
+  return {
+    ...agent,
+    status: statuses.find((one) => one === agent.status) ?? "unknown",
+    waiting_for:
+      agent.waiting_for === null
+        ? null
+        : (needs.find((one) => one === agent.waiting_for) ?? "other"),
+  };
+}
+
 /** The floor after an event. The one from before stays as it was. */
 export function after(floor: Floor, event: Event): Floor {
   switch (event.type) {
     case "snapshot": {
       return {
-        agents: placed(floor.agents, event.agents, ({ project, title }) => [
-          project ?? "",
-          title ?? "",
-        ]),
+        agents: placed(
+          floor.agents,
+          event.agents.map((agent) => understood(agent)),
+          ({ project, title }) => [project ?? "", title ?? ""],
+        ),
         sites: placed(floor.sites, event.sites, ({ name }) => [name]),
       };
     }
     case "agent": {
-      const { agent } = event;
+      const agent = understood(event.agent);
       return { ...floor, agents: new Map(floor.agents).set(agent.id, agent) };
     }
     case "agent_left": {

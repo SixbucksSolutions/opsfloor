@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { agent } from "../tests/made-up.ts";
 import {
-  countWords,
+  countsOf,
   dayOf,
   modelWords,
   safeLink,
@@ -52,7 +52,11 @@ describe("What the page says", () => {
     const agents = (["idle", "waiting", "ended", "idle"] as const).map(
       (status, place) => agent(String(place), { status }),
     );
-    expect(countWords(agents)).toBe("1 waiting, 2 idle, 1 ended");
+    expect(countsOf(agents)).toStrictEqual([
+      { status: "waiting", count: 1 },
+      { status: "idle", count: 2 },
+      { status: "ended", count: 1 },
+    ]);
   });
 
   it("Names a model with its effort, and never guesses one", () => {

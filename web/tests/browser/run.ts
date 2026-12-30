@@ -16,7 +16,7 @@ function whyNot(error: unknown): string {
   const missing = /error while loading shared libraries: .*/u.exec(text)?.[0];
   return missing === undefined
     ? text
-    : `${missing}\nThis installs what it needs: web/tests/browser/install-libraries.sh`;
+    : `${missing}\nThis installs what it needs: web/tests/browser/install-libraries.sh --install`;
 }
 
 /** Gives what is in the way of a browser, or nothing. */

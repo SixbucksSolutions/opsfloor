@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Installs what the browser of the page's tests needs from Ubuntu. It asks for sudo, so nothing runs it by itself. When everything is
-# there, it does nothing, and it is safe to run again.
+# Installs what the browser of the page's tests needs from Ubuntu. Nothing runs it by itself. When everything is there, it does nothing,
+# and it is safe to run again.
 #
-#     install-libraries.sh                  Installs what is missing
+#     install-libraries.sh --install        Installs what is missing, with sudo
 #     install-libraries.sh --simulate       Says what it would install, without sudo
 #     install-libraries.sh --into <folder>  Unpacks everything into that folder, without sudo and with no change to the computer.
 #                                           Then set OPSFLOOR_BROWSER_LIBRARIES to it when you run the tests
@@ -68,21 +68,48 @@ END
 	printf 'Unpacked %s packages. Run the tests with OPSFLOOR_BROWSER_LIBRARIES=%s\n' "${#all[@]}" "${folder}"
 }
 
-if [[ "${1:-}" == --into ]]; then
-	unpack_into "${2:?Name a folder}"
-	exit
-fi
+explain() {
+	cat <<END
+Installs what the browser of the page's tests needs from Ubuntu.
+  --install        Installs what is missing, with sudo
+  --simulate       Says what it would install, without sudo
+  --into <folder>  Unpacks everything into that folder, without sudo
+END
+}
 
-missing=()
-for package in "${packages[@]}"; do
-	# shellcheck disable=SC2310 # It answers a question, and "no" is no failure.
-	is_installed "${package}" || missing+=("${package}")
-done
-if ((${#missing[@]} == 0)); then
-	echo "Every package is there."
-elif [[ "${1:-}" == --simulate ]]; then
-	apt-get install --simulate --no-install-recommends "${missing[@]}"
-else
+find_missing() {
+	local package
+	missing=()
+	for package in "${packages[@]}"; do
+		# shellcheck disable=SC2310 # It answers a question, and "no" is no failure.
+		is_installed "${package}" || missing+=("${package}")
+	done
+	if ((${#missing[@]} == 0)); then
+		echo "Every package is there."
+		exit
+	fi
+}
+
+# Every word is looked at before anything runs, so that a mistyped one never installs.
+case "$#:${1:-}" in
+0:)
+	explain
+	;;
+1:--install)
+	find_missing
 	sudo apt-get update
 	sudo apt-get install --yes --no-install-recommends "${missing[@]}"
-fi
+	;;
+1:--simulate)
+	find_missing
+	apt-get install --simulate --no-install-recommends "${missing[@]}"
+	;;
+2:--into)
+	unpack_into "${2:?Name a folder}"
+	;;
+*)
+	echo "This is no way to call it: $*" >&2
+	explain >&2
+	exit 2
+	;;
+esac

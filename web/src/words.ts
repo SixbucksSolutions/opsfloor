@@ -27,7 +27,7 @@ export function statusWords(
   return isOld ? old : now;
 }
 
-const statuses: readonly Status[] = [
+const order: readonly Status[] = [
   "waiting",
   "working",
   "idle",
@@ -35,15 +35,14 @@ const statuses: readonly Status[] = [
   "ended",
 ];
 
-/** How many agents do what, such as `1 waiting, 2 idle`. */
-export function countWords(agents: Iterable<Agent>): string {
+/** How many agents do what, those that wait first. A status that no agent has is left out. */
+export function countsOf(
+  agents: Iterable<Agent>,
+): { readonly status: Status; readonly count: number }[] {
   const groups = Map.groupBy(agents, ({ status }) => status);
-  return statuses
-    .flatMap((status) => {
-      const count = groups.get(status)?.length ?? 0;
-      return count === 0 ? [] : [`${count} ${status}`];
-    })
-    .join(", ");
+  return order
+    .map((status) => ({ status, count: groups.get(status)?.length ?? 0 }))
+    .filter(({ count }) => count > 0);
 }
 
 export function modelWords({

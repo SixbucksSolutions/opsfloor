@@ -27,7 +27,7 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
   failure.
 
 - **On Ubuntu it needs libraries that a server does not have.** [`tests/browser/install-libraries.sh`](tests/browser/install-libraries.sh)
-  installs them, and asks for sudo.
+  `--install` installs them, and asks for sudo. Without a word it only explains itself.
 
 - **Without sudo,** it can unpack them into a folder of their own, and only the browser of the tests gets them:
 
@@ -42,5 +42,8 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
 ## What holds for every change
 
 - **Text from an agent MUST go into the page as `{text}`,** and a link only through `safeLink`.
-- **A row MUST NOT move because of news about another one.** So a new agent comes last among its siblings, and each status takes the same room.
+- **A row MUST NOT move because of news about another one, at any width.** So a new agent comes last among its siblings, every line of a row
+  has a fixed height and is there when it is empty, and a long text is cut. The whole text is in the tooltip.
+- **The page MUST NOT say "Live" when it could not draw what it was told.** A mistake while drawing takes away the whole page and says so.
+- **A value that the page does not know,** from a newer OpsFloor, is made into one that it knows in `src/floor.ts`.
 - **What the page does not know MUST NOT look calm:** an unknown status, a machine that does not report, or a lost connection.
