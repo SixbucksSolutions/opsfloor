@@ -246,6 +246,11 @@ small, and its README says that parts of its Windows support are untested. Read,
   `%LOCALAPPDATA%\localswim-v2` names a folder with the credentials, which only Terry's Windows user can decrypt. Each cold start makes new ones. There is
   no token that only reads.
 - **A card in localswim has no address of its own, as far as we found on 2026-12-30.** `/board/` and an ID opens its board.
+- **How localswim's API answers, tried on 2026-12-30 by reading, while `#0059` was built:**
+  - Each change of a board gives it a new revision, and each revision has at least one entry in the board's activity. There was no gap in more than 30,000 revisions.
+  - `activities` needs both `from` and `to`, and `to` MAY be in the future. The view `monitor` names the cards. Only `full` names the comment and the lanes.
+  - A cursor is refused with 400 as soon as the board has changed, so a reader of many pages starts again.
+  - `boards/<id>?view=lanes` leaves archived cards out. A closed board answers 503, and a wrong token 401.
 - **agentspace** plans one page of hosts, holders and costs as its own `#0645`. OpsFloor SHOULD NOT build that twice.
 - **agentspace's `agentspace-agents` is no live list, read:** it divides the tool calls of a recording among its agents, afterwards.
 - **An SSH connection to an agentspace host can cost money, read:** it starts a stopped host while a lease is live, and it can count as a sign
