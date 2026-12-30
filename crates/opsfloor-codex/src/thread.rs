@@ -8,12 +8,17 @@ use opsfloor_core::{
 
 use crate::{agent, link};
 
-/// How many of its last turns a [`Thread`] holds at least, when it had so many.
+/// How many of its last turns a [`Thread`] holds. A reviewer's holds all of them.
 pub const LAST_TURNS: usize = 16;
 
 /// How long after the hook's note a turn of the reviewer can begin and still be about that prompt. It came 0.01 to 0.02 seconds after the note
 /// (`#0084`, tried on 2026-12-30). Whoever asks [`Thread::reviewed`] MUST wait this long after the note before a `false` counts.
 pub const REVIEW_BEGINS_WITHIN: SignedDuration = SignedDuration::from_secs(1);
+
+/// How long after a turn's first line the hook's note can come. In five turns of a chat it came 0.01 to 0.16 seconds after it, and 2.36 seconds
+/// for the first one, and never before it (tried on 2026-12-30 with Codex 0.180.0 on Linux). Whoever asks [`Thread::misses_prompts`] SHOULD wait
+/// this long after the beginning of a turn before a `true` counts.
+pub const HOOK_SPEAKS_WITHIN: SignedDuration = SignedDuration::from_secs(5);
 
 /// What sort of thread it is. The first line of its file says it. A subagent's file can go on with a copy of its parent's lines, a first line of
 /// the parent among them, and nothing of that copy counts.
@@ -87,7 +92,11 @@ pub struct Thread {
     ///
     /// Who answers otherwise is not in here: `approvals_reviewer` in the file can be wrong. [`Thread::reviewed`] tells it.
     pub answers_itself: bool,
-    /// Its last turns, the oldest first: at least [`LAST_TURNS`], and always the last one that a person started, however old that is.
+    /// Its last turns, the oldest first. [`Thread::begin_turn`] and [`Thread::end_turn`] MUST be what fills it, since they know which ones to keep:
+    ///
+    /// - Of a reviewer all of them. A command that it allowed can run on while it answers many others, and the turn in which it allowed that one
+    ///   is what says that nobody is needed.
+    /// - Of any other thread the last [`LAST_TURNS`], and the last one that a person started, however old that is.
     pub turns: Vec<Turn>,
     /// Every question that is still open, the oldest first. A thread can be idle with one, since newer models ask and end their turn. Which line
     /// ends a question is the reader's to know, and it then takes the question out.
@@ -111,6 +120,74 @@ impl Thread {
             turns: Vec::new(),
             questions: Vec::new(),
         }
+    }
+
+    /// A turn began. One before it that has no end on file is over by that.
+    pub fn begin_turn(&mut self, id: String, began_at: Timestamp, started_by_a_person: bool) {
+        self.end_open_turn(began_at);
+        self.turns.push(Turn {
+            id,
+            began_at,
+            ended_at: None,
+            started_by_a_person,
+        });
+        if matches!(self.sort, Sort::Reviewer { .. }) {
+            return;
+        }
+        let of_a_person = self.turns.iter().rposition(|turn| turn.started_by_a_person);
+        let dropped = self.turns.len().saturating_sub(LAST_TURNS);
+        let mut places = 0..;
+        self.turns.retain(|_| {
+            let place = places.next();
+            place >= Some(dropped) || place == of_a_person
+        });
+    }
+
+    /// The turn with this ID ended, or was broken off. One that is over already stays as it is.
+    pub fn end_turn(&mut self, id: &str, ended_at: Timestamp) {
+        if self.open_turn().is_some_and(|turn| turn.id == id) {
+            self.end_open_turn(ended_at);
+        }
+    }
+
+    /// Every turn that began before this moment is over, since the thread was opened again after it. [`Opening`](crate::opening::Opening) says
+    /// which moment that is.
+    ///
+    /// With the turn its prompts are over too: [`Thread::can_wait_for`] says so. A question is not, since it may outlive a new start. For a
+    /// reviewer's thread, the moment of the thread that it answers counts as well as its own.
+    pub fn end_turns_from_before(&mut self, moment: Timestamp) {
+        if self.open_turn().is_some_and(|turn| turn.began_at < moment) {
+            self.end_open_turn(moment);
+        }
+    }
+
+    fn end_open_turn(&mut self, ended_at: Timestamp) {
+        if let Some(turn) = self.turns.last_mut() {
+            turn.ended_at.get_or_insert(ended_at);
+        }
+    }
+
+    /// Whether this thread can still wait for the permission that it asked for at this moment: it is in the turn in which it asked, and does not
+    /// answer by itself. Then [`Reader::is_over`](crate::read::Reader::is_over) and [`Thread::reviewed`] decide.
+    #[must_use]
+    pub fn can_wait_for(&self, asked_at: Timestamp) -> bool {
+        !self.answers_itself
+            && self
+                .open_turn()
+                .is_some_and(|turn| turn.began_at <= asked_at)
+    }
+
+    /// Whether nobody would notice a prompt in this chat, since the hook does not run in it. `noted` is when the hook noted the start of a turn of
+    /// this chat, any turn.
+    ///
+    /// The last turn that a person started decides, and any note since its beginning will do. A person who writes into a later turn, which a
+    /// subagent's answer began, makes a new note, and the hook then deletes the older one.
+    #[must_use]
+    pub fn misses_prompts(&self, noted: impl IntoIterator<Item = Timestamp>) -> bool {
+        !self.answers_itself
+            && self
+                .last_turn_of_a_person()
+                .is_some_and(|turn| !noted.into_iter().any(|noted_at| noted_at >= turn.began_at))
     }
 
     /// The turn that it is in. `None` when its last one has ended, or it had none yet.
@@ -324,6 +401,108 @@ mod tests {
             ..chat()
         };
         assert!(!chat.reviewed("lead", at(0)), "It is no reviewer");
+    }
+
+    #[test]
+    fn a_killed_chat_that_is_opened_again_is_idle_and_its_prompt_is_gone() {
+        let broken_off = Thread {
+            turns: vec![turn(0, Some(9)), turn(1000, None)],
+            ..chat()
+        };
+        assert!(broken_off.can_wait_for(at(2000)));
+
+        let mut again = broken_off.clone();
+        again.end_turns_from_before(at(60_000));
+        assert_eq!(again.facts(None).unwrap().state, Some(State::Idle));
+        assert!(!again.can_wait_for(at(2000)));
+
+        // Its next turn is a new one, and what was asked before it stays gone.
+        again.begin_turn("next".to_owned(), at(70_000), true);
+        again.end_turns_from_before(at(60_000));
+        assert_eq!(again.facts(None).unwrap().state, Some(State::Working));
+        assert!(!again.can_wait_for(at(2000)));
+        assert!(again.can_wait_for(at(70_001)));
+
+        // A turn that began after the thread was opened goes on.
+        let mut same = broken_off.clone();
+        same.end_turns_from_before(at(1000));
+        assert_eq!(same, broken_off);
+
+        let mut asks = Thread {
+            questions: vec![question()],
+            ..broken_off
+        };
+        asks.end_turns_from_before(at(60_000));
+        let waits = State::Waiting(Some(WaitingFor::Answer));
+        assert_eq!(asks.facts(None).unwrap().state, Some(waits));
+    }
+
+    #[test]
+    fn a_turn_of_the_reviewer_from_before_a_new_start_answers_no_prompt() {
+        let mut old = reviewer(vec![turn(0, None)]);
+        assert!(old.reviewed("lead", at(90_000)));
+        old.end_turns_from_before(at(60_000));
+        assert!(!old.reviewed("lead", at(90_000)));
+    }
+
+    #[test]
+    fn a_reviewer_keeps_every_turn_and_others_the_last_ones() {
+        let filled = |mut thread: Thread, turns: i64| {
+            for number in 0..turns {
+                let began = number * 1000;
+                let id = format!("turn-{began}");
+                // The very first one alone is a person's.
+                thread.begin_turn(id.clone(), at(began), number == 0);
+                thread.end_turn(&id, at(began + 100));
+            }
+            thread
+        };
+        let busy = filled(reviewer(vec![]), 40);
+        assert_eq!(busy.turns.len(), 40);
+        assert!(
+            busy.reviewed("lead", at(50)),
+            "A command from then still runs"
+        );
+
+        let chat = filled(chat(), 40);
+        assert_eq!(chat.turns.len(), LAST_TURNS + 1);
+        assert_eq!(chat.last_turn_of_a_person().unwrap().began_at, at(0));
+        assert_eq!(chat.turns[1].began_at, at(24_000));
+        assert_eq!(chat.turns.last().unwrap().began_at, at(39_000));
+        assert_eq!(filled(self::chat(), 16).turns.len(), LAST_TURNS);
+    }
+
+    #[test]
+    fn a_turn_ends_once_and_at_the_latest_with_the_next_one() {
+        let mut thread = chat();
+        thread.begin_turn("first".to_owned(), at(0), true);
+        thread.end_turn("another", at(5));
+        assert_eq!(thread.open_turn().unwrap().id, "first");
+        thread.begin_turn("second".to_owned(), at(10), false);
+        assert_eq!(thread.turns[0].ended_at, Some(at(10)));
+        thread.end_turn("second", at(20));
+        thread.end_turn("second", at(30));
+        thread.end_turns_from_before(at(40));
+        assert_eq!(thread.turns[1].ended_at, Some(at(20)));
+    }
+
+    #[test]
+    fn any_note_since_the_last_turn_of_a_person_says_that_the_hook_runs() {
+        let mut thread = chat();
+        assert!(!thread.misses_prompts([]), "Nothing is known yet");
+        thread.begin_turn("person".to_owned(), at(1000), true);
+        assert!(thread.misses_prompts([]));
+        assert!(thread.misses_prompts([at(900)]), "That was an earlier turn");
+        assert!(!thread.misses_prompts([at(1000)]));
+
+        // A subagent's answer begins a turn, and a person writes into it. The note of the turn before is deleted then.
+        thread.begin_turn("answer".to_owned(), at(5000), false);
+        assert!(!thread.misses_prompts([at(1008)]));
+        assert!(!thread.misses_prompts([at(7000)]));
+
+        thread.answers_itself = true;
+        assert!(!thread.misses_prompts([]));
+        assert!(!thread.can_wait_for(at(6000)));
     }
 
     #[test]

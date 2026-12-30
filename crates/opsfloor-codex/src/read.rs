@@ -37,6 +37,8 @@ pub trait Reader: Send {
 
     /// Whether this prompt is over, by the lines read so far: it was answered, or its turn has ended.
     ///
+    /// It knows the lines alone. That a thread was opened again is not among them: ask [`Thread::can_wait_for`] first.
+    ///
     /// While nothing says so, it is `false`. An allowed command may be on file only when it has ended, so a prompt can look open for longer
     /// than it was. It says nothing about who answers: [`Thread::reviewed`] does, for the reviewer's thread. It MUST NOT say `true` because another command has ended that ran beside the one that Codex asks for.
     fn is_over(&self, prompt: &Prompt) -> bool;
@@ -79,10 +81,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::{
-        agent,
-        thread::{Sort, Turn},
-    };
+    use crate::{agent, thread::Sort};
 
     /// Gives the threads that a test names, one at each time, and knows of no answer.
     struct MadeUp(VecDeque<Thread>);
@@ -100,13 +99,7 @@ mod tests {
     /// What `opsfloor-codex-threads` does with a reader, in short: a subagent of a made-up chat asks, and the light says who and where.
     #[test]
     fn a_source_needs_nothing_but_a_reader_that_is_made_up() {
-        let turns = vec![Turn {
-            id: "turn".to_owned(),
-            began_at: Timestamp::UNIX_EPOCH,
-            ended_at: None,
-            started_by_a_person: true,
-        }];
-        let open: Open = Box::new(move |file| {
+        let open: Open = Box::new(|file| {
             let id = file.file_stem().unwrap().to_str().unwrap();
             let sort = if id == "lead" {
                 Sort::Chat
@@ -116,10 +109,8 @@ mod tests {
                     parent: "lead".to_owned(),
                 }
             };
-            let thread = Thread {
-                turns: turns.clone(),
-                ..Thread::new(id.to_owned(), sort)
-            };
+            let mut thread = Thread::new(id.to_owned(), sort);
+            thread.begin_turn("turn".to_owned(), Timestamp::UNIX_EPOCH, true);
             Box::new(MadeUp([thread].into()))
         });
         let prompt = Prompt {

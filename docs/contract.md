@@ -113,7 +113,7 @@ What Codex writes, and how we know it, is in [existing-tools.md](existing-tools.
 |---|---|
 | **Its name in OpsFloor** | `opsfloor_codex::agent`: the lab `openai` and the thread's ID. That is enough for a subagent too |
 | **`session`, `parent`** | `session_id` in the first line is the thread at the top, for a subagent of a subagent too, and `parent_thread_id` is the one that started it. A subagent's file can go on with a copy of its parent's lines, a first line of the parent too, and nothing of that copy counts |
-| **`status`** | `working` while its last turn has no end on file, and `idle` otherwise. `waiting` for an answer while a question is open, **also when its turn is over:** newer models ask and end their turn (tried by `#0081`) |
+| **`status`** | `working` while its last turn has no end on file and [the thread was not opened again since](#a-thread-that-was-opened-again), and `idle` otherwise. `waiting` for an answer while a question is open, **also when its turn is over:** newer models ask and end their turn (tried by `#0081`) |
 | **`title`** | The name that somebody gave the thread. Without one, what Codex takes for its title: the first line of its first message, cut to a row, and for a subagent the name of its task |
 | **`speed`** | `service_tier`: `default` is `standard`, `priority` is `fast`, `ultrafast` is that. Often there is none, and then it is `null` |
 | **`project`** | The folder, by `opsfloor_core::project::of_folder`, as for Claude's agents |
@@ -125,15 +125,38 @@ What Codex writes, and how we know it, is in [existing-tools.md](existing-tools.
 - **A name is not in the thread's file.** It is in `session_index.jsonl` in Codex's folder, where the last line about a thread counts (tried on 2026-12-30 with 0.180.0 on Linux). `opsfloor_codex::names` reads that text, and `opsfloor-codex-threads` MUST watch that file too.
 - **A missing `~/.codex` is a computer without Codex.** The source then reports an empty `Snapshot` and its heartbeats, and MUST NOT make the light stale. One that is there and cannot be read is silence.
 
+### A thread that was opened again
+
+Codex writes nothing when it opens a thread. So a chat that was killed in a turn, and is open again, has a turn without an end on file until its next message (tried by `#0081` on
+2026-12-30). It MUST NOT show as `working`, nor call for a prompt that is gone.
+
+**The rule: a turn that began before the thread was last opened is over, and so are its open calls and its prompts.** `opsfloor_codex::opening::Opening` finds the moment, and
+`Thread::end_turns_from_before` ends the turns. `#0007` MUST ask both after each read, since a reader knows the lines alone. The first of these that is known counts:
+
+| `#0007` knows | A turn is over when it began before |
+|---|---|
+| **When the thread closed** | That moment. Every turn on file by then is over |
+| **When it was opened,** and not that it closed | 1 second before the report of that. A new chat's first turn begins about 0.02 seconds after its lock, and the report comes 0.1 seconds later |
+| **When the program began that holds the lock,** since OpsFloor itself started later | That moment |
+
+- **When another program takes a thread over, both reports come at once,** and its first turn can have begun just before them. So the moment is never later than 1 second before the report of
+  the opening.
+- **It holds for a reviewer's thread too,** by its own moment and by that of the thread that it answers: a review from before the chat was opened again answers no prompt.
+- **An open question is not ended by this.** Whether it outlives a new start waits for `#0081`.
+- **`Thread::can_wait_for` says whether a noted prompt can still wait:** only when the thread is in a turn that began before it.
+- **Known gaps, both only when OpsFloor started later than the program that holds the lock.** On Windows nobody says which program that is, so a turn that was broken off looks open until the
+  chat's next message. And so it does on every system when that program was running already before the turn began, such as an app that opened the chat again after another program was killed.
+
 ### Who fills what
 
 | Part | Fills it | Uses it |
 |---|---|---|
-| `Thread`, `Thread::facts`, `names` | Done, `#0082` | `#0085`, `#0007` |
+| `Thread` with its rules, `Opening`, `names` | Done, `#0082` | `#0085`, `#0007` |
 | `read::open`, which gives a `Reader` for a file | `#0085` | `#0007` |
 | `opsfloor-codex-threads` | `#0007` | The program, `#0089` |
 
 - **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone, and so is which line ends a question.
+- **`#0085` MUST fill the turns with `Thread::begin_turn` and `Thread::end_turn`.** They know which turns to keep.
 - **`#0007` MUST take what opens a reader as a value, `read::Open`.** Its tests then give it made-up threads, and it needs nothing of `#0085`. Until `#0085` is merged, `read::open` gives a reader that says that it cannot read.
 - **A `Reader` waits for the disk,** and a long thread can have 100 MB. So it MUST run where waiting is allowed, and MUST NOT hold up the heartbeat.
 
@@ -144,7 +167,7 @@ The floor needs two things of `opsfloor-codex-live` and `opsfloor-codex-hook`, w
 - **Of the first:** which threads a running program has open, each change of that, and whether it can see it at all.
 - **Of the second, for each prompt and each turn's start:** the thread that waits, a subagent's own when it is one, and the moment. The turn's ID is in what Codex gives the hook (tried on 2026-12-30), and SHOULD be noted: it settles which turn a note belongs to.
 
-A noted prompt that is still open (`is_over` is `false`) is Terry's, unless Codex's reviewer answers it. `Thread::reviewed` holds that rule, as `#0084` tried it on 2026-12-30:
+A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `false`) is Terry's, unless Codex's reviewer answers it. `Thread::reviewed` holds that rule, as `#0084` tried it on 2026-12-30:
 
 | Codex's reviewer for that very thread | The agent is |
 |---|---|
@@ -153,7 +176,8 @@ A noted prompt that is still open (`is_over` is `false`) is Terry's, unless Code
 
 - **The reviewer has a thread and a file of its own,** with the source `guardian` and the waiting thread as its parent. That is the subagent's own thread when a subagent asks. So the source MUST read those threads too, and MUST NOT report them.
 - **A source SHOULD wait that second before it reports a call,** so that the light does not flicker at each prompt that the reviewer answers.
-- **It SHOULD settle that once for each note, and keep the answer,** since a `Thread` holds only its last turns.
+- **A reviewer's `Thread` holds all of its turns,** and any other one the last 16 and the last one of a person. An allowed command can run on while the reviewer answers many others, and it MUST
+  NOT become a call by that.
 - **`approvals_reviewer` in the file MUST NOT be used.** After a switch it was wrong in both directions.
 - **`codex exec` answers by itself** (`answers_itself`), so such a thread never waits for permission.
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
@@ -164,11 +188,14 @@ A noted prompt that is still open (`is_over` is `false`) is Terry's, unless Code
 
 A source sets `prompts_unseen` on an agent when it knows that a prompt of it would not be noticed. For Codex:
 
-- **A chat is judged by the last turn that a person's message started** (`Thread::last_turn_of_a_person`): when the hook has noted no start of that one, it is not set up, not trusted or off. The hook does not run at the start of a turn that a subagent's answer began (tried by `#0084`).
+- **A chat is judged by the last turn that a person's message started** (`Thread::last_turn_of_a_person`): when the hook has noted no turn of that chat at or after the beginning of that one, it is not set up, not trusted or off. `Thread::misses_prompts` holds the rule. The hook does not run at the start of a turn that a subagent's answer began (tried by `#0084`).
+- **Any note of a turn of that chat since then will do, and not only that turn's own.** A person who writes into a turn that a subagent's answer began makes a new note, and the hook then deletes
+  the older one.
 - **It is `true` while the chat is in a turn,** of a person or not. An idle one cannot ask.
 - **A subagent is judged by its chat,** and it is `true` while the subagent itself is in a turn.
 - **It is `false` for a thread that answers its prompts by itself.**
-- **The hook and the file do not come at the same moment,** in either order. The source SHOULD wait about 2 seconds after a turn's start before it says `true`, so that the light does not flicker at each turn.
+- **The note comes after the turn's first line in the file.** In a chat of five turns it came 2.36 seconds after it for the first turn and 0.01 to 0.16 seconds for the others, and never before it
+  (tried on 2026-12-30 with 0.180.0 on Linux). So the source SHOULD wait 5 seconds after a turn's beginning (`HOOK_SPEAKS_WITHIN`) before it says `true`, or the light flickers.
 
 ## Cards, calls and the light
 
@@ -226,6 +253,7 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
 - **`gaps`: a source is silent.** Each gap says whether the agents or the cards are missing, on which machine or in which service, and when it last reported.
 - **`unclear`: an agent is `unknown` although its source reports,** such as a session whose file cannot be read. It may wait, and nobody would know. The agents of a silent source are not in here,
   since the gap stands for them.
+
 **`prompts_unseen` changes none of this.** It names each agent that OpsFloor sees and whose prompts it would not notice, by what a source says of it.
 - **The state stays as it is,** `calm` too, by Terry's decision of 2026-12-30 ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). So the page MUST say in words which agents these are, where nobody has to click or point to read it.
 - **An agent is in one of the lists at most.** One that is `unknown` is in `unclear`, one of a silent source is in neither, and one that has ended is in none.
