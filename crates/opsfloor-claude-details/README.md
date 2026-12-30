@@ -22,7 +22,7 @@ projects only with `--show-texts`.
   - **Which programs still run.** `opsfloor-claude-sessions` waits for the end of each program and says so at once, and the floor drops the subagents with
     their session. So this look only catches what is left, and is an exemption for that reason.
   - **Which project each folder belongs to.** Somebody can make a repository of it.
-  - **Where a chat's file is,** while a session has none yet.
+  - **Where a chat's file is,** while a session has none yet, or while that of an earlier self of a session is not there.
   - **A file that could not be read.** It is tried again after 50 ms, and then after twice as long each time, up to these 10 seconds.
 - **A session stands under the one that started it, as that one is now.** The chat's file names it in a line `derived-from`
   ([what we know of it](../opsfloor-recordings/README.md#who-started-a-chat)).
@@ -84,3 +84,8 @@ Measured on 2026-12-29 on the development host, a Linux machine with arm64, with
 
 The memory is that of the whole example program, and it is the same with no chat at all: about 2 MiB for each of its threads, of which it starts
 one for each core of this machine.
+
+**Who started a session, measured on 2026-12-30** on the same machine, with its real chats:
+
+- **A new session was reported with its starter** 0.08 s after the start of its program, which was 0.01 s after the line came into the file. Twice, with `claude -p`.
+- **The first look took 0.05 s,** at six sessions. One had been cleared twice, and the file of its first self has 20 MB.
