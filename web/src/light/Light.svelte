@@ -97,6 +97,25 @@
       untrack(leaveRoom);
     }
   });
+  let whole: HTMLElement | undefined = $state();
+  /** The same for all of the light. It scrolls only where a window is so low that a call and the words below it do not both fit. */
+  let isMoved = $state(false);
+  function holdWhole(): void {
+    if (whole !== undefined && rest !== undefined) {
+      const { scrollTop, clientHeight } = whole;
+      isMoved = scrollTop > 0;
+      rest.style.minBlockSize = isMoved
+        ? `${scrollTop + clientHeight - rest.offsetTop}px`
+        : "";
+    }
+  }
+  /** Lets go of that, so that all of the sign is in view again once it fits. */
+  function fitWhole(): void {
+    if (rest !== undefined) {
+      rest.style.minBlockSize = "";
+      holdWhole();
+    }
+  }
   /** Scrolls back to where something is, when the list has become shorter. */
   function fitScroll(): void {
     const inside = list?.firstElementChild;
@@ -123,9 +142,12 @@
     if (!isTouched) {
       fitScroll();
     }
+    if (whole?.matches(":hover") !== true) {
+      fitWhole();
+    }
   }
   $effect(() =>
-    hasOver || isHeld
+    hasOver || isHeld || isMoved
       ? whenAlone(() => {
           void closeUp();
         })
@@ -196,7 +218,13 @@
   });
 </script>
 
-<section class={shown} aria-labelledby="light" data-light={shown}>
+<section
+  class={shown}
+  aria-labelledby="light"
+  data-light={shown}
+  bind:this={whole}
+  onscroll={holdWhole}
+>
   <div class="sign">
     {#if shown === "on"}
       <!-- The sentence beside it says the same. As a drawing it is as wide with any font, so that the words always have their room. -->
@@ -319,6 +347,10 @@
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
+    /* For a window so low, or words so long, that not all of it fits. Nothing then lies over the tree. */
+    /* Otherwise the browser keeps what is below the calls in its place, and moves "Answer" for that. */
+    overflow-anchor: none;
+    overflow-y: auto;
     /* So that the flash and the words for a screen reader stay in it. */
     position: relative;
   }
@@ -451,9 +483,11 @@
     min-block-size: 0;
     min-inline-size: 0;
     overflow-y: auto;
+    /* A scrollbar would move "Answer" aside when it comes. */
+    scrollbar-gutter: stable;
   }
 
-  /* Calls come first: in the lowest window too, one has room. */
+  /* Calls come first, so one always has room. */
   .calls {
     min-block-size: 9.875rem;
   }
@@ -582,6 +616,15 @@
       max-block-size: inherit;
     }
 
+    /* Or all the room that there is below the sign. In a window lower than that, the sign leads to the call. `App.svelte` has the same sum. */
+    .calls {
+      min-block-size: clamp(
+        0rem,
+        100dvh - var(--header) - 1rem - var(--sign),
+        9.875rem
+      );
+    }
+
     h2 {
       font-size: 1.75rem;
       line-height: 2rem;
@@ -595,6 +638,13 @@
     .calm .mark {
       block-size: 4rem;
       inline-size: 4rem;
+    }
+  }
+
+  /* The light may have to scroll here. The room for its scrollbar is always kept, or "Answer" would move aside for it. */
+  @media (width >= 75rem) and (height < 35rem) {
+    section {
+      scrollbar-gutter: stable;
     }
   }
 

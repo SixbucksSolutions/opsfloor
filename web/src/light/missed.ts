@@ -10,6 +10,8 @@ export interface Missed {
   readonly id: AgentId;
   /** What it is called. It is text from an agent. */
   readonly name: string;
+  /** Its project, where another one has the same name. That is text from an agent too. */
+  readonly project: string | undefined;
   /** What its subagents are called whose prompts would not be noticed either. A person answers those in the chat too. */
   readonly helpers: readonly string[];
   /** As the API has it, or nothing when the agent has just left. */
@@ -27,14 +29,24 @@ export function missedIn({
   };
   const chats = Map.groupBy(light.prompts_unseen, chatOf);
   const known = [...agents.keys()].filter((id) => chats.has(id));
-  return [...new Set([...known, ...chats.keys()])].map((id) => ({
-    id,
-    name: nameOf(agents.get(id)),
-    helpers: (chats.get(id) ?? [])
-      .filter((one) => one !== id)
-      .map((one) => titleOf(agents.get(one))),
-    lab: agents.get(id)?.lab,
-  }));
+  const ids = [...new Set([...known, ...chats.keys()])];
+  const alike = Map.groupBy(ids, (id) => nameOf(agents.get(id)));
+  return ids.map((id) => {
+    const agent = agents.get(id);
+    const name = nameOf(agent);
+    // The name of one with no title has its project already.
+    const isShared =
+      (alike.get(name)?.length ?? 0) > 1 && (agent?.title ?? null) !== null;
+    return {
+      id,
+      name,
+      project: isShared ? (agent?.project ?? undefined) : undefined,
+      helpers: (chats.get(id) ?? [])
+        .filter((one) => one !== id)
+        .map((one) => titleOf(agents.get(one))),
+      lab: agent?.lab,
+    };
+  });
 }
 
 /** What a person can read to set up what tells OpsFloor of a lab's prompts. */
@@ -74,7 +86,7 @@ export function remediesFor(missed: readonly Missed[]): readonly Remedy[] {
     return guide === undefined || link === undefined
       ? {
           lab,
-          text: `OpsFloor's hook for ${name} does not run in ${labs.length === 1 ? "them" : "its chats"}.`,
+          text: `OpsFloor's hook for ${name} does not run there.`,
           guide: undefined,
         }
       : {
@@ -96,6 +108,10 @@ export function firstMissedWords(missed: readonly Missed[]): string {
   return `${missedWords(missed.length)}${names}.`;
 }
 
-/** How many of these get a row of their own where so many rows fit. The last row says how many more there are. */
+/** How many of these are in view at once where so many rows fit. When some are not, the last row is for how many there are below. */
 export const rowsFor = (chats: number, fitting: number): number =>
-  chats <= fitting ? chats : Math.max(fitting - 1, 0);
+  chats <= fitting ? chats : Math.max(fitting - 1, 1);
+
+/** What stands under those in view. */
+export const moreWords = (count: number): string =>
+  count > 0 ? `And ${count} more, scroll down` : "No more below";

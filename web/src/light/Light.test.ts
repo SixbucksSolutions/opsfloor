@@ -217,7 +217,7 @@ describe("The light", () => {
       const shown = draw(floorWith({ ...last, prompts_unseen: ["a"] }));
       expect(without.querySelector("[data-missed]")).toBeNull();
       expect(textOf(shown.querySelector("[data-missed]"))).toBe(
-        "OpsFloor would miss prompts in 1 chat OpsFloor's hook for Anthropic does not run in them. Lamp dev lead",
+        "OpsFloor would miss prompts in 1 chat OpsFloor's hook for Anthropic does not run there. Lamp dev lead",
       );
       expect(shown.dataset["light"]).toBe(last.state);
       expect(textOf(shown.querySelector("h2"))).toBe(headings[last.state]);
