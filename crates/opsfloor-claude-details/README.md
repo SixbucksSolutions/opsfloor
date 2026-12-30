@@ -28,7 +28,7 @@ projects only with `--show-texts`.
 
 ## What Claude Code writes, beyond the recordings
 
-[The recordings](../opsfloor-recordings/README.md) say most of it. This was **tried** on 2026-12-29 on Linux with Claude Code 2.1.358, in 20 throwaway
+[The recordings](../opsfloor-recordings/README.md) say most of it. This was **tried** on 2026-12-29 on Linux with Claude Code 2.1.358, in 26 throwaway
 chats.
 
 - **A subagent that is stopped or interrupted never gets `finished`.** The last line `user` in its own file is then a text that starts with
