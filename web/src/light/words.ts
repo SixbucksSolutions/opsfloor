@@ -1,5 +1,5 @@
 // What only the light says.
-import type { AgentId, Agent, Call, LightState } from "../api/types.ts";
+import type { Agent, AgentId, Call, LightState } from "../api/types.ts";
 import type { PageGap } from "../floor.ts";
 import { needWords } from "../words.ts";
 
@@ -7,23 +7,48 @@ import { needWords } from "../words.ts";
 export const headings: Readonly<Record<LightState, string>> = {
   on: "You are needed",
   calm: "Nobody needs you",
-  unknown: "Not known",
+  unknown: "Cannot tell",
 };
 
-/** One sentence more. A screen reader is told of it whenever it changes. */
+/** How many call, for the big number and the tab. */
+export function countWords(calls: number, seesAll: boolean): string {
+  return `${calls}${seesAll ? "" : "+"}`;
+}
+
+/** One sentence more. */
 export function summaryOf(
   state: LightState,
   calls: number,
   seesAll: boolean,
+  isOld: boolean,
 ): string {
+  if (isOld) {
+    const waited = calls === 1 ? "1 call waited" : `${calls} calls waited`;
+    return calls === 0
+      ? "The news stopped. Somebody may need you."
+      : `The news stopped. ${waited} for you then.`;
+  }
   if (state === "on") {
     const who =
       calls === 1 ? "1 call waits for you" : `${calls} calls wait for you`;
     return seesAll ? `${who}.` : `${who}, and there may be more.`;
   }
   return state === "calm"
-    ? "OpsFloor hears from everything that it watches."
-    : "Somebody may need you, and OpsFloor cannot tell.";
+    ? "OpsFloor sees everything that it watches."
+    : "Somebody may need you.";
+}
+
+/** What the browser's tab says. Its first letters are what a narrow tab still shows. */
+export function tabTitle(
+  state: LightState,
+  calls: number,
+  seesAll: boolean,
+): string {
+  const said =
+    state === "on"
+      ? `${countWords(calls, seesAll)} ${calls === 1 && seesAll ? "needs" : "need"} you`
+      : headings[state];
+  return `${said} | OpsFloor`;
 }
 
 /** What to call an agent. It is text from an agent, unless that one has no title or has just left. */
@@ -45,8 +70,8 @@ export function callerOf(
   return {
     name:
       agent === null && answer === null
-        ? "Agent not known, since nobody signed the card"
-        : "Agent not known, since it is not in the list",
+        ? "Agent not known, card not signed"
+        : "Agent not known, not in the list",
     isKnown: false,
   };
 }
@@ -64,6 +89,26 @@ export function whatOf(
     return what;
   }
   return need !== null || card === null ? needWords(need, isOld) : card.title;
+}
+
+/** What a screen reader hears of one new call. One that cannot be read MUST NOT take the light away, since its entry says so by itself. */
+function newsOf(call: Call, agents: ReadonlyMap<AgentId, Agent>): string {
+  try {
+    const { name, isKnown } = callerOf(call, agents);
+    return `${isKnown ? name : "An agent that is not known"} needs you: ${whatOf(call, false)}.`;
+  } catch {
+    return "A new call cannot be shown.";
+  }
+}
+
+/** What a screen reader hears of new calls. More than three at once would be a long speech. */
+export function callWords(
+  calls: readonly Call[],
+  agents: ReadonlyMap<AgentId, Agent>,
+): string {
+  return calls.length > 3
+    ? `${calls.length} new calls.`
+    : calls.map((call) => newsOf(call, agents)).join(" ");
 }
 
 /** What OpsFloor cannot see. The first is followed by the name of who does not report, and the second stands alone. */

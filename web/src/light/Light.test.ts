@@ -12,6 +12,7 @@ import type { Event, Light as SentLight } from "../api/types.ts";
 import { after, emptyFloor, type Floor } from "../floor.ts";
 import type { Link } from "../live.svelte.ts";
 import Light from "./Light.svelte";
+import { headings, tabTitle } from "./words.ts";
 
 const connected: Link = { state: "live", back: undefined };
 const lost: Link = { state: "lost", news: undefined, reason: undefined };
@@ -62,23 +63,84 @@ const listOf = (element: Element): string[] =>
   [...element.querySelectorAll("li")].map((one) => textOf(one));
 
 describe("The light", () => {
+  // Every row of the table in `crates/opsfloor-core/src/fake.rs`, in the middle of its time or right after it begins.
+  // Every row of the table in `crates/opsfloor-core/src/fake.rs`, right after it begins: the state, how many call, whether there may be more, and
+  // whether it says what OpsFloor cannot see.
   it.for([
-    [0.5, "unknown", "Not known", 0],
-    [1, "calm", "Nobody needs you", 0],
-    [6, "on", "You are needed", 3],
-    [54, "unknown", "Not known", 0],
-    [56, "on", "You are needed", 1],
-    [111, "unknown", "Not known", 0],
-    [113, "calm", "Nobody needs you", 0],
+    [0, "unknown", 0, false, true],
+    [0.7, "unknown", 0, false, true],
+    [1, "calm", 0, false, false],
+    [2, "on", 1, false, false],
+    [3, "on", 2, false, false],
+    [4, "on", 2, false, false],
+    [5, "on", 1, false, false],
+    [6, "on", 3, false, false],
+    [7, "on", 3, false, false],
+    [8, "on", 3, false, false],
+    [9, "calm", 0, false, false],
+    [10, "calm", 0, false, false],
+    [54, "unknown", 0, false, true],
+    [56, "on", 1, true, true],
+    [58, "unknown", 0, false, true],
+    [60, "calm", 0, false, false],
+    [103, "unknown", 0, false, true],
+    [105, "on", 1, true, true],
+    [107, "unknown", 0, false, true],
+    [109, "calm", 0, false, false],
+    [111, "unknown", 0, false, true],
+    [113, "calm", 0, false, false],
   ] as const)(
     "Shows the made-up story as it is after %s s: %s",
-    ([seconds, state, heading, calls]) => {
+    ([seconds, state, calls, hasMore, isBlind]) => {
       const shown = draw(afterAll(storyUntil(seconds)));
-      expect(shown.dataset["light"]).toBe(state);
-      expect(textOf(shown.querySelector("h2"))).toBe(heading);
-      expect(shown.querySelectorAll("[data-call]")).toHaveLength(calls);
+      const text = textOf(shown);
+      const icon = document.querySelector('link[rel="icon"]');
+      expect({
+        state: shown.dataset["light"],
+        heading: textOf(shown.querySelector("h2")),
+        calls: shown.querySelectorAll("[data-call]").length,
+        hasMore: text.includes("there may be more"),
+        isBlind: text.includes("OpsFloor cannot see"),
+        title: document.title,
+      }).toStrictEqual({
+        state,
+        heading: headings[state],
+        calls,
+        hasMore,
+        isBlind,
+        title: tabTitle(state, calls, !hasMore),
+      });
+      expect(icon?.getAttribute("href")).toContain(`/${state}.svg`);
     },
   );
+
+  it("Leaves the tab at not known when it is taken away", async () => {
+    const target = document.createElement("div");
+    const part = mount(Light, {
+      target,
+      props: {
+        floor: floorWith(light()),
+        link: connected,
+        isOld: false,
+        today: "2026-01-01",
+      },
+    });
+    flushSync();
+    expect(document.title).toBe("Nobody needs you | OpsFloor");
+    await unmount(part);
+    expect(document.title).toBe("Cannot tell | OpsFloor");
+    const icons = document.querySelectorAll('link[rel="icon"]');
+    expect(icons).toHaveLength(1);
+    expect(icons[0]?.getAttribute("href")).toContain("/unknown.svg");
+  });
+
+  it("Leaves the title out of the card's line when it is said above it", () => {
+    const now = light({ calls: [call("1")] });
+    const shown = draw(floorWith(now));
+    expect(textOf(shown.querySelector("[data-call] .card"))).toBe(
+      "#0001 on Lighthouse",
+    );
+  });
 
   it("Says who, for what, on which card and board, and since when", () => {
     const one = call("1", {
@@ -130,7 +192,7 @@ describe("The light", () => {
       "The agents on Laptop. Last seen 12:00pm.",
       "The cards of Made-up boards. Not once since OpsFloor started.",
       "Any card, since OpsFloor reads no board.",
-      "OpsFloor cannot tell what Lamp dev lead does.",
+      "What Lamp dev lead does.",
     ]);
   });
 
@@ -140,6 +202,7 @@ describe("The light", () => {
       const shown = draw(floorWith(last), lost);
       expect(shown.dataset["light"]).toBe("unknown");
       expect(textOf(shown)).not.toMatch(/Nobody needs you|You are needed/u);
+      expect(document.title).toBe("Cannot tell | OpsFloor");
       // Who called is still there, as the past.
       expect(shown.querySelectorAll("[data-call]")).toHaveLength(
         last.calls.length,
