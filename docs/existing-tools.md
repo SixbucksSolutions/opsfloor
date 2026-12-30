@@ -68,6 +68,10 @@ it was 0.02 seconds from the moment that Claude Code set the status, and 0.11 to
 **Whose subscription, read:** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) tell people who build products
 on the SDK to use API keys. They do not say whether a page that one person builds for himself is a product.
 
+**What a session of the app starts on Windows sees another `AppData\Local`, tried on 2026-12-29 (`#0050`).** A new folder right in it really lay in
+`AppData\Local\Packages\<the app>\LocalCache\Local`. `AppData\Local\Temp` did not have this. So a program that an agent starts there, and the same one
+started by Terry outside of the app, can have different folders. We expect the same of the app's own terminal, and have not tried it.
+
 ### Can another program see that a chat in the Claude app waits for Terry?
 
 **Yes, tried on 2026-12-29 (`#0002`).** In all six cases the status file showed `waiting` less than 0.2 seconds after Claude's request. It was one
