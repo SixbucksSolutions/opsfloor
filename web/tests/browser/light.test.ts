@@ -458,6 +458,30 @@ describe("The light in a browser", () => {
     },
   );
 
+  it.for([352, 400, 704, 1199])(
+    "Has room for its words with the wide letters of another computer too, at %i pixels",
+    async (width) => {
+      const { page } = await open({
+        viewport: { width, height: 800 },
+        floor: [
+          ...all(chats),
+          lit({ calls: [call("1")], prompts_unseen: firstChats(12) }),
+        ],
+      });
+      await page.evaluate(() => {
+        document.documentElement.style.letterSpacing = "0.1em";
+      });
+      await expect(seeMissed(page, 12)).resolves.toContain("12 chats");
+      // The number is never what is cut off.
+      const number = await placeOf(missed(page).locator("h3 > :last-child"));
+      expect(number.x + number.width).toBeLessThanOrEqual(width);
+      const whole = page.locator("[data-light]");
+      await expect(
+        whole.evaluate((one) => one.scrollHeight - one.clientHeight),
+      ).resolves.toBeLessThanOrEqual(0);
+    },
+  );
+
   it("Has every call in view before it names a third chat", async () => {
     const calls = Array.from({ length: 3 }, (_, place) => call(`${place}`));
     const { page, standIn } = await open({

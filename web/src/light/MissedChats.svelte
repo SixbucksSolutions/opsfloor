@@ -8,7 +8,7 @@
   import { targetOf } from "../words.ts";
   import {
     type Missed,
-    missedWords,
+    missedParts,
     moreWords,
     type Remedy,
     rowsFor,
@@ -66,7 +66,9 @@
 </script>
 
 <div data-missed>
-  <h3>{missedWords(missed.length)}</h3>
+  <h3>
+    {#each missedParts(missed.length) as words (words)}<b>{words}</b>{/each}
+  </h3>
   {#each remedies as { lab, text, guide } (lab)}
     <p>
       {#if guide !== undefined}
@@ -128,6 +130,23 @@
     border-block-start: 1px solid var(--line);
     font-size: 1rem;
     padding-block-start: 0.375rem;
+  }
+
+  /* A computer with wide letters MUST NOT need a line more where the light has a fixed height. The narrowest window has room for two. */
+  @media (22rem <= width < 75rem) {
+    h3 {
+      display: flex;
+      white-space: pre;
+    }
+
+    b:first-child {
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    b:last-child {
+      flex: none;
+    }
   }
 
   p,

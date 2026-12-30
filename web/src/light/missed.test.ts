@@ -5,7 +5,7 @@ import { after, emptyFloor, type Floor } from "../floor.ts";
 import {
   firstMissedWords,
   missedIn,
-  missedWords,
+  missedParts,
   remediesFor,
   rowsFor,
 } from "./missed.ts";
@@ -109,7 +109,7 @@ describe("The chats whose prompts OpsFloor would not notice", () => {
   });
 
   it("Says how many", () => {
-    expect([1, 12].map((count) => missedWords(count))).toStrictEqual([
+    expect([1, 12].map((count) => missedParts(count).join(""))).toStrictEqual([
       "OpsFloor would miss prompts in 1 chat",
       "OpsFloor would miss prompts in 12 chats",
     ]);

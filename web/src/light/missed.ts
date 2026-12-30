@@ -97,15 +97,19 @@ export function remediesFor(missed: readonly Missed[]): readonly Remedy[] {
   });
 }
 
-/** What the light says of so many chats. */
-export const missedWords = (chats: number): string =>
-  `OpsFloor would miss prompts in ${chats === 1 ? "1 chat" : `${chats} chats`}`;
+/** What the light says of so many chats, in two parts. The second has the number, and is never cut off. */
+export const missedParts = (
+  chats: number,
+): readonly [what: string, where: string] => [
+  "OpsFloor would miss prompts",
+  ` in ${chats === 1 ? "1 chat" : `${chats} chats`}`,
+];
 
 /** What a screen reader hears of the first ones. More than three names at once would be a long speech. */
 export function firstMissedWords(missed: readonly Missed[]): string {
   const names =
     missed.length > 3 ? "" : `: ${missed.map(({ name }) => name).join(", ")}`;
-  return `${missedWords(missed.length)}${names}.`;
+  return `${missedParts(missed.length).join("")}${names}.`;
 }
 
 /** How many of these are in view at once where so many rows fit. When some are not, the last row is for how many there are below. */
