@@ -2,6 +2,7 @@
   Every agent that OpsFloor knows, each under the one that started it, and the machines that do not report.
 -->
 <script lang="ts">
+  import { flushSync } from "svelte";
   import type { AgentId, Site } from "../api/types.ts";
   import { callersOf } from "../floor.ts";
   import type { PartProps } from "../live.svelte.ts";
@@ -16,6 +17,7 @@
     rowsOf,
     treeOf,
   } from "./tree.ts";
+  import { type Shares, sharesOf } from "./unroll.ts";
   import { momentWords } from "./words.ts";
 
   const { floor, link, isOld, today }: PartProps = $props();
@@ -74,8 +76,11 @@
       .agent.id,
   );
 
+  /** The row of an agent. One that is closing is `inert`, and is no row anymore for anybody but the eye. */
   const lineOf = (id: AgentId): HTMLElement | null | undefined =>
-    section?.querySelector<HTMLElement>(`[data-agent="${CSS.escape(id)}"]`);
+    section?.querySelector<HTMLElement>(
+      `[data-agent="${CSS.escape(id)}"]:not([inert])`,
+    );
 
   function noteRow({ target }: FocusEvent): void {
     if (target instanceof Element) {
@@ -91,16 +96,24 @@
     }
   }
 
+  const nobody: Shares = new Map();
+  /** Which rows open or close because of a person, and only while these are drawn. So whatever comes or goes by news does so at once. */
+  let shares = nobody;
+
   /** Folds a branch, or opens it, and leaves the keyboard on its row. A click gives no frame, which is for who uses the keyboard. */
   function fold(
     { branch, isFolded: wasFolded }: Row,
     focusVisible?: boolean,
   ): void {
+    const standing = rows;
     folds.set(branch.agent.id, !wasFolded);
     lineOf(branch.agent.id)?.focus({
       preventScroll: true,
       ...(focusVisible === undefined ? {} : { focusVisible }),
     });
+    shares = sharesOf(standing, rows);
+    flushSync();
+    shares = nobody;
   }
 
   /** What a key does in this row, if it does anything. */
@@ -173,7 +186,8 @@
   /** Every row that is on the page, from top to bottom. */
   function linesNow(): AgentId[] {
     return [
-      ...(section?.querySelectorAll<HTMLElement>("[data-agent]") ?? []),
+      ...(section?.querySelectorAll<HTMLElement>("[data-agent]:not([inert])") ??
+        []),
     ].flatMap(({ dataset }) => dataset["agent"] ?? []);
   }
 
@@ -279,6 +293,7 @@
           {isOld}
           {today}
           isFirstStop={row.branch.agent.id === firstStop}
+          sharesNow={() => shares}
           onfold={() => {
             fold(row, false);
           }}

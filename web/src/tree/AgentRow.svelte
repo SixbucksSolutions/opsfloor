@@ -14,6 +14,7 @@
   import AgentCells from "./AgentCells.svelte";
   import type { Row } from "./tree.ts";
   import Unshown from "./Unshown.svelte";
+  import { type Shares, unroll } from "./unroll.ts";
   import { foldedWords } from "./words.ts";
 
   interface Props {
@@ -29,6 +30,8 @@
     readonly today: string;
     /** Whether the keyboard comes to this line first when it comes to the tree. */
     readonly isFirstStop: boolean;
+    /** The rows that a person opens or closes at this moment, as `unroll` wants them. */
+    readonly sharesNow: () => Shares;
     /** Folds the branch, or opens it. */
     readonly onfold: () => void;
     readonly onkeydown: (event: KeyboardEvent) => void;
@@ -42,6 +45,7 @@
     isOld,
     today,
     isFirstStop,
+    sharesNow,
     onfold,
     onkeydown,
   }: Props = $props();
@@ -86,9 +90,14 @@
       onmousedown={keepFocus}
       onclick={onfold}
     >
-      <svg viewBox="0 0 16 16" width="16" height="16">
+      <svg
+        class={{ closed: row.isFolded }}
+        viewBox="0 0 16 16"
+        width="16"
+        height="16"
+      >
         <path
-          d={row.isFolded ? "M5.5 2.5 11 8l-5.5 5.5" : "M2.5 5.5 8 11l5.5-5.5"}
+          d="M2.5 5.5 8 11l5.5-5.5"
           fill="none"
           stroke="currentColor"
           stroke-width="2"
@@ -135,6 +144,7 @@
   aria-expanded={isBranch ? !row.isFolded : undefined}
   data-agent={row.branch.agent.id}
   {onkeydown}
+  transition:unroll={() => sharesNow().get(row.branch.agent.id)}
 >
   <!-- eslint-enable svelte/no-inline-styles -->
   <svelte:boundary onerror={note}>
@@ -207,6 +217,17 @@
     inset-block-start: -0.3125rem;
     inset-inline: 0;
     position: absolute;
+  }
+
+  .closed {
+    rotate: -90deg;
+  }
+
+  /* With its rows, whose time and pace are in `unroll.ts`. */
+  @media (prefers-reduced-motion: no-preference) {
+    .fold svg {
+      transition: rotate 250ms cubic-bezier(0.33, 1, 0.68, 1);
+    }
   }
 
   .folded {
