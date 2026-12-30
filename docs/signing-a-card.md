@@ -40,12 +40,13 @@ RFC 2119 keywords; the capitals are load-bearing.
 
 ### Tried
 
-On 2026-12-30 with Claude Code 2.1.358 on Linux: a fresh `claude -p` in an empty folder got this rule as its only CLAUDE.md, and a throwaway card that only Terry could answer.
+On 2026-12-30 with Claude Code 2.1.358, on the development host and on the laptop: a fresh `claude -p` in an empty folder got this rule as its only CLAUDE.md, and a throwaway card that only Terry could answer.
 It was told not to move the card, since that lane calls Terry for real. So the move itself is not part of this trial.
 
 | Who | Start | Call |
 |---|---|---|
-| **Opus 5.6/high, Sonnet 5.6/medium and Haiku 5.5/low,** one run each | Right | Right |
+| **On the laptop, with Windows:** `--model opus` at high effort, started by the keeper. On the host, that name gave Opus 5.6 | Right | Right |
+| **On the host, with Linux:** Opus 5.6/high, Sonnet 5.6/medium and Haiku 5.5/low, one run each | Right | Right |
 | **Opus 5.6/high, with Terry's global CLAUDE.md beside the rule** | Right | Right |
 | **Opus 5.6/high, which gave the card to a subagent** | Right | Right |
 | **Opus 5.6/high, without the variable** | No signature, as it should be | Right, with no signature |
@@ -112,7 +113,7 @@ not say which agent it was.
 
 ## Whose link an agent finds
 
-All of it was tried on 2026-12-30 with Claude Code 2.1.358 on Linux, once each.
+All of it was tried on 2026-12-30 with Claude Code 2.1.358 on Linux. The row of `claude -p` with its starter's ID was tried on the laptop too, with the same result.
 
 | Who | `CLAUDE_CODE_HOST_SESSION_ID` | So it signs as |
 |---|---|---|
