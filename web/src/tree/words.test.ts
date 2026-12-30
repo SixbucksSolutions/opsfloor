@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { agent } from "../../tests/made-up.ts";
-import { commandWords, foldedWords, modelWords, statusWords } from "./words.ts";
+import {
+  commandWords,
+  foldedWords,
+  modelWords,
+  momentWords,
+  statusWords,
+} from "./words.ts";
 
 describe("What the tree says", () => {
   it("Says what an agent waits for", () => {
@@ -53,6 +59,18 @@ describe("What the tree says", () => {
     ]);
     expect(foldedWords({ ...nobody, all: 1, calling: 1 }, false)).toBe(
       "1 folded needs you",
+    );
+  });
+
+  it("Leaves out a moment that cannot be read", () => {
+    const today = "2026-01-01";
+    expect(momentWords("Since", "2026-01-01T12:00:00Z", today)).toMatch(
+      /^Since \d+:00[ap]m$/u,
+    );
+    expect(momentWords("Since", "Soon", today)).toBeUndefined();
+    expect(momentWords("Since", null, today)).toBeUndefined();
+    expect(momentWords("Needs you since", "", today, "Needs you")).toBe(
+      "Needs you",
     );
   });
 

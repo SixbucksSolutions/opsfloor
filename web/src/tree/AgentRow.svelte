@@ -60,6 +60,9 @@
     working: hiddenWith("working"),
   });
 
+  /** Whether there is something to fold or to open. Somebody can be in there who has no row yet. */
+  const isBranch = $derived(row.branch.children.length > 0 || row.isFolded);
+
   /** For the console of the browser, since a boundary keeps the mistake to itself. */
   function note(mistake: unknown): void {
     reportError(mistake);
@@ -72,7 +75,7 @@
 </script>
 
 {#snippet fold()}
-  {#if row.branch.children.length > 0}
+  {#if isBranch}
     <!-- A screen reader has it from the line itself, which says whether it is open, and the keyboard folds it with the arrows. -->
     <button
       class="fold"
@@ -120,6 +123,7 @@
     agent.status,
     {
       hides: hidden.unknown > 0,
+      high: row.isHigh,
       needs: calls !== undefined || hidden.calling > 0,
     },
   ]}
@@ -128,7 +132,7 @@
   aria-level={row.level}
   aria-posinset={row.place}
   aria-setsize={row.beside}
-  aria-expanded={row.branch.children.length > 0 ? !row.isFolded : undefined}
+  aria-expanded={isBranch ? !row.isFolded : undefined}
   data-agent={row.branch.agent.id}
   {onkeydown}
 >
@@ -163,7 +167,7 @@
     display: grid;
     grid-template:
       "marks state what runs open" auto / auto 14rem minmax(0, 1fr)
-      8rem 2.75rem;
+      7.5rem 2.75rem;
     padding-inline: 0.625rem 0.75rem;
   }
 
@@ -208,10 +212,12 @@
   .folded {
     border: 1px solid currentcolor;
     border-radius: 0.625rem;
-    flex: none;
     font-size: 0.8125rem;
-    line-height: 1.1rem;
+    line-height: 1rem;
+    min-inline-size: 0;
+    overflow: hidden;
     padding-inline: 0.5rem;
+    text-overflow: ellipsis;
     white-space: nowrap;
   }
 
@@ -282,18 +288,39 @@
     font-weight: 800;
   }
 
-  /* With room for a moment of another day, which has its date. */
-  @container (width >= 60rem) {
+  /*
+    With room for what a folded branch says beside since when it waits, or for a moment of another day, which has its date. `AgentCells.svelte` has the
+    same widths, since CSS cannot share them.
+  */
+  @container (width >= 68rem) {
     .row {
-      grid-template-columns: auto 16.5rem minmax(0, 1fr) 11rem 2.75rem;
+      grid-template-columns: auto 17.5rem minmax(0, 1fr) 9rem 2.75rem;
     }
   }
 
-  @container (width < 44rem) {
+  @container (width < 53rem) {
     .row {
       --step: 0.75rem;
 
       column-gap: 0.75rem;
+      grid-template:
+        "marks state runs open" auto
+        "what what what what" auto
+        / auto minmax(0, 1fr) auto 2.75rem;
+    }
+
+    /* What a folded branch says has a line of its own here, so that nothing beside it can take its room. */
+    .high :global(.state) {
+      flex-wrap: wrap;
+    }
+
+    .high :global(.details) {
+      flex-basis: 100%;
+    }
+  }
+
+  @container (width < 32rem) {
+    .row {
       grid-template:
         "marks state open" auto
         "what what what" auto

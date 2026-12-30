@@ -1,6 +1,6 @@
 // What only the tree says.
 import type { Agent, Status } from "../api/types.ts";
-import { needWords, type Words } from "../words.ts";
+import { needWords, timeWords, type Words } from "../words.ts";
 
 const doing: Readonly<Record<Exclude<Status, "waiting">, Words>> = {
   working: ["Working", "Was working"],
@@ -71,4 +71,16 @@ export function foldedWords(
   return working > 0 && !isOld
     ? `${all} folded, ${working} working`
     : `${all} folded`;
+}
+
+/** Some words and a moment behind them, such as `Since 3:04pm`. A moment that cannot be read is left out, and what is said without it is `alone`. */
+export function momentWords(
+  before: string,
+  moment: string | null,
+  today: string,
+  alone?: string,
+): string | undefined {
+  return moment === null || Number.isNaN(Date.parse(moment))
+    ? alone
+    : `${before} ${timeWords(moment, today)}`;
 }

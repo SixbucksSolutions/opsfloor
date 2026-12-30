@@ -24,8 +24,14 @@ describe("The pieces of a title", () => {
     expect(
       drawn("Sprint02 T01-S01 dev lead", "Sprint02 T01-S02 dev lead"),
     ).toStrictEqual([
-      "Sprint02 [T01-S01] dev lead",
-      "Sprint02 [T01-S02] dev lead",
+      "Sprint02 T01-[S01] dev lead",
+      "Sprint02 T01-[S02] dev lead",
+    ]);
+    expect(
+      drawn("E_Sprint02-T01-S01: Lamp", "E_Sprint02-T02-S01: Lamp"),
+    ).toStrictEqual([
+      "E_Sprint02-[T01]-S01: Lamp",
+      "E_Sprint02-[T02]-S01: Lamp",
     ]);
   });
 

@@ -84,6 +84,184 @@ const crowd: readonly Agent[] = [
   subagent("photos", "lead-4", { title: "Take the pictures", model: "sonnet" }),
   subagent("steps", "lead-9", { title: "Count the steps", status: "working" }),
 ];
+const oneLongWord = "a".repeat(300);
+
+/** Each row from top to bottom, as far to the right as it is deep: ` b` stands under `a`. */
+const linesOf = async (page: Page): Promise<string[]> =>
+  page
+    .locator("[data-agent]")
+    .evaluateAll((rows) =>
+      rows.map(
+        (one) =>
+          " ".repeat(Number(one.ariaLevel) - 1) +
+          (one.dataset["agent"] ?? "none"),
+      ),
+    );
+
+/** Waits until these are the rows. */
+async function shows(page: Page, ...lines: readonly string[]): Promise<void> {
+  await vi.waitFor(async () => {
+    await expect(linesOf(page)).resolves.toStrictEqual(lines);
+  });
+}
+
+const markOf = async (page: Page): Promise<unknown> =>
+  page.evaluate(() => Reflect.get(globalThis, "mark") as unknown);
+
+/** Each of a chain of subagents started the next one. */
+function chainOf(ids: readonly string[]): Agent[] {
+  return ids.map((id, place) =>
+    place === 0
+      ? agent(id)
+      : subagent(id, ids[0] ?? id, { parent: ids[place - 1] ?? id }),
+  );
+}
+
+interface Reading {
+  /** The agent, and the one that it stands under. */
+  readonly id: string;
+  readonly above: string;
+  /** What a person can read of its title, and of that of its card. What is cut off is `…`. */
+  readonly title: string;
+  readonly card: string;
+  /** What has to be in view and is not, or not all of it, and what is cut and does not say so. */
+  readonly lost: readonly string[];
+}
+
+/** What a person can really read in each row. It asks where each letter is drawn, and what cuts it off. It runs in the page. */
+function readings(): Reading[] {
+  /** Where the nearest of all that cut it off begins to do so. */
+  const endOf = (element: Element): number => {
+    const parent = element.parentElement;
+    const own =
+      getComputedStyle(element).overflowX === "visible"
+        ? Number.POSITIVE_INFINITY
+        : element.getBoundingClientRect().right;
+    return parent === null ? own : Math.min(own, endOf(parent));
+  };
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The page gets this one function, and nothing around it.
+  const rightOf = (node: Node, from: number, to: number): number => {
+    const range = document.createRange();
+    range.setStart(node, from);
+    range.setEnd(node, to);
+    return range.getBoundingClientRect().right;
+  };
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The same.
+  const sizeOf = (element: Element): number =>
+    // oxlint-disable-next-line unicorn/prefer-number-coercion -- It says "13px", which is no number.
+    Number.parseFloat(getComputedStyle(element).fontSize);
+  const read = (element: Element): string => {
+    const node = element.firstChild;
+    const text = node?.textContent ?? "";
+    if (node === null || text === "") {
+      return "";
+    }
+    const end = endOf(element);
+    // A part of a pixel is no letter.
+    if (rightOf(node, 0, text.length) <= end + 0.02) {
+      return text;
+    }
+    const mark = sizeOf(element);
+    // oxlint-disable-next-line typescript/no-misused-spread -- The names in these tests have only plain letters.
+    const letters = [...text].filter(
+      (_, place) => rightOf(node, place, place + 1) <= end - mark,
+    );
+    return `${letters.join("")}…`;
+  };
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The same.
+  const idOf = (line: HTMLElement | undefined): string =>
+    line?.dataset["agent"] ?? "";
+  const lines = [...document.querySelectorAll<HTMLElement>("[data-agent]")];
+  return lines.map((line, place) => {
+    const above = lines
+      .slice(0, place)
+      .findLast((one) => Number(one.ariaLevel) < Number(line.ariaLevel));
+    const seenIn = (selector: string): string =>
+      [...line.querySelectorAll(selector)].map((one) => read(one)).join("");
+    const lost = [...line.querySelectorAll(".stays, .number bdi, .folded")]
+      .map((one) => ({ whole: one.textContent.trim(), seen: read(one).trim() }))
+      .filter(({ whole, seen }) => whole !== seen)
+      .map(({ whole, seen }) => `${whole} as ${seen}`);
+    // What is cut needs the room for the mark that says so.
+    const unmarked = [...line.querySelectorAll(".title span, .card span")]
+      .filter(
+        (one) =>
+          read(one) !== one.textContent &&
+          one.getBoundingClientRect().width < sizeOf(one),
+      )
+      .map((one) => `${one.textContent} without a mark`);
+    return {
+      id: idOf(line),
+      above: idOf(above),
+      title: seenIn(".title span"),
+      card: seenIn(".card span"),
+      lost: [...lost, ...unmarked],
+    };
+  });
+}
+
+/** Those that read the same as another one beside them, and all that is lost. */
+function confused(rows: readonly Reading[]): string[] {
+  const twins = (["title", "card"] as const).flatMap((what) => {
+    const told = rows.filter((one) => one[what] !== "");
+    const alike = Map.groupBy(told, (one) => `${one.above}: ${one[what]}`);
+    return [...alike].filter(([, { length }]) => length > 1);
+  });
+  return [
+    ...twins.map(([text, { length }]) => `${length} times ${text}`),
+    ...rows.flatMap(({ id, lost }) => lost.map((one) => `${id}: ${one}`)),
+  ];
+}
+
+/** Two subagents for each, so that it has something to fold, and all of it under a keeper and an architect. */
+function teamOf(names: readonly (readonly [string, string])[]): Agent[] {
+  return [
+    agent("keeper", { title: "OpsFloor keeper (laptop)" }),
+    agent("head", { title: "OpsFloor Architect (EC2)", parent: "keeper" }),
+    ...names.flatMap(([title, story], place) => {
+      const id = `lead-${place}`;
+      return [
+        agent(id, {
+          title,
+          parent: "head",
+          status: "working",
+          commands: 1,
+          open_url: "https://example.com/made-up",
+          ticket: card(`#02${String(place).padStart(2, "0")}`, {
+            title: story,
+          }),
+        }),
+        subagent(`${id}-review`, id, { title: "Review it" }),
+        subagent(`${id}-help`, id, { title: "Take the pictures" }),
+      ];
+    }),
+  ];
+}
+const stories = ["Shared types", "The source of cards", "Folding tree"];
+/** The names that Terry's own agents have. Each team is beside each other under one architect. */
+const teams = {
+  "a number at the end": teamOf(
+    Array.from({ length: 11 }, (_, place) => [
+      `Agentspace Inception v1.20 T01 dev lead ${place + 1}`,
+      `E_V120-T01-S${String(place + 1).padStart(2, "0")}: ${stories[place % 3]}`,
+    ]),
+  ),
+  "two sprints": teamOf(
+    ["1-T01-S01", "2-T01-S01", "2-T02-S01", "2-T02-S02", "2-T02-S03"].map(
+      (name, place) => [
+        `OpsFloor Sprint0${name.replace("-", " ")} dev lead`,
+        `E_MVPSprint0${name}: ${stories[place % 3]}`,
+      ],
+    ),
+  ),
+  "a dev lead beside a reviewer": teamOf(
+    ["T02-S01 dev lead", "T02-S01 reviewer", "T02-S02 dev lead"].map((name) => [
+      `OpsFloor Sprint02 ${name}`,
+      `E_MVPSprint02-${name.slice(0, 7)}: ${name}`,
+    ]),
+  ),
+} as const;
+
 /** What the page shows in each picture, and which branches are folded in the second one of each. */
 const scenes: readonly {
   readonly name: string;
@@ -120,51 +298,49 @@ const scenes: readonly {
     events: [at(laptop()), ...all(busyFloor), lit(busyLight)],
     folded: ["reader"],
   },
+  {
+    name: "sprints",
+    events: [
+      at(laptop()),
+      ...all(teams["two sprints"]),
+      lit({
+        calls: ["lead-1", "lead-3", "lead-4"].map((id) =>
+          call(id, { agent: `${id}-review` }),
+        ),
+      }),
+    ],
+    folded: ["lead-0", "lead-1", "lead-2", "lead-3", "lead-4"],
+  },
 ];
-const oneLongWord = "a".repeat(300);
 
-/** Each row from top to bottom, as far to the right as it is deep: ` b` stands under `a`. */
-const linesOf = async (page: Page): Promise<string[]> =>
-  page
-    .locator("[data-agent]")
-    .evaluateAll((rows) =>
-      rows.map(
-        (one) =>
-          " ".repeat(Number(one.ariaLevel) - 1) +
-          (one.dataset["agent"] ?? "none"),
-      ),
+/** How the text of the page is wider or narrower than here, as it is with another font. */
+const fonts = {
+  "this font": 0,
+  "a wider font": 0.08,
+  "a narrower font": -0.05,
+};
+
+/**
+ * Many windows, and those right before and after each width at which the layout changes. The tree has the whole window below 1200 pixels, and from
+ * there on 416 less.
+ */
+const windows = [
+  340, 360, 380, 420, 511, 512, 513, 560, 640, 720, 780, 800, 847, 848, 849,
+  860, 960, 1000, 1087, 1088, 1089, 1199, 1200, 1217, 1263, 1264, 1265, 1280,
+  1340, 1380, 1420, 1503, 1504, 1505, 1600, 1720,
+];
+
+/** Folds these and no others, as a click in another tab does. */
+async function foldOnly(page: Page, ids: readonly string[]): Promise<void> {
+  await page.evaluate((folded) => {
+    const kept = folded.map((id) => [id, "2026-01-01"]);
+    localStorage.setItem(
+      "opsfloor.folded",
+      JSON.stringify(Object.fromEntries(kept)),
     );
-
-/** Waits until these are the rows. */
-async function shows(page: Page, ...lines: readonly string[]): Promise<void> {
-  await vi.waitFor(async () => {
-    await expect(linesOf(page)).resolves.toStrictEqual(lines);
-  });
+    dispatchEvent(new StorageEvent("storage", { key: "opsfloor.folded" }));
+  }, ids);
 }
-
-const markOf = async (page: Page): Promise<unknown> =>
-  page.evaluate(() => Reflect.get(globalThis, "mark") as unknown);
-
-/** Each of a chain of subagents started the next one. */
-function chainOf(ids: readonly string[]): Agent[] {
-  return ids.map((id, place) =>
-    place === 0
-      ? agent(id)
-      : subagent(id, ids[0] ?? id, { parent: ids[place - 1] ?? id }),
-  );
-}
-
-/** Each piece of a title that has to stay, and whether all of it is in view. It runs in the page. */
-const cutOff = async (page: Page): Promise<string[]> =>
-  page.locator(".title .stays, .card .stays").evaluateAll((pieces) =>
-    pieces
-      .filter((piece) => {
-        const inner = piece.getBoundingClientRect();
-        const outer = piece.closest(".title, .card")?.getBoundingClientRect();
-        return outer === undefined || inner.right > outer.right + 0.5;
-      })
-      .map(({ textContent }) => textContent),
-  );
 
 const reload = async (page: Page): Promise<void> => {
   await page.reload();
@@ -769,10 +945,66 @@ describe("The tree in a browser", () => {
       await expect(
         row(page, "lead-10").locator(".title .stays").allTextContents(),
       ).resolves.toStrictEqual(["10"]);
-      await expect(cutOff(page)).resolves.toStrictEqual([]);
-      await row(page, "lead-4").locator(".fold").click();
-      await exactly(row(page, "lead-4"), "2 folded, 1 working").waitFor();
-      await expect(cutOff(page)).resolves.toStrictEqual([]);
+      expect(confused(await page.evaluate(readings))).toStrictEqual([]);
+    },
+  );
+
+  it.for(
+    Object.entries(teams).flatMap(([names, team]) =>
+      Object.entries(fonts).map(([font, spacing]) => ({
+        names,
+        team,
+        font,
+        spacing,
+      })),
+    ),
+  )(
+    "No row reads as the one beside it at any width, with $names and $font",
+    { timeout: 30_000 },
+    async ({ team, spacing }) => {
+      const { page, standIn } = await open({
+        timezoneId: "America/New_York",
+        time: "2026-01-01T12:10:00Z",
+        floor: [at(laptop()), ...all(team)],
+      });
+      await page.evaluate((wider) => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(`* { letter-spacing: ${wider}em !important; }`);
+        document.adoptedStyleSheets = [sheet];
+      }, spacing);
+      const found: string[] = [];
+      const look = async (state: string): Promise<void> => {
+        for (const width of windows) {
+          await page.setViewportSize({ width, height: 900 });
+          const rows = await page.evaluate(readings);
+          expect(rows.length).toBeGreaterThan(4);
+          found.push(
+            ...confused(rows).map((one) => `${state} at ${width}: ${one}`),
+          );
+        }
+      };
+      const heads = team.filter(({ parent }) => parent === "head");
+      const waiting = heads.map((one) => now(one, "waiting"));
+      const inside = heads.map(({ id }) => call(id, { agent: `${id}-review` }));
+      const tree = part(page, "tree");
+      await row(page, "lead-2").waitFor();
+      await look("Open");
+      await foldOnly(
+        page,
+        heads.map(({ id }) => id),
+      );
+      await exactly(tree, "2 folded").first().waitFor();
+      await look("Folded");
+      standIn.send(lit({ calls: inside }));
+      await exactly(tree, "1 of 2 folded needs you").first().waitFor();
+      await look("Folded, and one in it calls");
+      standIn.send(...waiting);
+      await exactly(
+        row(page, `lead-${heads.length - 1}`),
+        words.waiting,
+      ).waitFor();
+      await look("Folded, and both call");
+      expect(found).toStrictEqual([]);
     },
   );
 
@@ -1041,11 +1273,108 @@ describe("The tree in a browser", () => {
       floor: [at(laptop())],
     });
     await exactly(part(page, "tree"), "No agent is running.").hover();
+    // The page's clock stands still from here on, so that nothing can come by waiting.
+    await page.clock.pauseAt(new Date("2026-01-01T12:00:10Z"));
+    await exactly(part(page, "tree"), "No agent is running.").dispatchEvent(
+      "pointermove",
+    );
     standIn.send(is(agent("a")));
     await row(page, "a").waitFor();
     await expect(
       part(page, "tree").getByText("No agent is running").count(),
     ).resolves.toBe(0);
+  });
+
+  it.for([400, 780, 1280])(
+    "Who is new in a folded branch counts at once, while the rows are held, at %i",
+    async (width) => {
+      const { page, standIn } = await open({
+        viewport: { width, height: 900 },
+        time: "2026-01-01T12:00:00Z",
+        floor: [at(laptop()), ...all(family)],
+      });
+      const top = row(page, "a");
+      await top.locator(".fold").click();
+      await foldOnly(page, ["a", "e"]);
+      await shows(page, "a", "e");
+      await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
+      await row(page, "e").dispatchEvent("pointermove");
+      const { fill: calm } = await lookOf(top);
+      const before = await layout(page);
+      standIn.send(
+        is(agent("new", { parent: "b", title: "New" })),
+        // This one had nobody in it, and is remembered as folded.
+        is(agent("first", { parent: "e", title: "First" })),
+        left("c"),
+        lit({
+          calls: [call("1", { agent: "new" }), call("2", { agent: "first" })],
+        }),
+      );
+      await exactly(top, "1 of 3 folded needs you").waitFor();
+      await exactly(row(page, "e"), "1 folded needs you").waitFor();
+      const { fill } = await lookOf(top);
+      expect(fill).not.toBe(calm);
+      await expect(lookOf(row(page, "e"))).resolves.toMatchObject({ fill });
+      await expect(layout(page)).resolves.toStrictEqual(before);
+      expect(confused(await page.evaluate(readings))).toStrictEqual([]);
+    },
+  );
+
+  it("A moment that cannot be read is left out, and the row stays yellow", async () => {
+    const waits = agent("waits", { status: "waiting", waiting_since: "Soon" });
+    const silent = laptop({ reporting: false, seen_at: "Soon" });
+    const { page } = await open({
+      floor: [
+        at(silent),
+        is(waits),
+        is(agent("calls")),
+        is(agent("lost", { status: "unknown", seen_at: "Soon" })),
+        lit({ calls: [call("calls", { agent: "calls", began_at: "Soon" })] }),
+      ],
+    });
+    await exactly(row(page, "calls"), "Needs you").waitFor();
+    const { fill } = await lookOf(row(page, "calls"));
+    await expect(lookOf(row(page, "waits"))).resolves.toMatchObject({ fill });
+    await expect(
+      part(page, "tree")
+        .getByText(/NaN|Since|Last seen|It last/u)
+        .count(),
+    ).resolves.toBe(0);
+  });
+
+  it("A row says that its starter is not in the list, and its project only where that is another one", async () => {
+    const { page } = await open({
+      floor: all([
+        agent("a", { parent: "gone" }),
+        agent("b", { parent: "a" }),
+        agent("c", { parent: "b", project: "Harbor" }),
+        agent("d", { parent: "c", project: null }),
+      ]),
+    });
+    await row(page, "d").waitFor();
+    const said = page.getByText("Its starter is not in the list");
+    await expect(said.count()).resolves.toBe(1);
+    const top = row(page, "a").getByText("Its starter is not in the list");
+    await expect(see(top)).resolves.toBe(true);
+    const projects = await page
+      .locator("[data-agent]")
+      .evaluateAll((rows) =>
+        rows.map((one) => one.querySelector(".project")?.textContent),
+      );
+    expect(projects).toStrictEqual([
+      "Lighthouse",
+      undefined,
+      "Harbor",
+      "Project not known",
+    ]);
+  });
+
+  it("A branch that is folded in another tab takes the keyboard to its row", async () => {
+    const { page } = await open({ floor: [at(laptop()), ...all(family)] });
+    await row(page, "c").focus();
+    await foldOnly(page, ["a"]);
+    await shows(page, "a", "e");
+    await expect(focused(page)).resolves.toBe("DIV a");
   });
 
   it("An agent whose title is empty has none", async () => {
@@ -1103,7 +1432,7 @@ describe("The tree in a browser", () => {
       name: "Agents, each under the one that started it",
     });
     await expect(grid.ariaSnapshot()).resolves.toContain(
-      'row "Anthropic Laptop Idle B 1 folded',
+      'row "Anthropic Laptop Idle 1 folded B',
     );
   });
 
@@ -1112,7 +1441,7 @@ describe("The tree in a browser", () => {
     async () => {
       await mkdir(pictures, { recursive: true });
       for (const colorScheme of ["light", "dark"] as const) {
-        for (const width of [400, 1000, 1280, 1720]) {
+        for (const width of [400, 780, 1000, 1280, 1720]) {
           for (const { name, events, folded } of scenes) {
             const { page } = await open({
               colorScheme,
@@ -1141,7 +1470,7 @@ describe("The tree in a browser", () => {
           }
         }
       }
-      await expect(readdir(pictures)).resolves.toHaveLength(48);
+      await expect(readdir(pictures)).resolves.toHaveLength(80);
     },
     120_000,
   );

@@ -26,6 +26,8 @@ export interface Row {
   /** Everybody under it when a person has folded it, and nobody otherwise. */
   readonly hidden: readonly AgentId[];
   readonly isFolded: boolean;
+  /** Whether it is as high as a folded one, which in a narrow tree has a line more. News MUST NOT change that while the rows are held. */
+  readonly isHigh: boolean;
 }
 
 type Agents = ReadonlyMap<AgentId, Agent>;
@@ -159,9 +161,48 @@ export function rowsOf(
       above,
       hidden: folded ? everybodyIn(branch) : [],
       isFolded: folded,
+      isHigh: folded,
     };
     return folded
       ? [row]
       : [row, ...rowsOf(children, isFolded, agent, level + 1)];
+  });
+}
+
+/** Every branch by the agent at its top, however deep it is. */
+export function branchesById(
+  branches: readonly Branch[],
+): ReadonlyMap<AgentId, Branch> {
+  const all = new Map<AgentId, Branch>();
+  const add = (some: readonly Branch[]): void => {
+    for (const branch of some) {
+      all.set(branch.agent.id, branch);
+      add(branch.children);
+    }
+  };
+  add(branches);
+  return all;
+}
+
+/**
+ * Rows that are held where they are, with those who are in a folded branch by the newest list: somebody new in there can need a person at once. One
+ * that has got another place counts where it was too, until its row comes, so that it is never missing.
+ */
+export function renewed(
+  rows: readonly Row[],
+  newest: ReadonlyMap<AgentId, Branch>,
+  isFolded: (id: AgentId) => boolean,
+): Row[] {
+  return rows.map((row) => {
+    const { id } = row.branch.agent;
+    const branch = newest.get(id);
+    const inside = branch === undefined ? [] : everybodyIn(branch);
+    const folded = row.isFolded || (inside.length > 0 && isFolded(id));
+    const known = row.hidden.filter((one) => newest.has(one));
+    return {
+      ...row,
+      isFolded: folded,
+      hidden: folded ? [...new Set([...known, ...inside])] : [],
+    };
   });
 }

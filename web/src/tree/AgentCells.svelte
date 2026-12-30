@@ -6,12 +6,17 @@
   import type { Agent, Call, Site, SiteId } from "../api/types.ts";
   import LabLogo from "../logos/LabLogo.svelte";
   import SiteLogo from "../logos/SiteLogo.svelte";
-  import { cardLink, safeLink, targetOf, timeWords } from "../words.ts";
+  import { cardLink, safeLink, targetOf } from "../words.ts";
   import CutText from "./CutText.svelte";
   import type { Piece } from "./pieces.ts";
   import StatusMark from "./StatusMark.svelte";
   import type { Row } from "./tree.ts";
-  import { commandWords, modelWords, statusWords } from "./words.ts";
+  import {
+    commandWords,
+    modelWords,
+    momentWords,
+    statusWords,
+  } from "./words.ts";
 
   interface Props {
     readonly row: Row;
@@ -44,15 +49,16 @@
   const cardUrl = $derived(cardLink(card?.url ?? null));
   const since = $derived.by(() => {
     if (agent.status === "waiting" && agent.waiting_since !== null) {
-      return `Since ${timeWords(agent.waiting_since, today)}`;
+      return momentWords("Since", agent.waiting_since, today);
     }
     // Its card calls, whatever it does itself. The first call is the oldest one that the page knows.
     const [call] = calls ?? [];
     if (call !== undefined) {
-      return `${isOld ? "Needed" : "Needs"} you since ${timeWords(call.began_at, today)}`;
+      const needs = isOld ? "Needed you" : "Needs you";
+      return momentWords(`${needs} since`, call.began_at, today, needs);
     }
     return agent.status === "unknown"
-      ? `Last seen ${timeWords(agent.seen_at, today)}`
+      ? momentWords("Last seen", agent.seen_at, today)
       : undefined;
   });
   // One under another agent has nearly always the same project, and then only the first of them says it.
@@ -85,6 +91,7 @@
     class="details"
     title={[since, commands].filter(Boolean).join(", ") || undefined}
   >
+    {@render folded()}
     {#if since !== undefined}
       <span class="since">{since}</span>
     {/if}
@@ -106,7 +113,6 @@
           />
         {/if}
       </div>
-      {@render folded()}
     </div>
     <div class="work">
       {#if card !== null}
@@ -136,6 +142,14 @@
       {#if agent.kind === "subagent"}
         <span class="kind">Subagent</span>
       {/if}
+      {#if project !== undefined}
+        <bdi
+          class={["project", { missing: agent.project === null }]}
+          title={project}
+        >
+          {project}
+        </bdi>
+      {/if}
       {#each facts as text, place (place)}
         <bdi class="fact" title={text}>{text}</bdi>
       {/each}
@@ -148,9 +162,6 @@
     title={modelWords(agent)}
   >
     <bdi>{modelWords(agent)}</bdi>
-  </div>
-  <div class={["project", { missing: agent.project === null }]} title={project}>
-    <bdi>{project}</bdi>
   </div>
 </div>
 <div class="open" role="gridcell">
@@ -189,8 +200,7 @@
   }
 
   .details,
-  .work,
-  .project {
+  .work {
     block-size: 1.2rem;
     color: var(--quiet);
     font-size: 0.8125rem;
@@ -238,7 +248,10 @@
 
   .details {
     display: flex;
-    /* Since when somebody waits matters most. What has no room beside it goes to a second line, which nobody sees, and the tooltip has it. */
+    /*
+      What a folded branch says matters most, and then since when somebody waits. What has no room beside it goes to a second line, which nobody
+      sees, and the tooltip has it.
+    */
     flex-wrap: wrap;
     gap: 0 0.75rem;
     min-inline-size: 0;
@@ -305,6 +318,12 @@
     flex: none;
   }
 
+  /* They give way before the card's title does. */
+  .project,
+  .fact {
+    flex-shrink: 100000;
+  }
+
   .runs {
     grid-area: runs;
   }
@@ -330,7 +349,31 @@
     outline-offset: -2px;
   }
 
-  @container (width < 44rem) {
+  /* The title has the whole width up to "Open", and the model stands under its end. */
+  @container (width < 68rem) {
+    .runs {
+      align-self: end;
+    }
+
+    .model {
+      block-size: 1.2rem;
+      color: var(--quiet);
+      font-size: 0.8125rem;
+      line-height: 1.2rem;
+    }
+  }
+
+  @container (53rem <= width < 68rem) {
+    .what {
+      grid-column-end: runs-end;
+    }
+
+    .work {
+      margin-inline-end: 8.5rem;
+    }
+  }
+
+  @container (width < 53rem) {
     .marks,
     .state,
     .open {
@@ -340,7 +383,7 @@
     .state {
       align-items: center;
       display: flex;
-      gap: 0.75rem;
+      gap: 0 0.75rem;
     }
 
     .status {
@@ -352,24 +395,34 @@
     }
 
     .what {
+      padding-block: 0 0.3125rem;
+    }
+
+    .runs {
+      align-self: start;
+      max-inline-size: 10rem;
+      padding-block: 0.3125rem 0;
+    }
+
+    .model {
+      block-size: 1.35rem;
+      line-height: 1.35rem;
+    }
+  }
+
+  @container (width < 32rem) {
+    .what {
       padding-block: 0;
     }
 
     .runs {
-      display: flex;
-      gap: 0.75rem;
+      max-inline-size: none;
       padding-block: 0 0.3125rem;
     }
 
-    .model,
-    .project {
-      block-size: 1.2rem;
-      font-size: 0.8125rem;
-      line-height: 1.2rem;
-    }
-
     .model {
-      color: var(--quiet);
+      block-size: 1.2rem;
+      line-height: 1.2rem;
     }
   }
 </style>

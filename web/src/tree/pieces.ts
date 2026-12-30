@@ -10,7 +10,7 @@ export interface Piece {
 
 /** How much of a very long word stays, on each side of the letter that makes the difference. */
 const reach = 24;
-/** What lies between two pieces that stay, and is no longer than this, stays too. The mark for a cut would need as much room. */
+/** What lies beside a piece that stays, and is no longer than this, stays too. The mark for a cut would need as much room. */
 const gap = 3;
 
 /** How many letters two texts have in common at their start. */
@@ -30,14 +30,22 @@ function smallest(numbers: readonly number[]): number[] {
   return found;
 }
 
-/** From where to where the word goes that a letter is in. A space belongs to the words on both sides, since a title can end there or go on. */
+/** What stands between two words. So of "T01-S02" only "S02" has to stay, when all of them begin with "T01". A version such as "v1.20" is one word. */
+const isBetween = (letter: string | undefined): boolean =>
+  letter !== undefined && /[\s\-_:/]/u.test(letter);
+
+/** From where to where the word goes that a letter is in. What stands between two words belongs to both, since a title can end there or go on. */
 function wordAt(letters: readonly string[], place: number): [number, number] {
   let start = place;
-  while (start > 0 && place - start < reach && letters[start - 1] !== " ") {
+  while (start > 0 && place - start < reach && !isBetween(letters[start - 1])) {
     start -= 1;
   }
-  let end = letters[place] === " " ? place + 1 : place;
-  while (end < letters.length && end - place < reach && letters[end] !== " ") {
+  let end = isBetween(letters[place]) ? place + 1 : place;
+  while (
+    end < letters.length &&
+    end - place < reach &&
+    !isBetween(letters[end])
+  ) {
     end += 1;
   }
   return [start, end];
@@ -57,10 +65,10 @@ function cut(
   };
   for (const place of differences.toSorted((one, other) => one - other)) {
     const [start, end] = wordAt(letters, place);
-    add(start, done > 0 && start - done <= gap);
+    add(start, start - done <= gap);
     add(end, true);
   }
-  add(letters.length, false);
+  add(letters.length, done > 0 && letters.length - done <= gap);
   return pieces;
 }
 

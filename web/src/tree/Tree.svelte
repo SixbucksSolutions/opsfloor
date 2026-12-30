@@ -5,11 +5,18 @@
   import type { AgentId, Site } from "../api/types.ts";
   import { callersOf } from "../floor.ts";
   import type { PartProps } from "../live.svelte.ts";
-  import { timeWords } from "../words.ts";
   import AgentRow from "./AgentRow.svelte";
   import { Folds } from "./folds.svelte.ts";
   import { Stillness } from "./stillness.svelte.ts";
-  import { type Branch, type Row, rowsOf, treeOf } from "./tree.ts";
+  import {
+    type Branch,
+    branchesById,
+    renewed,
+    type Row,
+    rowsOf,
+    treeOf,
+  } from "./tree.ts";
+  import { momentWords } from "./words.ts";
 
   const { floor, link, isOld, today }: PartProps = $props();
 
@@ -29,6 +36,7 @@
     readonly silent: readonly Site[];
   }
 
+  const newest = $derived(treeOf(agents));
   const stillness = new Stillness();
   let last: Places | undefined;
   /**
@@ -38,16 +46,24 @@
   const places = $derived.by(() => {
     if (!stillness.isHeld || last === undefined || last.branches.length === 0) {
       last = {
-        branches: treeOf(agents),
+        branches: newest,
         silent: [...floor.sites.values()].filter(({ reporting }) => !reporting),
       };
     }
     return last;
   });
-  const rows = $derived(rowsOf(places.branches, (id) => folds.has(id)));
+  const isFolded = (id: AgentId): boolean => folds.has(id);
+  const rows = $derived(
+    renewed(rowsOf(places.branches, isFolded), branchesById(newest), isFolded),
+  );
 
   function isEmpty({ id }: Site): boolean {
     return agents.values().every(({ site }) => site !== id);
+  }
+
+  function lastReport(moment: string): string {
+    const said = momentWords("It last reported at", moment, today);
+    return said === undefined ? "" : `${said}.`;
   }
 
   let section: HTMLElement | undefined;
@@ -76,8 +92,11 @@
   }
 
   /** Folds a branch, or opens it, and leaves the keyboard on its row. A click gives no frame, which is for who uses the keyboard. */
-  function fold({ branch, isFolded }: Row, focusVisible?: boolean): void {
-    folds.set(branch.agent.id, !isFolded);
+  function fold(
+    { branch, isFolded: wasFolded }: Row,
+    focusVisible?: boolean,
+  ): void {
+    folds.set(branch.agent.id, !wasFolded);
     lineOf(branch.agent.id)?.focus({
       preventScroll: true,
       ...(focusVisible === undefined ? {} : { focusVisible }),
@@ -181,12 +200,15 @@
   const news = $derived({ rows, floor });
   let before: { readonly news: unknown; readonly focus: Focus | undefined };
 
+  // The news is in it so that this runs before any of it is drawn.
   $effect.pre(() => {
     before = { news, focus: focusNow() };
   });
 
   $effect(() => {
-    if (before.news !== news || before.focus === undefined) {
+    // Reading the news here makes this run after each of it. It can be newer than what was noted, when another effect changed something meanwhile.
+    const { rows: standing } = news;
+    if (before.focus === undefined) {
       return;
     }
     const { element, id, order } = before.focus;
@@ -198,9 +220,17 @@
       element.focus({ preventScroll: true });
       return;
     }
-    // Its row, or else the next one that is still there, or the one before.
+    // Its row, or else the folded one that it is in now, as after a click in another tab. When it has left, the next one, or the one before.
     const place = order.indexOf(id);
-    const near = [...order.slice(place), ...order.slice(0, place).toReversed()]
+    const around = standing
+      .filter(({ hidden }) => hidden.includes(id))
+      .map(({ branch }) => branch.agent.id);
+    const near = [
+      id,
+      ...around,
+      ...order.slice(place),
+      ...order.slice(0, place).toReversed(),
+    ]
       .map((one) => lineOf(one))
       .find((line) => line instanceof HTMLElement);
     (near ?? section)?.focus({ preventScroll: true });
@@ -227,7 +257,7 @@
         {#if site.seen_at === null}
           It has not reported since OpsFloor started.
         {:else}
-          It last reported at {timeWords(site.seen_at, today)}.
+          {lastReport(site.seen_at)}
         {/if}
       </p>
     </div>

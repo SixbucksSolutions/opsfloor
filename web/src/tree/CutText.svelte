@@ -11,7 +11,7 @@
 
 <bdi>
   {#each pieces as { text, stays }, place (place)}<span
-      class={{ stays, before: place < last, long: text.length > 3 }}
+      class={{ stays, before: place < last }}
     >
       {text}
     </span>{/each}
@@ -25,23 +25,28 @@
   }
 
   span {
-    flex: 0 1 auto;
-    min-inline-size: 0;
+    /* Room for the mark. No piece that can give way is much shorter than it. */
+    min-inline-size: 1.5em;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: pre;
   }
 
-  /* It gives way first, down to the mark that says that something is missing. */
-  .before {
-    flex-shrink: 1000000;
+  /*
+    What gives way first: what stands before a difference, down to the mark that says that something is missing, and then what stands after the last
+    one. Only when that is not enough does a difference get cut itself, and it says so too. The steps are that large so that the next one does not
+    lose even a part of a pixel, for which the browser would already draw its mark.
+  */
+  span {
+    flex-shrink: 100000;
   }
 
-  .before.long {
-    min-inline-size: 1.25em;
+  .before {
+    flex-shrink: 10000000000;
   }
 
   .stays {
-    flex: none;
+    flex-shrink: 1;
+    min-inline-size: 0;
   }
 </style>
