@@ -40,8 +40,9 @@ npm start
 - **The first start takes some minutes,** since it builds the program. After that it takes seconds.
 - **The page opens in your browser,** at `http://opsfloor.localhost:8822`. You can bookmark it: it works whenever OpsFloor runs.
 - **To stop it,** press Ctrl+C in its window, or close the window. An open page says that it has no news, and goes on by itself after the next start.
-- **When a browser is refused,** stop OpsFloor and start it again. That lets your usual browser in. For another browser, open the file that OpsFloor names at its
-  start in it.
+- **When a browser is refused,** stop OpsFloor and start it again. That lets in the browser that opens.
+- **When it is not the browser that you want,** open the file that OpsFloor names at its start in yours. Windows can have one browser for such a file and another
+  for links, and each browser has to be let in once.
 - **When the port is taken,** OpsFloor probably runs already, in another window.
 - **To bring it up to date:** stop it, `git pull`, and start it again.
 - **`npm start -- --help`** shows what else it can be told.

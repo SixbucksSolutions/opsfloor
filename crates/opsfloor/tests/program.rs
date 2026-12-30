@@ -270,6 +270,17 @@ fn a_word_that_makes_no_sense_starts_nothing() {
     assert!(!place.guard().exists());
 }
 
+/// An empty list looks as if all were well, so somebody has to say that nothing can be seen.
+#[test]
+fn a_computer_without_claude_code_is_told_so() {
+    let place = Place::new();
+    fs::remove_dir_all(place.folder.path().join("claude")).unwrap();
+    let mut program = place.start();
+    program.child.kill().unwrap();
+    let said = program.rest.take().unwrap().join().unwrap();
+    assert!(said.contains("Claude Code has no folder at"), "{said}");
+}
+
 /// Rust's library cannot press Ctrl+C on Windows, so there it has to be tried by hand.
 #[cfg(unix)]
 mod the_end {

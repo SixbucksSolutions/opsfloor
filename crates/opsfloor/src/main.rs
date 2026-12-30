@@ -18,7 +18,7 @@ mod page;
 mod ports;
 mod say;
 
-use std::{env, error::Error, io, panic, process::ExitCode, time::Duration};
+use std::{env, error::Error, io, panic, path::Path, process::ExitCode, time::Duration};
 
 use axum::{Router, extract::connect_info::IntoMakeServiceWithConnectInfo};
 use opsfloor_api::Ending;
@@ -106,7 +106,8 @@ async fn serve(options: &Options) -> Result<Ending, Box<dyn Error>> {
     let door = folders::real(guard.door())?;
     let address = guard.address();
 
-    let (api, ending) = opsfloor_api::start(sources()?);
+    let claude = folders::of_claude()?;
+    let (api, ending) = opsfloor_api::start(sources(&claude));
     let (pages, paths) = page::router(page);
     let service = guard.around(api.merge(pages), paths)?;
 
@@ -117,18 +118,28 @@ async fn serve(options: &Options) -> Result<Ending, Box<dyn Error>> {
         servers.spawn(serve_one(listener, service.clone(), end.clone()));
     }
 
-    say(&format!(
-        "OpsFloor runs. Stop it with Ctrl+C in this window.\n\
-         The page:                {address}\n\
-         Lets a browser in:       {}",
-        door.display()
-    ));
+    let mut lines = vec![
+        "OpsFloor runs. Stop it with Ctrl+C in this window.".to_owned(),
+        format!("The page:                {address}"),
+        format!("Lets a browser in:       {}", door.display()),
+        "Each browser has to be let in once. If the page opens in another one than you want, open that file in yours.".to_owned(),
+    ];
     if folders::is_an_apps_own(&door) {
-        say(
+        lines.push(
             "This folder is an app's private copy of AppData, since that app started OpsFloor. A start from Windows' own terminal has \
-             another one, and another secret.",
+             another one, and another secret."
+                .to_owned(),
         );
     }
+    if !claude.is_dir() {
+        // The page says that no agent runs, which looks as if all were well.
+        lines.push(format!(
+            "Claude Code has no folder at {}. So OpsFloor sees none of its agents until there is one. If yours is elsewhere, name it in \
+             CLAUDE_CONFIG_DIR and start OpsFloor again.",
+            claude.display()
+        ));
+    }
+    say(&lines.join("\n"));
     if options.opens_browser
         && let Err(why) = browser::open(&door)
     {
@@ -169,17 +180,16 @@ async fn serve_one(
 }
 
 /// Both readers of what Claude Code writes on this computer.
-fn sources() -> Result<Vec<Box<dyn Source>>, folders::NoFolder> {
+fn sources(claude: &Path) -> Vec<Box<dyn Source>> {
     let site = SourceSite {
         id: SiteId::new("laptop"),
         kind: SiteKind::Laptop,
         name: "Laptop".to_owned(),
     };
-    let folder = folders::of_claude()?;
-    Ok(vec![
-        Box::new(ClaudeSessions::new(site.clone(), &folder)),
-        Box::new(ClaudeDetails::new(folder, site)),
-    ])
+    vec![
+        Box::new(ClaudeSessions::new(site.clone(), claude)),
+        Box::new(ClaudeDetails::new(claude.to_owned(), site)),
+    ]
 }
 
 /// Ends when somebody presses Ctrl+C, or closes the window.

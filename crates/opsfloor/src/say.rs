@@ -14,7 +14,8 @@ use tracing_subscriber::fmt::{format::Writer, time::FormatTime};
 
 /// Says something. When nobody can read it anymore, such as after the window is gone, that is no reason to stop.
 pub(crate) fn say(text: &str) {
-    drop(writeln!(io::stdout(), "{text}"));
+    // In one piece, so that whoever reads it does not get half of it.
+    drop(io::stdout().write_all(format!("{text}\n").as_bytes()));
 }
 
 /// Says what went wrong.
