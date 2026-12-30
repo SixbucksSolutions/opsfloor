@@ -1,0 +1,528 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OpsFloor",
+    "description": "Who runs, where, on what, and who needs a person. A client MUST pass over a field and a kind of event that it does not know: new ones can come without a new version.",
+    "license": {
+      "name": "MIT",
+      "identifier": "MIT"
+    },
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/api/v1/agents": {
+      "get": {
+        "tags": ["calls"],
+        "description": "Every agent that is on the floor now.",
+        "operationId": "agents",
+        "responses": {
+          "200": {
+            "description": "Every agent, in no order that means anything.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Agent"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not OpsFloor's own page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/calls": {
+      "get": {
+        "tags": ["calls"],
+        "description": "Every agent that cannot go on without a person.",
+        "operationId": "calls",
+        "responses": {
+          "200": {
+            "description": "The one that has waited longest comes first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Call"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not OpsFloor's own page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "tags": ["calls"],
+        "description": "Everything there is now, and then each change as it happens, as server-sent events.",
+        "operationId": "events",
+        "responses": {
+          "200": {
+            "description": "Each event's data is one Event as JSON.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not OpsFloor's own page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "tags": ["calls"],
+        "description": "Every project that an agent works on now.",
+        "operationId": "projects",
+        "responses": {
+          "200": {
+            "description": "Every project, by name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Project"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not OpsFloor's own page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sites": {
+      "get": {
+        "tags": ["calls"],
+        "description": "Every machine that OpsFloor knows, and whether it reports.",
+        "operationId": "sites",
+        "responses": {
+          "200": {
+            "description": "Every machine.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Site"
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not OpsFloor's own page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Agent": {
+        "type": "object",
+        "description": "One agent, as the API gives it. A field that is not known is `null`, and never guessed.",
+        "required": [
+          "id",
+          "lab_id",
+          "lab",
+          "kind",
+          "parent",
+          "parent_from",
+          "model",
+          "effort",
+          "site",
+          "project",
+          "folder",
+          "ticket",
+          "title",
+          "status",
+          "waiting_for",
+          "commands",
+          "owner",
+          "open_url",
+          "seen_at"
+        ],
+        "properties": {
+          "commands": {
+            "type": ["integer", "null"],
+            "format": "int32",
+            "description": "How many shell commands run under it now.",
+            "minimum": 0
+          },
+          "effort": {
+            "type": ["string", "null"],
+            "description": "How hard the model thinks, as the lab writes it."
+          },
+          "folder": {
+            "type": ["string", "null"],
+            "description": "The folder that it works in."
+          },
+          "id": {
+            "$ref": "#/components/schemas/AgentId",
+            "description": "OpsFloor's own ID."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/Kind",
+            "description": "A session or a subagent."
+          },
+          "lab": {
+            "$ref": "#/components/schemas/Lab",
+            "description": "Who made it."
+          },
+          "lab_id": {
+            "type": "string",
+            "description": "The lab's ID."
+          },
+          "model": {
+            "type": ["string", "null"],
+            "description": "The model, as the lab writes it."
+          },
+          "open_url": {
+            "type": ["string", "null"],
+            "description": "The link that opens it in its own app. A client MUST NOT follow one that begins with `javascript:` or `data:`."
+          },
+          "owner": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Owner",
+                "description": "Who may write to its chat."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentId",
+                "description": "Who started it, of any lab and on any machine. That agent may not be in the list, or not yet."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "parent_from": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ParentFrom",
+                "description": "How we know the parent."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "project": {
+            "type": ["string", "null"],
+            "description": "The project that it works on."
+          },
+          "seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the source that knows its status last reported. No event is sent for a change of this alone, so in an event it is\nthe time of that event's cause."
+          },
+          "site": {
+            "$ref": "#/components/schemas/SiteId",
+            "description": "Where it runs."
+          },
+          "status": {
+            "$ref": "#/components/schemas/Status",
+            "description": "What it does right now."
+          },
+          "ticket": {
+            "type": ["string", "null"],
+            "description": "The card that it works on, such as `#0046`."
+          },
+          "title": {
+            "type": ["string", "null"],
+            "description": "The title of its session. It is text from an agent: a client MUST show it as text, and MUST NOT run it."
+          },
+          "waiting_for": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WaitingFor",
+                "description": "What it waits for. It is `null` unless the status is `waiting`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AgentId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "OpsFloor's own ID of an agent. A client MUST NOT read anything out of it."
+      },
+      "Call": {
+        "type": "object",
+        "description": "An agent that cannot go on without a person.",
+        "required": ["agent", "waiting_for", "began_at"],
+        "properties": {
+          "agent": {
+            "$ref": "#/components/schemas/AgentId",
+            "description": "Who calls."
+          },
+          "began_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Since when, as far as OpsFloor saw it."
+          },
+          "waiting_for": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WaitingFor",
+                "description": "What it needs."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "Event": {
+        "oneOf": [
+          {
+            "type": "object",
+            "description": "Everything there is now. It replaces all that the client has, and may come at any time.",
+            "required": ["agents", "sites", "type"],
+            "properties": {
+              "agents": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Agent"
+                },
+                "description": "Every agent, in no order that means anything."
+              },
+              "sites": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Site"
+                },
+                "description": "Every machine."
+              },
+              "type": {
+                "type": "string",
+                "enum": ["snapshot"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An agent is new, or something about it changed. It holds the whole agent.",
+            "required": ["agent", "type"],
+            "properties": {
+              "agent": {
+                "$ref": "#/components/schemas/Agent",
+                "description": "The agent as it is now."
+              },
+              "type": {
+                "type": "string",
+                "enum": ["agent"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "An agent ended, or its machine no longer knows it.",
+            "required": ["id", "type"],
+            "properties": {
+              "id": {
+                "$ref": "#/components/schemas/AgentId",
+                "description": "Which one."
+              },
+              "type": {
+                "type": "string",
+                "enum": ["agent_left"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "A machine is new, fell silent, or reports again.",
+            "required": ["site", "type"],
+            "properties": {
+              "site": {
+                "$ref": "#/components/schemas/Site",
+                "description": "The machine as it is now."
+              },
+              "type": {
+                "type": "string",
+                "enum": ["site"]
+              }
+            }
+          },
+          {
+            "type": "object",
+            "description": "Nothing happened, and the connection is alive. It comes at least every 15 seconds.",
+            "required": ["at", "type"],
+            "properties": {
+              "at": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When it was sent."
+              },
+              "type": {
+                "type": "string",
+                "enum": ["heartbeat"]
+              }
+            }
+          }
+        ],
+        "description": "One message of `GET /events`. Each is the `data` of one server-sent event, as JSON, with no `event` and no `id` of its own.\n\nThe first message on each connection is a `snapshot`, so a client that comes back needs nothing from before. Projects and calls\nhave no event, since both follow from the agents. A client MUST pass over a `type` that it does not know. It SHOULD take the\nconnection for lost after 45 seconds with no message."
+      },
+      "Kind": {
+        "type": "string",
+        "description": "What sort of agent it is.",
+        "enum": ["session", "subagent"]
+      },
+      "Lab": {
+        "type": "string",
+        "description": "The lab that made an agent, such as `anthropic` or `openai`. It is open text and no fixed list, so that another lab fits without\na change of the API.",
+        "examples": ["anthropic"]
+      },
+      "Owner": {
+        "type": "string",
+        "description": "Who may write to an agent's chat.",
+        "enum": ["opsfloor", "other"]
+      },
+      "ParentFrom": {
+        "type": "string",
+        "description": "How we know who started an agent. A later one in this list beats an earlier one, when two sources differ.",
+        "enum": ["lab", "opsfloor", "person"]
+      },
+      "Problem": {
+        "type": "object",
+        "description": "The body of every answer that is no success.",
+        "required": ["message"],
+        "properties": {
+          "message": {
+            "type": "string",
+            "description": "What went wrong, for a person to read. It MUST NOT hold a secret, nor say which part of a secret was wrong."
+          }
+        }
+      },
+      "Project": {
+        "type": "object",
+        "description": "Something that agents work on.",
+        "required": ["name", "agents"],
+        "properties": {
+          "agents": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How many agents work on it now, subagents too.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "Its name, as an agent's `project` has it."
+          }
+        }
+      },
+      "Site": {
+        "type": "object",
+        "description": "A machine that agents run on.",
+        "required": ["id", "kind", "name", "reporting", "seen_at"],
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/SiteId",
+            "description": "Its ID, which an agent names as its `site`."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SiteKind",
+            "description": "What sort of machine it is."
+          },
+          "name": {
+            "type": "string",
+            "description": "What a person calls it."
+          },
+          "reporting": {
+            "type": "boolean",
+            "description": "Whether every source on it reports. When one is silent, the list of its agents may lack some, and MUST NOT be shown as\ncalm, even when it is empty."
+          },
+          "seen_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When the source on it that has been silent for longest last reported. `null` when one never has. No event is sent for a\nchange of this alone."
+          }
+        }
+      },
+      "SiteId": {
+        "type": "string",
+        "description": "The ID of a machine, chosen by whoever sets it up, such as `laptop`.",
+        "examples": ["laptop"]
+      },
+      "SiteKind": {
+        "type": "string",
+        "description": "What sort of machine it is, for its logo.",
+        "enum": ["laptop", "aws", "other"]
+      },
+      "Status": {
+        "type": "string",
+        "description": "What an agent does right now.",
+        "enum": ["working", "waiting", "idle", "ended", "unknown"]
+      },
+      "WaitingFor": {
+        "type": "string",
+        "description": "What an agent waits for.",
+        "enum": ["permission", "answer", "other"]
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  // pyright's settings, for the check and for the language server. Our Python is no package: each file runs by itself, by
+  // `uv run`, and its header says which Python it gets.
+  "pythonVersion": "3.15",
+  "pythonPlatform": "Linux",
+  "typeCheckingMode": "strict",
+  "reportUnnecessaryTypeIgnoreComment": "error",
+  // These six only say that there is no type. They are off here for the tests alone, which run in seconds and say by
+  // themselves when a type is wrong. The check puts every other file on the `strict` list, where they are on.
+  "reportUnknownMemberType": false,
+  "reportUnknownArgumentType": false,
+  "reportUnknownVariableType": false,
+  "reportUnknownParameterType": false,
+  "reportUnknownLambdaType": false,
+  "reportMissingParameterType": false
+}

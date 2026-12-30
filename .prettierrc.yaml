@@ -1,0 +1,8 @@
+# Prettier's settings. It formats TypeScript, Svelte, HTML, CSS, JSON and YAML (ADR 0010). Its defaults stay.
+plugins:
+  # The whole path, since the plugin is not installed beside this file but in tools/.
+  - ./tools/node_modules/prettier-plugin-svelte/plugin.js
+overrides:
+  - files: "*.svelte"
+    options:
+      parser: svelte

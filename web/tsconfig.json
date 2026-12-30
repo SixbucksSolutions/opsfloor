@@ -1,0 +1,13 @@
+{
+  // The page, for TypeScript, for svelte-check and for the language server.
+  "extends": "./tsconfig.base.json",
+  // Without this, TypeScript 7 and svelte-check check no Svelte file at all, and the language server finds no use of a name in one.
+  "contentMappers": [
+    { "package": "@sveltejs/ts-content-mapper", "include": ["src/**/*"] }
+  ],
+  // Vite's settings run in Node and have a file of their own.
+  "include": ["src"],
+  // It says of every Svelte file that it is some component. Here each one has its real type.
+  "exclude": ["src/svelte.d.ts"],
+  "references": [{ "path": "./tsconfig.node.json" }]
+}

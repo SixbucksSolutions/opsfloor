@@ -65,7 +65,7 @@ A Claude session is seen by two sources. One knows its status, the other its tit
   HTML in a title, and a source that goes silent. Its table of moments is in the code.
 - **`record()`** runs any sources with a clock that takes no time, and gives every event that a page would have got. A test of a real source can
   use it too.
-- **`web/src/api/fake-events.json`** is that story as the page gets it, each event with its moment. So the page can be built before the API is there.
+- **`web/src/api/fake-events.ts`** is that story as the page gets it, each event with its moment. So the page can be built before the API is there.
 
 ## Generated files
 
@@ -75,7 +75,7 @@ A Claude session is seen by two sources. One knows its status, the other its tit
 |---|---|
 | `api/openapi.json` | The API's description |
 | `web/src/api/types.ts` | The page's types, made from that description |
-| `web/src/api/fake-events.json` | The story of the fake source |
+| `web/src/api/fake-events.ts` | The story of the fake source |
 
 - **When two branches both changed a shared type, these files collide.** Take either side, and run `npm run generate`.
 
@@ -86,5 +86,11 @@ A Claude session is seen by two sources. One knows its status, the other its tit
 | `npm run setup` | Sets up a fresh clone, and turns the hook on |
 | `npm run check` | Runs every check. On a person's computer it also formats. `npm run check -- --list` names them |
 | `npm run generate` | Makes the generated files |
+
+- **`npm run check -- rust`** runs only the checks whose name begins with `rust`, for between two edits. It does not stand for the whole run.
+- **While the page is worked on,** `npm run dev` in `web/` passes on what it asks of `/api` to `127.0.0.1:8822`. `OPSFLOOR_API_PORT` names another port.
+- **A new kind of file** fails the check until `tools/files.ts` knows it and it has its linter and formatter
+  ([ADR 0010](adr/0010-strict-but-sane-linting.md)). What lies in a folder named `recordings` is left as it is.
+- **Tests join by themselves:** those of a crate by `cargo test`, those of the page by the script `test` in `web/package.json`.
 
 They need Node, `uv`, and `rustup`. The versions are in `.node-version` and `rust-toolchain.toml`.

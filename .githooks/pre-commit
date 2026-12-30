@@ -1,0 +1,10 @@
+#!/bin/sh
+# Puts what is staged into the team's format (ADR 0010). `npm run setup` turns it on. It MUST NOT stop a commit: when it
+# cannot format, it says so, and the check finds the format later.
+if ! command -v node >/dev/null 2>&1; then
+	echo "Not formatted: Node is not on the PATH. The commit goes on as it is." >&2
+	exit 0
+fi
+node tools/format-staged.ts ||
+	echo "Not formatted: tools/format-staged.ts failed. The commit goes on as it is." >&2
+exit 0
