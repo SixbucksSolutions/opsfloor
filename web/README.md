@@ -79,7 +79,8 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
 
 - **Text from an agent or a card MUST go into the page as `{text}`.** An agent's link MUST go through `safeLink`, and a card's through `cardLink`, which
   also takes `http:` to this computer.
-- **Only what needs a person is yellow,** with `--call` and `--on-call`. Doubt is orange, with `--doubt`.
+- **Only two things are yellow,** with `--call` and `--on-call`: what needs a person, which is always full, and the caution tape of a light that cannot
+  tell, which is always striped ([ADR 0004](../docs/adr/0004-needs-terry-is-an-active-signal.md)). Doubt about one agent is orange, with `--doubt`.
 - **An image MUST be a file of the page.** The content policy refuses a `data:` address, so `vite.config.ts` keeps Vite from making any.
 - **News about an agent MUST NOT move the row of another one, at any width.** The order of the rows, the place of a new one, and what a row does with a long
   text are for the tree to say. `floor.agents` keeps each agent at its place and puts a new one last, and the tree MAY order its rows otherwise.

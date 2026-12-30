@@ -468,6 +468,13 @@
     }
   }
 
+  /* With a sentence below the word there is room for a larger plate only from here on. */
+  @media (width >= 44rem) {
+    .unknown .words:has(p) {
+      padding: 1rem 1.25rem;
+    }
+  }
+
   @media (width < 44rem) {
     h2 {
       font-size: 1.25rem;
