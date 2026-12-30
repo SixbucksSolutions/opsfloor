@@ -1,0 +1,25 @@
+[package]
+name = "opsfloor"
+description = "OpsFloor: one screen that shows every coding agent, and who needs you"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+# What the story that fills this crate can be seen to need. It MAY take out what it does not use.
+[dependencies]
+axum.workspace = true
+opsfloor-api.workspace = true
+opsfloor-claude-details.workspace = true
+opsfloor-claude-sessions.workspace = true
+opsfloor-core.workspace = true
+opsfloor-guard.workspace = true
+rust-embed.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,5 @@
+# SQLFluff's settings. It is the linter and the only formatter of SQL (ADR 0010).
+[sqlfluff]
+dialect = sqlite
+# A file is plain SQL, with nothing to fill in.
+templater = raw

@@ -1,0 +1,2 @@
+# ShellCheck's settings. The checks that it leaves off by itself are on too, and each finding fails the check (ADR 0010).
+enable=all

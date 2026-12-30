@@ -1,0 +1,44 @@
+# rumdl's settings. It is the linter and the only formatter of Markdown (ADR 0010). Every rule is on, those that it leaves
+# off by itself among them, and each finding fails the check. One that is off or changed here says why.
+
+[global]
+extend-enable = ["ALL"]
+disable = [
+    "MD013",  # Length is no mistake.
+    "MD032",  # Many lists begin right under the line that announces them, and are still lists.
+    "MD038",  # A space at the edge of a piece of code can be part of what a program prints.
+    "MD040",  # A block that shows a command or an output has no language.
+    "MD060",  # Lined up columns make one longer cell change every row, so two stories that touch one table collide.
+    "MD063",  # Our headings are sentences.
+    "MD097",  # The head of a table MAY name a field or a file as code.
+]
+# These are reported and not corrected. The formatter would change what a page says, and only its writer knows what was meant.
+unfixable = [
+    "MD001",  # The level of a heading.
+    "MD011",  # A link that is written the wrong way around.
+    "MD014",  # A `$` before a command.
+    "MD018",  # A `#` without a space. `#mvp` at the start of a line is a word of a card, and no heading.
+    "MD025",  # A second title.
+    "MD026",  # The mark at the end of a heading.
+    "MD029",  # The number of a step.
+    "MD036",  # A line in bold that could be a heading.
+    "MD042",  # A link to nothing.
+    "MD056",  # A row with too few or too many cells.
+    "MD067",  # The order of footnotes.
+    "MD069",  # Two markers of a list in a row.
+    "MD073",  # A table of contents.
+    "MD075",  # Rows without a table.
+    "MD084",  # Characters that nobody sees.
+    "MD088",  # Quotes and dashes.
+    "MD096",  # The order of rows.
+    "MD099",  # Characters that are written by name.
+]
+
+[per-file-ignores]
+"CLAUDE.md" = ["MD041"]  # It is one line for Claude Code, which reads AGENTS.md through it, and no page.
+
+[MD004]
+style = "dash"
+
+[MD018]
+magiclink = true  # `#0046` at the start of a line is a card's number.

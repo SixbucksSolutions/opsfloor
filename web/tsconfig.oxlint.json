@@ -1,0 +1,7 @@
+{
+  // The page for Oxlint, which refuses `contentMappers` and takes no other file than tsconfig.json. So the check copies the page
+  // aside and gives it this one as tsconfig.json.
+  "extends": "./tsconfig.base.json",
+  "include": ["src"],
+  "references": [{ "path": "./tsconfig.node.json" }]
+}

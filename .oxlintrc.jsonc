@@ -1,0 +1,139 @@
+{
+  // Oxlint's settings, for every TypeScript file (ADR 0010). Every group of finished rules is on, "nursery" is Oxlint's name for
+  // the unfinished ones. A rule that is off or changed here says why. An exemption in the code says why too, in its own line:
+  // `// oxlint-disable-next-line <rule> -- <reason>`.
+  "$schema": "./tools/node_modules/oxlint/configuration_schema.json",
+  "plugins": [
+    "typescript",
+    "unicorn",
+    "oxc",
+    "import",
+    "promise",
+    "node",
+    "jsdoc",
+    "vitest",
+  ],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "error",
+    "pedantic": "error",
+    "perf": "error",
+    "style": "error",
+    "restriction": "error",
+  },
+  "options": { "reportUnusedDisableDirectives": "error" },
+  // `npm run generate` writes them. TypeScript itself still checks them.
+  "ignorePatterns": ["web/src/api/fake-events.ts", "web/src/api/types.ts"],
+  "rules": {
+    // They forbid parts of the language that every browser and Node of ours has.
+    "oxc/no-async-await": "off",
+    "oxc/no-optional-chaining": "off",
+    "oxc/no-rest-spread-properties": "off",
+    "eslint/no-ternary": "off",
+    "eslint/no-undefined": "off",
+
+    // Each asks for the opposite of another rule, or of what our tools need.
+    "import/no-named-export": "off", // Against `no-default-export`.
+    "import/prefer-default-export": "off", // The same.
+    "unicorn/number-literal-case": "off", // Prettier decides it, and writes the digits of `0xef` in lowercase.
+    // `promise-function-async` wants the word `async`, and this one then an `await`, so a stand-in in a test could not be written.
+    "typescript/require-await": "off",
+    "typescript/explicit-member-accessibility": [
+      "error",
+      { "accessibility": "no-public" },
+    ], // `public` is what it is anyway.
+    "vitest/no-importing-vitest-globals": "off", // Our tests import what they use.
+    "vitest/prefer-lowercase-title": "off", // A line that a person reads starts with a capital (AGENTS.md).
+    "vitest/require-hook": "off", // It takes every file for a test.
+    "eslint/capitalized-comments": "off", // Many begin with the name of a program, such as npm.
+    "eslint/require-await": "off", // For the same reason as `typescript/require-await`.
+    "eslint/default-case": "off", // `switch-exhaustiveness-check` knows which cases there are.
+    "eslint/init-declarations": "off", // TypeScript finds a variable that is read before it has a value.
+    "unicorn/no-null": "off", // The API says `null` for what is not known.
+    "vitest/prefer-to-be-falsy": "off", // `toBe(false)` asks for more.
+    "vitest/prefer-to-be-truthy": "off", // The same.
+
+    // Changed, so that they find mistakes alone.
+    // Node waits for a test by itself.
+    "typescript/no-floating-promises": [
+      "error",
+      {
+        "allowForKnownSafeCalls": [
+          {
+            "from": "package",
+            "package": "node:test",
+            "name": ["describe", "it", "test"],
+          },
+        ],
+      },
+    ],
+    "eslint/no-void": ["error", { "allowAsStatement": true }], // It says that nobody waits for a promise on purpose.
+    "eslint/no-use-before-define": ["error", { "functions": false }], // A function is there before its line.
+    "unicorn/filename-case": [
+      "error",
+      { "cases": { "kebabCase": true, "pascalCase": true } },
+    ], // As App.svelte.
+
+    // What the types say already.
+    "jsdoc/require-param": "off",
+    "jsdoc/require-returns": "off",
+    // Buffer and what else Node gives can be changed, so it would report nearly every function.
+    "typescript/prefer-readonly-parameter-types": "off",
+    // We wait inside of a loop where one step comes after another.
+    "eslint/no-await-in-loop": "off",
+
+    // A file with declarations alone is a script on purpose.
+    "import/unambiguous": "off",
+
+    // A size has no mistake in it.
+    "eslint/max-lines": "off",
+    "import/max-dependencies": "off",
+    "eslint/max-lines-per-function": "off",
+    "eslint/max-params": "off",
+    "eslint/max-statements": "off",
+    "eslint/no-magic-numbers": "off",
+
+    // Taste. None of what they find is a mistake.
+    "eslint/func-style": "off",
+    "eslint/id-length": "off",
+    "eslint/no-inline-comments": "off",
+    "eslint/no-plusplus": "off",
+    "eslint/one-var": "off",
+    "eslint/sort-imports": "off",
+    "eslint/sort-keys": "off", // What belongs together stands together.
+    "import/consistent-type-specifier-style": "off",
+    "import/exports-last": "off",
+    "import/group-exports": "off",
+    "import/no-relative-parent-imports": "off",
+    "unicorn/no-await-expression-member": "off",
+    "vitest/no-hooks": "off",
+    "vitest/padding-around-all": "off",
+    "vitest/padding-around-expect-groups": "off",
+    "vitest/prefer-expect-assertions": "off",
+    "vitest/require-test-timeout": "off", // Vitest stops each test after 5 seconds.
+    "vitest/require-top-level-describe": "off",
+  },
+  "overrides": [
+    {
+      // These run in Node, as commands that a person reads, and do one thing at a time.
+      "files": ["tools/**", "**/*.config.*"],
+      "rules": {
+        "eslint/no-console": "off",
+        "import/no-nodejs-modules": "off",
+        "node/no-sync": "off",
+        "node/no-top-level-await": "off",
+        "vitest/no-import-node-test": "off", // The tools are tested with what Node has. Only the page has Vitest.
+      },
+    },
+    {
+      // Vite and ESLint take their settings from what the file exports by default.
+      "files": ["**/*.config.*"],
+      "rules": { "import/no-default-export": "off" },
+    },
+    {
+      // It is meant for the files that Node reads. Here it finds only Svelte's `flushSync`, which a test of the page needs.
+      "files": ["web/src/**"],
+      "rules": { "node/no-sync": "off" },
+    },
+  ],
+}

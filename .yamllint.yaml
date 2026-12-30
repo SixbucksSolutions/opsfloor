@@ -1,0 +1,29 @@
+# yamllint's settings. Every rule is on, those that its default leaves off among them, and a warning fails the check
+# (ADR 0010). One that is off or changed here says why.
+extends: default
+rules:
+  # Prettier, which formats YAML, writes one space inside braces.
+  braces:
+    min-spaces-inside: 1
+    max-spaces-inside: 1
+    min-spaces-inside-empty: 0
+    max-spaces-inside-empty: 0
+  # Prettier puts one space before a comment.
+  comments: { min-spaces-from-content: 1 }
+  empty-values: enable
+  float-values:
+    require-numeral-before-decimal: true
+    forbid-scientific-notation: true
+    forbid-nan: true
+    forbid-inf: true
+  octal-values: enable
+  # `on:` is how a workflow of GitHub begins, and it is no truth value there.
+  truthy: { check-keys: false }
+  # Off: a file of ours holds one document, and a missing `---` is no mistake.
+  document-start: disable
+  # Off: the keys of a workflow stand in the order that GitHub's own pages have, and not by the alphabet.
+  key-ordering: disable
+  # Off: length is no mistake.
+  line-length: disable
+  # Off: it asks for quotes around every string. The mistakes that quotes prevent are found by `truthy` and `octal-values`.
+  quoted-strings: disable

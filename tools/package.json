@@ -1,0 +1,16 @@
+{
+  "name": "opsfloor-tools",
+  "//": "Behind on purpose, since ADR 0012 lets a release wait for 3 days: oxlint (1.100.0 came out on 2026-12-28) and svelte (5.63.1 on 2026-12-29).",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "oxlint": "1.99.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "prettier": "3.10.3",
+    "prettier-plugin-svelte": "4.2.0",
+    "pyright": "1.1.414",
+    "svelte": "5.63.0",
+    "typescript": "7.1.2"
+  }
+}

@@ -1,0 +1,14 @@
+{
+  // Vite's settings run in Node and not in a browser, so they get Node's types, and the page does not.
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    // A project that another one refers to MUST have these. The check asks for no output all the same.
+    "composite": true,
+    "noEmit": false,
+    "emitDeclarationOnly": true,
+    "tsBuildInfoFile": "node_modules/.cache/tsconfig.node.tsbuildinfo",
+    "lib": ["esnext"],
+    "types": ["node"]
+  },
+  "include": ["vite.config.ts"]
+}

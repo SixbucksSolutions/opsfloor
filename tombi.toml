@@ -1,0 +1,33 @@
+# Tombi's settings. It is the linter and the only formatter of TOML (ADR 0010). Every warning fails the check. A rule that is
+# off or changed here says why.
+
+[format.rules]
+# The width that our TOML files have had from the start, and Cargo's own.
+indent-width = 4
+# `[target.'cfg(windows)'.dependencies]` is how Cargo's own book writes it.
+key-quote-style = "preserve"
+
+[lint.rules]
+# Off: Cargo.toml has the lints at its end, since they are long, and `[profile]` before them. The order means nothing.
+tables-out-of-order = "off"
+
+[[schemas]]
+path = "tombi://www.schemastore.org/cargo.json"
+include = ["Cargo.toml"]
+# The schema asks for TOML 1.1, and the formatter then breaks a table in braces over several lines, which is an error in
+# TOML 1.0 and so for an older Cargo.
+toml-version = "v1.0.0"
+
+# Off: the schema's order is by the alphabet, and dependencies MAY stand by what they are for, with comments between them.
+[schema.format.rules.array-values-order]
+enabled = false
+
+[schema.format.rules.table-keys-order]
+enabled = false
+
+# Without the network, Tombi has no schema of the tables of lints, and says so as a warning. Cargo itself reads them, and
+# `rust-lint` reports what it does not know.
+[[schemas]]
+root = "workspace.lints"
+path = "tools/any.schema.json"
+include = ["Cargo.toml"]

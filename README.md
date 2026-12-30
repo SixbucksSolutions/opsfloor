@@ -9,7 +9,7 @@ room for a third lab later.
 
 ## Status
 
-**The design is accepted, and there is no code yet.** This repository holds the vision, the decisions and what we learned about existing tools.
+**The first sprint is being built, and nothing can be used yet.** The shared types and the checks are here, and the parts that build on them come next.
 
 ## What it will do
 
@@ -27,6 +27,7 @@ kanban board, which stays the only place where cards are kept.
 |---|---|
 | [docs/vision.md](docs/vision.md) | What Terry wants and why, in his words |
 | [docs/design.md](docs/design.md) | How the MVP is built, and its nine sprints |
+| [docs/contract.md](docs/contract.md) | How the parts of the code meet, whose place is where, and the commands |
 | [docs/handoff-mvp-sprint01.md](docs/handoff-mvp-sprint01.md) | Where sprint 01 stands, and how it starts |
 | [docs/adr/](docs/adr/README.md) | The decisions so far, each with its reason |
 | [docs/existing-tools.md](docs/existing-tools.md) | What the Claude app, Codex, T3 Code and others can and cannot do |

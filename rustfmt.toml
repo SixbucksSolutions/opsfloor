@@ -1,0 +1,2 @@
+# rustfmt's own defaults. The edition stands here too, because the hook gives rustfmt a file without its Cargo.toml.
+edition = "2024"

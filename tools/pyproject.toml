@@ -1,0 +1,14 @@
+# The checkers that PyPI has. uv installs them into tools/.venv from uv.lock, which has the digest of each.
+[project]
+name = "opsfloor-tools"
+version = "0"
+requires-python = "==3.15.*"
+dependencies = [
+    "ruff==0.17.8",
+    "rumdl==0.4.4",  # 0.4.5 came out on 2026-12-29, and ADR 0012 lets it wait
+    "shellcheck-py==0.12.0.1",
+    "shfmt-py==4.3.0",
+    "sqlfluff==4.6.1",
+    "tombi==1.12.8",  # 1.12.10 came out on 2026-12-28, and waits too
+    "yamllint==1.38.0",
+]
