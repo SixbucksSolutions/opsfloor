@@ -219,6 +219,14 @@ the documentation of [Claude Code](https://code.claude.com/docs/en/fast-mode) an
 - **With fast mode on, new sessions start on Opus 5.5** where the account would start on Opus 5.6. So the model can change with it.
 - **It is always paid from usage credits,** also when the plan has room. An agent MUST NOT turn it on without Terry's yes.
 
+## How much of a subscription's week is used
+
+Looked up on 2026-12-30 for `#0090`. Both labs say how much is used, how long the window is or which one it is, and when it starts anew:
+
+- **Codex writes it into each thread's file:** `rate_limits` in the lines `token_count`, with `used_percent`, `window_minutes` (10080 is a week) and `resets_at`. Seen in throwaway chats with 0.180.0 on Linux. The newest line of any chat of the same account counts.
+- **Claude Code gives it to a status line command:** `rate_limits.seven_day` with `used_percentage` and `resets_at`, for claude.ai subscribers and only after a session's first answer (read in [its documentation](https://code.claude.com/docs/en/statusline)). Such a
+  command is a setting of the user's, so it is Terry's to set up. No other place was looked for.
+
 ## Hooks: how an app can say that it waits
 
 Codex's are read, and Claude Code's were tried on 2026-12-29 where the list below says so. No hook seems to be needed to see a prompt in the Claude app
