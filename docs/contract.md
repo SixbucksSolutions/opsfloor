@@ -85,6 +85,7 @@ An agent's `ticket` comes from no source of agents. The floor takes it from the 
   until the other source has something new to say about them.
 - **A field that no source states is `null`.**
 - **`speed` is `standard`, `fast` or `ultrafast`, the same for every lab.** Each source puts its lab's word into one of these. A word that it does not know, or none, is `null`, and MUST NOT become `standard`.
+- **`opsfloor_core::project::of_folder` says which project a folder belongs to, and every source MUST ask it.** One project MUST NOT show up under two names. It is the one part of `opsfloor-core` that reads the disk, so a source calls it where waiting is allowed.
 
 ## The agents of Codex
 
@@ -115,7 +116,7 @@ What Codex writes, and how we know it, is in [existing-tools.md](existing-tools.
 | **`status`** | `working` while its last turn has no end on file, and `idle` otherwise. `waiting` for an answer while a question has none |
 | **`title`** | The name that somebody gave the thread. Without one, what Codex takes for its title: the first line of its first message, cut to a row, and for a subagent the name of its task |
 | **`speed`** | `service_tier`: `default` is `standard`, `priority` is `fast`, `ultrafast` is that. Often there is none, and then it is `null` |
-| **`project`** | The folder, by the same rule as for Claude's agents, so that both labs work on one project |
+| **`project`** | The folder, by `opsfloor_core::project::of_folder`, as for Claude's agents |
 | **`commands`, `owner`** | Not known, so `null` |
 | **`open_url`** | `codex://threads/` and the ID, for a subagent that of the thread at the top. A link that a subagent shares with its session is the session's for a card that is signed with it |
 | **`waiting` for permission** | The hook, see below. The file says nothing of it |

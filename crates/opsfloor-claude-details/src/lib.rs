@@ -16,7 +16,6 @@ mod lines;
 mod note;
 mod origin;
 pub mod programs;
-pub mod project;
 mod records;
 mod watches;
 
@@ -29,9 +28,12 @@ use std::{
     time::Duration,
 };
 
-use opsfloor_core::source::{
-    FloorClosed, HEARTBEAT_EVERY, Report, Reporter, Running as SourceRunning, Source, SourceInfo,
-    SourceSite,
+use opsfloor_core::{
+    project,
+    source::{
+        FloorClosed, HEARTBEAT_EVERY, Report, Reporter, Running as SourceRunning, Source,
+        SourceInfo, SourceSite,
+    },
 };
 use tokio::{
     task::spawn_blocking,

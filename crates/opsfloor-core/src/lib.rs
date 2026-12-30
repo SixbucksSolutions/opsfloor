@@ -45,4 +45,5 @@ pub mod fake;
 pub mod floor;
 pub mod light;
 pub mod place;
+pub mod project;
 pub mod source;

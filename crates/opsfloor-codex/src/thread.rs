@@ -63,7 +63,7 @@ pub struct Thread {
     pub title: Option<String>,
     /// The folder that it works in.
     pub folder: Option<String>,
-    /// The project of that folder, by the same rule as for Claude's agents.
+    /// The project of that folder, by [`of_folder`](opsfloor_core::project::of_folder).
     pub project: Option<String>,
     /// The model, as Codex writes it.
     pub model: Option<String>,
