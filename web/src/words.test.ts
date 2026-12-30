@@ -53,8 +53,12 @@ describe("What the page says", () => {
     expect(needWords(null, false)).toBe("Waiting");
   });
 
-  it("Follows only claude:// and https://", () => {
-    const good = ["claude://resume?session=made-up", "https://example.com"];
+  it("Follows only claude://, codex://threads/ and https://", () => {
+    const good = [
+      "claude://resume?session=made-up",
+      "codex://threads/made-up",
+      "https://example.com",
+    ];
     const bad = [
       // oxlint-disable-next-line eslint/no-script-url -- The page MUST NOT follow it.
       "javascript:alert(1)//https://example.com",
@@ -64,6 +68,13 @@ describe("What the page says", () => {
       "https:example.com",
       "HTTPS://example.com",
       "\nclaude://resume",
+      "codex://settings",
+      "codex://threads",
+      "codex://threads.example.com/made-up",
+      "codex:threads/made-up",
+      "CODEX://threads/made-up",
+      " codex://threads/made-up",
+      "vscode://threads/made-up",
       "",
       null,
     ];
@@ -120,5 +131,6 @@ describe("What the page says", () => {
     expect(targetOf("https://example.com")).toBe("_blank");
     expect(targetOf("http://127.0.0.1:8811/")).toBe("_blank");
     expect(targetOf("claude://resume")).toBeUndefined();
+    expect(targetOf("codex://threads/made-up")).toBeUndefined();
   });
 });

@@ -35,32 +35,47 @@ export function seesEverything({
 }
 
 /**
- * The maps, that of the calls too, are in the order of the page. An entry keeps its place for as long as it is there, whatever changes about it,
- * and a new one comes last. So nothing changes places because of news about another one.
+ * In the maps, that of the calls too, an entry keeps its place for as long as it is there, whatever changes about it, and a new one comes last. So a
+ * part that shows them in this order moves nothing because of news. The tree MAY put its rows into an order of its own.
  */
 export interface Floor {
   readonly agents: ReadonlyMap<AgentId, Agent>;
   readonly sites: ReadonlyMap<SiteId, Site>;
   readonly light: PageLight;
+  /** The light letter by letter as OpsFloor said it, from which `after` makes `light`. No part of the page shows this one. */
+  readonly said: PageLight;
   /** Whether somebody can make OpsFloor's news stop on purpose. */
   readonly drill: boolean;
 }
+
+const unlit: PageLight = {
+  state: "unknown",
+  calls: new Map(),
+  gaps: [],
+  unclear: [],
+};
 
 /** What the page has before the first news. Nobody knows yet whether anybody calls, so the light is not calm. */
 export const emptyFloor: Floor = {
   agents: new Map(),
   sites: new Map(),
-  light: { state: "unknown", calls: new Map(), gaps: [], unclear: [] },
+  light: unlit,
+  said: unlit,
   drill: false,
 };
 
-/** The entries by what a person reads, so that their order is the same after each reload. */
+/**
+ * The entries by what a person reads, so that their order is the same after each reload. What is no text counts as none: it costs its own row, and
+ * MUST NOT cost the others theirs.
+ */
 function sorted<Entry extends { readonly id: string }>(
   entries: readonly Entry[],
-  words: (entry: Entry) => readonly string[],
+  words: (entry: Entry) => readonly unknown[],
 ): readonly Entry[] {
   const key = (entry: Entry): string =>
-    [...words(entry), entry.id].join("\u{0}");
+    [...words(entry), entry.id]
+      .map((word) => (typeof word === "string" ? word : ""))
+      .join("\u{0}");
   return entries.toSorted((one, other) => key(one).localeCompare(key(other)));
 }
 
@@ -154,23 +169,47 @@ export function callersOf({
   return callers;
 }
 
+/**
+ * The light with the agents that only this page cannot tell about. OpsFloor sees everything then, and an agent is unknown here all the same, since
+ * a newer OpsFloor gave it a status that this page has no word for. It may wait, so the light is not calm.
+ */
+function lightFor({ agents, said }: Pick<Floor, "agents" | "said">): PageLight {
+  const unclear = seesEverything(said)
+    ? [...agents.values()].filter(({ status }) => status === "unknown")
+    : [];
+  return unclear.length === 0
+    ? said
+    : {
+        ...said,
+        state: said.state === "on" ? "on" : "unknown",
+        unclear: unclear.map(({ id }) => id),
+      };
+}
+
 /** The floor after an event. The one from before stays as it was. */
 export function after(floor: Floor, event: Event): Floor {
+  const next = changed(floor, event);
+  return next === floor ? floor : { ...next, light: lightFor(next) };
+}
+
+/** The floor after an event, with the light from before it. */
+function changed(floor: Floor, event: Event): Floor {
   switch (event.type) {
     case "snapshot": {
       return {
+        ...floor,
         agents: placed(
           floor.agents,
           sorted(
             event.agents.map((agent) => understood(agent)),
-            ({ project, title }) => [project ?? "", title ?? ""],
+            ({ project, title }) => [project, title],
           ),
         ),
         sites: placed(
           floor.sites,
           sorted(event.sites, ({ name }) => [name]),
         ),
-        light: understoodLight(floor.light, event.light),
+        said: understoodLight(floor.said, event.light),
         drill: event.drill,
       };
     }
@@ -188,7 +227,7 @@ export function after(floor: Floor, event: Event): Floor {
       return { ...floor, sites: new Map(floor.sites).set(site.id, site) };
     }
     case "light": {
-      return { ...floor, light: understoodLight(floor.light, event.light) };
+      return { ...floor, said: understoodLight(floor.said, event.light) };
     }
     case "heartbeat": {
       break;

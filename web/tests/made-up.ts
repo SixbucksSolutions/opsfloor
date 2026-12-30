@@ -184,6 +184,11 @@ export const busyFloor: readonly Agent[] = [
   }),
 ];
 
+/** The same, and OpsFloor can tell what each one does. With an agent that is unknown it never says that its light is calm. */
+export const clearFloor: readonly Agent[] = busyFloor.filter(
+  ({ status }) => status !== "unknown",
+);
+
 /** The light that goes with `busyFloor`, with one of each sort of call. */
 export const busyLight: Light = light({
   calls: [

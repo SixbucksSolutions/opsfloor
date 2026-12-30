@@ -82,7 +82,7 @@ pub struct Signature {
 /// A card is in a lane that says that it needs a person.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct CardCall {
-    /// What the person has to do, as whoever moved the card wrote it. `None` when nobody wrote it. The page then shows the card's title,
+    /// What the person has to do, as whoever moved the card wrote it. `None` when nobody wrote it, and never an empty text. The page then shows the card's title,
     /// so a source MUST NOT put the title here.
     pub what: Option<String>,
     /// The link with which the agent that calls signed. `None` when no signature counts.

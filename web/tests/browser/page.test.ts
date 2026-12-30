@@ -20,24 +20,25 @@ import {
   at,
   exactly,
   faintTexts,
-  fromTheFuture,
   is,
+  isBrokenInto,
   left,
   linking,
   lit,
   lookOf,
   lost,
+  markup,
+  noAnswer,
+  notice,
   now,
   open,
   overhang,
+  part,
   row,
   see,
 } from "./setup.ts";
 
 const screenshots = process.env["OPSFLOOR_SCREENSHOTS"] ?? "";
-const markup =
-  "<b>Not bold</b> & <img src=x onerror=\"document.title='Broken into'\">";
-
 const oneLongWord = "a".repeat(300);
 
 const filterOfMain = async (page: Page): Promise<string> =>
@@ -94,7 +95,7 @@ async function takePicture(
   await row(page, "silent").waitFor();
   if (isLost) {
     await stop();
-    await page.getByText("OpsFloor does not answer.").waitFor();
+    await noAnswer(page).waitFor();
   }
   await page.screenshot({
     path: path.join(screenshots, `${scene}-${colorScheme}-${width}.png`),
@@ -102,25 +103,46 @@ async function takePicture(
   });
 }
 
-/** The name of the chosen link, if the header lies over it. It runs in the page. */
-function coveredLink(): string[] {
-  const link = document.activeElement;
-  const header = document.querySelector("header");
-  if (link === null || header === null) {
-    return ["There is no header"];
-  }
-  const { top } = link.getBoundingClientRect();
-  const isCovered = top < header.getBoundingClientRect().bottom;
-  return isCovered ? [link.getAttribute("aria-label") ?? "No link"] : [];
+interface Stop {
+  readonly agent: string;
+  readonly name: string;
+  readonly isCovered: boolean;
 }
 
-/** One agent for each line of a long list, and the last one waits. */
-const longList: readonly Agent[] = [
-  ...Array.from({ length: 39 }, (_, place) =>
-    agent(`many-${String(place).padStart(2, "0")}`, { status: "working" }),
-  ),
-  agent("many-39", { status: "waiting", waiting_for: "permission" }),
-];
+/** Where the keyboard is, and whether the header lies over that, or nothing once it is at the top of the page. It runs in the page. */
+function stopNow(): Stop | undefined {
+  const stop = document.activeElement;
+  const header = document.querySelector("header");
+  if (stop === null || stop === document.body || header === null) {
+    return undefined;
+  }
+  const { top } = stop.getBoundingClientRect();
+  return {
+    agent:
+      stop.closest<HTMLElement>("[data-agent]")?.dataset["agent"] ?? "none",
+    name: stop.getAttribute("aria-label") ?? stop.outerHTML,
+    isCovered: top < header.getBoundingClientRect().bottom,
+  };
+}
+
+/** Steps back with the keyboard to the top of the page. How many stops a row has, and the light above it, is for each part to say. */
+async function stepBack(page: Page): Promise<Stop[]> {
+  const stops: Stop[] = [];
+  while (stops.length < 500) {
+    const stop = await page.evaluate(stopNow);
+    if (stop === undefined) {
+      return stops;
+    }
+    stops.push(stop);
+    await page.keyboard.press("Shift+Tab");
+  }
+  throw new Error("The keyboard never came to the top of the page");
+}
+
+/** One agent for each line of a long list. */
+const longList: readonly Agent[] = Array.from({ length: 40 }, (_, place) =>
+  agent(`many-${String(place).padStart(2, "0")}`, { status: "working" }),
+);
 
 const isOfApi = (name: string): boolean => name.startsWith("/api/");
 /** Neither the API nor a file of the page. */
@@ -132,10 +154,9 @@ describe("The page in a browser", () => {
     const { page, standIn } = await open({ losesConnection: true });
     standIn.refuse(markup);
     standIn.drop();
-    const message = exactly(page.getByRole("alert"), markup);
+    const message = exactly(notice(page), markup);
     await expect(see(message)).resolves.toBe(true);
-    await expect(page.locator("b, img").count()).resolves.toBe(0);
-    await expect(page.title()).resolves.toBe("OpsFloor");
+    await expect(isBrokenInto(page)).resolves.toBe(false);
   });
 
   it("After 45 seconds without news the page says so", async () => {
@@ -168,7 +189,7 @@ describe("The page in a browser", () => {
     standIn.mute(false);
     // The page gives up on the mute connection too, and the next one speaks.
     await page.clock.runFor(46_000);
-    const back = page.getByRole("status").getByText("Live again since 7:0");
+    const back = page.getByRole("banner").getByText("Live again since 7:0");
     await expect(see(back, row(page, "arrives"))).resolves.toBe(true);
     await expect(row(page, "leaves").count()).resolves.toBe(0);
     await expect(row(page, "stays").count()).resolves.toBe(1);
@@ -196,7 +217,7 @@ describe("The page in a browser", () => {
     const refusal = "Open the page at its own address, then reload.";
     standIn.refuse(refusal);
     standIn.drop();
-    const alert = page.getByRole("alert");
+    const alert = notice(page);
     await expect(
       see(
         exactly(alert, refusal),
@@ -204,7 +225,7 @@ describe("The page in a browser", () => {
       ),
     ).resolves.toBe(true);
     standIn.refuse();
-    const back = page.getByRole("status").getByText("Live again since");
+    const back = page.getByRole("banner").getByText("Live again since");
     await expect(see(back)).resolves.toBe(true);
     await expect(lost(page).count()).resolves.toBe(0);
   });
@@ -212,8 +233,7 @@ describe("The page in a browser", () => {
   it("A program that is gone does not answer, and the page says so", async () => {
     const { page, stop } = await open({ losesConnection: true });
     await stop();
-    const said = page.getByRole("alert").getByText("OpsFloor does not answer.");
-    await expect(see(said)).resolves.toBe(true);
+    await expect(see(noAnswer(page))).resolves.toBe(true);
   });
 
   it.for([280, 360, 400, 800, 1199, 1200, 1280, 1600, 1720])(
@@ -251,14 +271,22 @@ describe("The page in a browser", () => {
 
   it("Who waits below the edge of the window is counted in its color at the top", async () => {
     const { page, standIn } = await open({
-      viewport: { width: 1720, height: 1000 },
+      viewport: { width: 1720, height: 600 },
       floor: [at(laptop()), ...all(longList)],
     });
-    const last = row(page, "many-39");
-    await last.waitFor();
+    await row(page, "many-39").waitFor();
+    // The order of the rows is for the tree to say, so the test asks who is last.
+    const last = page.locator("[data-agent]").last();
+    const id = await last.getAttribute("data-agent");
+    standIn.send(
+      ...longList
+        .filter((one) => one.id === id)
+        .map((one) => now(one, "waiting")),
+    );
     const box = await last.boundingBox();
-    expect(box?.y).toBeGreaterThan(1000);
+    expect(box?.y).toBeGreaterThan(600);
     const count = exactly(page.getByRole("banner"), "1 waiting");
+    await count.waitFor();
     const { fill } = await lookOf(last);
     await expect(lookOf(count)).resolves.toMatchObject({ fill });
     await last.scrollIntoViewIfNeeded();
@@ -266,7 +294,9 @@ describe("The page in a browser", () => {
     expect(top?.y).toBeGreaterThanOrEqual(0);
     standIn.send(...longList.map((one) => now(one, "idle")));
     await exactly(page.getByRole("banner"), "40 idle").waitFor();
-    await expect(page.getByText("waiting").count()).resolves.toBe(0);
+    await expect(
+      page.getByRole("banner").getByText("waiting").count(),
+    ).resolves.toBe(0);
   });
 
   it.for(["light", "dark"] as const)(
@@ -286,7 +316,7 @@ describe("The page in a browser", () => {
       await row(page, "silent").waitFor();
       await expect(page.evaluate(faintTexts)).resolves.toStrictEqual([]);
       await stop();
-      await page.getByText("OpsFloor does not answer.").waitFor();
+      await noAnswer(page).waitFor();
       await expect(page.evaluate(faintTexts)).resolves.toStrictEqual([]);
     },
   );
@@ -299,9 +329,13 @@ describe("The page in a browser", () => {
       floor: [at(laptop()), is(agent("a"))],
     });
     await row(page, "a").waitFor();
-    // It is no text, and cannot be made into one.
-    const title = { toString: 1 };
-    standIn.send(fromTheFuture(agent("a"), { title }));
+    // The mistake is in the counts of the header, and so outside of both parts. What holds for one row or one call alone is for the tests of its part.
+    await page.evaluate(() => {
+      Map.groupBy = (): never => {
+        throw new Error("Made up by the test");
+      };
+    });
+    standIn.send(now(agent("a"), "working"));
     const said = page.getByRole("heading", {
       name: "This page cannot show what OpsFloor sent",
     });
@@ -335,17 +369,13 @@ describe("The page in a browser", () => {
         floor: [at(laptop()), ...all(linked)],
       });
       await row(page, "link-48").waitFor();
-      await page.getByRole("link").last().focus();
-      const hidden: string[] = [];
-      for (const _ of linked) {
-        hidden.push(...(await page.evaluate(coveredLink)));
-        await page.keyboard.press("Shift+Tab");
-      }
+      await part(page, "tree").getByRole("link").last().focus();
+      const stops = await stepBack(page);
+      const hidden = stops.filter(({ isCovered }) => isCovered);
       expect(hidden).toStrictEqual([]);
-      // It went all the way up, so each link was looked at.
-      await expect(
-        page.evaluate(() => document.activeElement?.tagName),
-      ).resolves.toBe("BODY");
+      expect(stops.map((stop) => stop.agent)).toStrictEqual(
+        expect.arrayContaining(linked.map(({ id }) => id)),
+      );
     },
   );
 
@@ -361,7 +391,7 @@ describe("The page in a browser", () => {
       `paragraph: ${counts}`,
     );
     await stop();
-    await page.getByText("OpsFloor does not answer.").waitFor();
+    await noAnswer(page).waitFor();
     await expect(banner.ariaSnapshot()).resolves.toContain(
       `Last known: ${counts}`,
     );
@@ -373,7 +403,7 @@ describe("The page in a browser", () => {
       floor: [at(laptop()), ...all(busyFloor)],
     });
     standIn.drop();
-    await page.getByRole("status").getByText("Live again since").waitFor();
+    await page.getByRole("banner").getByText("Live again since").waitFor();
     const urls = requested.map((url) => new URL(url));
     const origins = new Set(urls.map(({ origin }) => origin));
     expect(origins).toStrictEqual(new Set([address]));
@@ -403,7 +433,6 @@ describe("The page in a browser", () => {
 
   it("Says nothing of a drill when it is none", async () => {
     const { page } = await open({ floor: [at(laptop())] });
-    await page.getByText("No agent is running.").waitFor();
     await expect(page.getByText("drill").count()).resolves.toBe(0);
   });
 

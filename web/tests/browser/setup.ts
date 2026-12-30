@@ -126,7 +126,7 @@ export async function open({
   }
   const address = `http://opsfloor.localhost:${standIn.port}`;
   await page.goto(`${address}/`);
-  await page.getByRole("status").getByText("Live").waitFor();
+  await page.getByRole("banner").getByText("Live").waitFor();
   return { page, standIn, address, files: built, requested, stop };
 }
 
@@ -144,8 +144,32 @@ export const lit = (seen: Partial<Omit<Light, "state">> = {}): Event => ({
 export const row = (page: Page, id: string): Locator =>
   page.locator(`[data-agent="${id}"]`);
 
+/**
+ * One of the two parts. A test of something in a part MUST look only there, since the other part is another story's, and may say the same words.
+ */
+export const part = (page: Page, name: "light" | "tree"): Locator =>
+  page.locator(`main > .${name}`);
+
 export const lost = (page: Page): Locator =>
   page.getByRole("heading", { name: "This page gets no news from OpsFloor" });
+
+/** What a lost page says over both parts, with the reason. */
+export const notice = (page: Page): Locator =>
+  page.getByRole("alert").filter({ has: lost(page) });
+
+/** What that says once the program is gone. */
+export const noAnswer = (page: Page): Locator =>
+  notice(page).getByText("OpsFloor does not answer.");
+
+/** A text with HTML in it, as an agent could write it. The one in `busyFloor` is the same. */
+export const markup =
+  "<b>Not bold</b> & <img src=x onerror=\"document.title='Broken into'\">";
+
+/** Whether HTML in a text got into the page. The page has a title and images of its own, so this asks only for those of `markup`. */
+export async function isBrokenInto(page: Page): Promise<boolean> {
+  const added = page.locator('b:text-is("Not bold"), img[src="x"]');
+  return (await added.count()) > 0 || (await page.title()) === "Broken into";
+}
 
 /** Where each row is, from top to bottom. */
 export const layout = async (
@@ -214,8 +238,8 @@ export function faintTexts(): string[] {
   const numbers = (color: string): number[] =>
     (color.match(/[\d.]+/gu) ?? []).map(Number);
   const brightness = (color: string): number => {
-    const [red = 0, green = 0, blue = 0] = numbers(color).map((part) => {
-      const share = part / 255;
+    const [red = 0, green = 0, blue = 0] = numbers(color).map((channel) => {
+      const share = channel / 255;
       return share <= 0.04045
         ? share / 12.92
         : ((share + 0.055) / 1.055) ** 2.4;

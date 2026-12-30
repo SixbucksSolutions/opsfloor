@@ -24,7 +24,8 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
 - **From 75rem on, the light is beside the tree, and stays in view.** In a narrower window it is above the tree. `App.svelte` and `light/Light.svelte` both
   name that width, since CSS cannot share it.
 - **A row of the tree goes by the width of the tree,** with `@container`, and not by that of the window.
-- **`data-light`, `data-call` and `data-agent` are for the tests** and for `watch-page.ts`. They MUST stay when the looks change.
+- **`data-light`, `data-call` and `data-agent` are for the tests** and for `watch-page.ts`. They MUST stay when the looks change, and the element with `data-agent`
+  MUST have the color of its row.
 
 ## Work on it
 
@@ -72,10 +73,18 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
   also takes `http:` to this computer.
 - **Only what needs a person is yellow,** with `--call` and `--on-call`. Doubt is orange, with `--doubt`.
 - **An image MUST be a file of the page.** The content policy refuses a `data:` address, so `vite.config.ts` keeps Vite from making any.
-- **A row MUST NOT move because of news about another one, at any width.** So a new agent comes last among its siblings, every line of a row
-  has a fixed height and is there when it is empty, and a long text is cut. The whole text is in the tooltip. The same holds for a call in the light, and
-  the light MUST NOT move a row: above the tree its height is fixed.
-- **The page MUST NOT say "Live" when it could not draw what it was told.** A mistake while drawing takes away the whole page and says so.
-- **A value that the page does not know,** from a newer OpsFloor, is made into one that it knows in `src/floor.ts`.
+- **News about an agent MUST NOT move the row of another one, at any width.** The order of the rows, the place of a new one, and what a row does with a long
+  text are for the tree to say. `floor.agents` keeps each agent at its place and puts a new one last, and the tree MAY order its rows otherwise.
+- **News MUST NOT move a call that somebody is about to click,** and the light MUST NOT move a row: above the tree its height is fixed.
+- **What cannot be drawn MUST say so, and MUST NOT look calm.** How much it costs depends on where the mistake is:
+  - **In one row:** that row alone MAY say that it cannot be shown, and the header still says "Live". Who calls comes from the API, and not from the row.
+  - **In one call:** that entry MAY say so, and the light MUST NOT look calm.
+  - **Anywhere else:** `App.svelte` takes the whole page away and says so, and nothing says "Live". This is what a part gets that catches nothing itself.
+- **The light sets the title and the icon of the tab, and `index.html` stays as it is.** When the light is taken away, it MUST set both back to not known. An
+  icon is imported from the light's own folder, so that the page asks for it under `/assets/`.
+- **A test of one part MUST look only in that part,** with `part(page, "tree")` or `part(page, "light")`, or in the header. A test in a shared file MUST NOT rest on
+  the words of a part, or on a row that the tree could fold away.
+- **A value that the page does not know,** from a newer OpsFloor, is made into one that it knows in `src/floor.ts`. An agent whose status is new is `unknown`, and the
+  light then names it in `unclear` and is not calm.
 - **What the page does not know MUST NOT look calm:** an unknown status, a machine that does not report, an agent that nobody
   can read, or a lost connection. `lightStateOf` says what the light shows, and `seesEverything` whether there may be more calls.

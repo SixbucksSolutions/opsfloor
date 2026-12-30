@@ -93,7 +93,7 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
 | `card` | Its board with ID and name, its number (`CardNumber::new(54)` is `#0054`), its title, and its link. For now that is the link of its board |
 | `worked_on` | The signature of each agent that works on it: the link, and when it was signed. Empty when the work is over |
 | `call` | `None`, unless the card is in a lane for that |
-| `call.what` | What Terry has to do, as an agent wrote it. `None` when nobody did, and never the card's title: the page falls back on that by itself |
+| `call.what` | What Terry has to do, as an agent wrote it. `None` when nobody did or the call has no words. It MUST NOT be an empty text or the card's title: the page falls back on the title by itself |
 | `call.signed` | The link that the agent signed with that calls. `None` when no signature counts |
 | `call.since` | When the card came into the lane |
 
@@ -166,7 +166,9 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
   everything again and reports a `Snapshot`, which it MAY do at any time. It MUST end only when it cannot go on.
 - **A system that has no file watch left is no reason to end.** The source tries again at least every 15 seconds and sends nothing meanwhile, so that its
   agents turn `unknown`. It says in the log why, once, and again when it works.
-- **No refusal of the system ends `opsfloor-claude-sessions`,** a permission that is refused included. It tries again in the same way (`#0055`).
+- **When `opsfloor-claude-sessions` falls silent** (`#0055`): when Claude's folder is missing, refused or cannot be listed, and when a running process has a status file
+  that nobody can read or name. It sends no last word before that, and never ends by itself: it tries again in the same way.
+- **One session that it knows and cannot read is `unknown`,** while the others stay right and the source goes on reporting. The light then names it in `unclear`.
 - **Time is measured with a clock that nobody can set.** The one that people read is only shown.
 - **An agent says since when it waits,** as far as OpsFloor saw it. When its source falls silent and it still waits after that, the first moment
   stays.

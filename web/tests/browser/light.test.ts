@@ -9,6 +9,7 @@ import {
   busyLight,
   call,
   card,
+  clearFloor,
   laptop,
   light,
   silentLaptop,
@@ -18,18 +19,19 @@ import {
   at,
   exactly,
   is,
+  isBrokenInto,
   layout,
   left,
   lit,
   lookOf,
+  markup,
+  noAnswer,
   now,
   open,
+  part,
   row,
   see,
 } from "./setup.ts";
-
-const markup =
-  "<b>Not bold</b> & <img src=x onerror=\"document.title='Broken into'\">";
 
 const shows = (page: Page, state: Light["state"]): Locator =>
   page.locator(`[data-light="${state}"]`);
@@ -122,17 +124,17 @@ describe("The light in a browser", () => {
     async ([state, last]) => {
       const { page, stop } = await open({
         losesConnection: true,
-        floor: [at(laptop()), ...all(busyFloor), lit(last)],
+        floor: [at(laptop()), ...all(clearFloor), lit(last)],
       });
       await shows(page, state).waitFor();
       await stop();
-      await page.getByText("OpsFloor does not answer.").waitFor();
+      await noAnswer(page).waitFor();
       await expect(see(shows(page, "unknown"))).resolves.toBe(true);
       const gray = page.getByRole("main");
       await expect(
         gray.evaluate((main) => getComputedStyle(main).filter),
       ).resolves.toBe("grayscale(1)");
-      const { fill } = await lookOf(row(page, "lead"));
+      const { fill } = await lookOf(row(page, "harbor"));
       expect(fill).not.toSatisfy(isYellow);
     },
   );
@@ -161,8 +163,7 @@ describe("The light in a browser", () => {
     await entry(page, "1").waitFor();
     const texts = await page.locator("[data-light] bdi").allTextContents();
     expect(texts.filter((text) => text === markup)).toHaveLength(6);
-    await expect(page.locator("b, img").count()).resolves.toBe(0);
-    await expect(page.title()).resolves.toBe("OpsFloor");
+    await expect(isBrokenInto(page)).resolves.toBe(false);
   });
 
   it.for([
@@ -179,7 +180,7 @@ describe("The light in a browser", () => {
       });
       await shows(page, "on").waitFor();
       const its = await placeOf(page.locator("[data-light]"));
-      const tree = await placeOf(page.getByRole("region", { name: "Agents" }));
+      const tree = await placeOf(part(page, "tree"));
       expect(its.x >= tree.x + tree.width).toBe(isBeside);
       expect(its.y + its.height <= tree.y).toBe(!isBeside);
       expect(Math.abs(its.y - tree.y) < 1).toBe(isBeside);
@@ -206,13 +207,13 @@ describe("The light in a browser", () => {
     async (width) => {
       const { page, standIn } = await open({
         viewport: { width, height: 900 },
-        floor: [at(laptop()), ...all(busyFloor), lit()],
+        floor: [at(laptop()), ...all(clearFloor), lit()],
       });
       await shows(page, "calm").waitFor();
-      await row(page, "silent").waitFor();
+      await row(page, "harbor").waitFor();
       const before = await layout(page);
       for (const news of [
-        light({ gaps: [silentLaptop], unclear: ["silent"] }),
+        light({ gaps: [silentLaptop], unclear: ["html"] }),
         { ...busyLight, gaps: [silentLaptop] },
         light(),
       ]) {
@@ -258,12 +259,12 @@ describe("The light in a browser", () => {
 
   it("A screen reader is told when somebody needs a person", async () => {
     const { page, standIn } = await open({ floor: [lit()] });
-    const told = page.getByRole("main").getByRole("status");
+    const told = part(page, "light").getByRole("status");
     await told.getByRole("heading", { name: "Nobody needs you" }).waitFor();
     standIn.send(lit({ calls: [call("1")], gaps: [silentLaptop] }));
     const said = told.getByText("1 call waits for you, and there may be more.");
     await expect(see(said)).resolves.toBe(true);
-    const link = page.getByRole("link", {
+    const link = part(page, "light").getByRole("link", {
       name: "Open card #0001: Card #0001",
     });
     await expect(see(link)).resolves.toBe(true);

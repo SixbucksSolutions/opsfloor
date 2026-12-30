@@ -60,6 +60,12 @@ describe("The floor", () => {
     expect(ids(floor)).toStrictEqual(["c", "b", "a"]);
   });
 
+  it("Takes the others from a snapshot in which one title is no text", () => {
+    const broken = Object.assign(agent("a"), { title: { toString: 1 } });
+    const floor = afterAll(snapshot(agent("b"), broken, agent("c")));
+    expect(ids(floor).toSorted()).toStrictEqual(["a", "b", "c"]);
+  });
+
   it("Keeps an agent where it is, whatever changes about it", () => {
     const floor = afterAll(
       snapshot(agent("a"), agent("b")),
@@ -155,6 +161,46 @@ describe("The light on the floor", () => {
     expect(now.unclear.map((id) => agents.get(id)?.title)).toStrictEqual([
       "Lighthouse keeper",
     ]);
+  });
+
+  describe("When an agent does what only this page has no word for", () => {
+    const strange = Object.assign(agent("b"), { status: "dreaming" });
+    const calm = afterAll(snapshot(agent("a"), agent("b")));
+    const unsure = after(calm, { type: "agent", agent: strange });
+
+    it("Is not calm, and names the agent", () => {
+      expect(calm.light.state).toBe("calm");
+      expect(unsure.light).toMatchObject({ state: "unknown", unclear: ["b"] });
+      expect(seesEverything(unsure.light)).toBe(false);
+    });
+
+    it("Says the same to a page that loads then", () => {
+      const loaded = afterAll(snapshot(agent("a"), strange));
+      expect(loaded.light).toStrictEqual(unsure.light);
+    });
+
+    // OpsFloor says nothing new about its light then.
+    it.for<Event>([
+      { type: "agent", agent: agent("b") },
+      { type: "agent_left", id: "b" },
+    ])("Is calm again when that is over, by the news $type", (over) => {
+      expect(after(unsure, over).light).toStrictEqual(calm.light);
+    });
+
+    it("Is on when somebody calls, and there may be more", () => {
+      const { light: now } = after(unsure, news(calling("1")));
+      expect(now).toMatchObject({ state: "on", unclear: ["b"] });
+    });
+  });
+
+  it("Names no agent whose machine is silent, since the gap stands for it", () => {
+    const { light: now } = afterAll(
+      snapshotWith(
+        light({ gaps: [silentLaptop] }),
+        agent("a", { status: "unknown" }),
+      ),
+    );
+    expect(now).toMatchObject({ state: "unknown", unclear: [] });
   });
 
   it("Keeps a call where it is, through news and through a new snapshot", () => {

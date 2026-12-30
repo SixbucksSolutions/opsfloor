@@ -60,10 +60,14 @@ export function timeWords(moment: Date | string, today: string): string {
 
 /**
  * The link that opens an agent in its own app, or nothing. The text comes from an agent's records, and `javascript:` in it would run as a part
- * of this page. So the page follows only what begins with one of these, and another lab's app needs its own one here.
+ * of this page. So the page follows only what begins with one of these, and another lab's app needs its own one here. Those that an agent signs with
+ * are in `docs/signing-a-card.md`.
  */
 export function safeLink(url: string | null): string | undefined {
-  return url !== null && /^(?:claude|https):\/\//u.test(url) ? url : undefined;
+  return url !== null &&
+    /^(?:claude:\/\/|codex:\/\/threads\/|https:\/\/)/u.test(url)
+    ? url
+    : undefined;
 }
 
 /** The names that a browser keeps on this computer, beside those that end in `.localhost`. */

@@ -18,21 +18,22 @@ import {
   exactly,
   fromTheFuture,
   is,
+  isBrokenInto,
   layout,
   left,
   linking,
   lit,
   lookOf,
+  markup,
+  noAnswer,
   now,
   open,
+  part,
   row,
   see,
   stands,
 } from "./setup.ts";
 import type { StandIn } from "../stand-in.ts";
-
-const markup =
-  "<b>Not bold</b> & <img src=x onerror=\"document.title='Broken into'\">";
 
 const oneLongWord = "a".repeat(300);
 
@@ -126,7 +127,11 @@ describe("The tree in a browser", () => {
     standIn.send(left("keeper"));
     await itsRow.waitFor({ state: "detached" });
     await expect(
-      see(page.getByRole("heading", { name: "OpsFloor watches no machine" })),
+      see(
+        part(page, "tree").getByRole("heading", {
+          name: "OpsFloor watches no machine",
+        }),
+      ),
     ).resolves.toBe(true);
     await expect(markOf(page)).resolves.toBe("Still the first load");
   });
@@ -155,10 +160,11 @@ describe("The tree in a browser", () => {
       markup,
     ]);
     await expect(texts("untitled")).resolves.toContain(markup);
-    const machine = page.getByRole("heading", { level: 2 }).locator("bdi");
+    const machine = part(page, "tree")
+      .getByRole("heading", { level: 2 })
+      .locator("bdi");
     await expect(machine.textContent()).resolves.toBe(markup);
-    await expect(page.locator("b, img").count()).resolves.toBe(0);
-    await expect(page.title()).resolves.toBe("OpsFloor");
+    await expect(isBrokenInto(page)).resolves.toBe(false);
   });
 
   const keeper = "4b235b6f-78df-5ee6-a84d-dc9140ddb909";
@@ -169,10 +175,10 @@ describe("The tree in a browser", () => {
   it("The made-up story has three agents that nobody hears from after 54 s", async () => {
     const { page, standIn } = await open({ time: "2026-01-01T12:01:00Z" });
     standIn.send(...storyUntil(54));
-    await page
+    await part(page, "tree")
       .getByRole("heading", { name: "Laptop does not report" })
       .waitFor();
-    await page.getByText("3 unknown").waitFor();
+    await page.getByRole("banner").getByText("3 unknown").waitFor();
     await expect(page.locator("[data-agent]").count()).resolves.toBe(4);
     const top = row(page, keeper);
     const first = under(page, keeper, architect);
@@ -190,7 +196,7 @@ describe("The tree in a browser", () => {
         exactly(second, "astra/high"),
       ),
     ).resolves.toBe(true);
-    await expect(page.title()).resolves.toBe("OpsFloor");
+    await expect(isBrokenInto(page)).resolves.toBe(false);
   });
 
   it("The made-up story ends with everybody back, in four levels", async () => {
@@ -212,7 +218,9 @@ describe("The tree in a browser", () => {
       ),
     ).resolves.toBe(true);
     await expect(page.locator("[data-agent]").count()).resolves.toBe(4);
-    await expect(page.getByText("does not report").count()).resolves.toBe(0);
+    await expect(
+      part(page, "tree").getByText("does not report").count(),
+    ).resolves.toBe(0);
   });
 
   it("A card is a link with its number, and its title in the tooltip", async () => {
@@ -324,24 +332,27 @@ describe("The tree in a browser", () => {
     });
     await expect(
       see(
-        page.getByRole("heading", { name: "Laptop does not report" }),
-        page.getByText("nobody is watching"),
+        part(page, "tree").getByRole("heading", {
+          name: "Laptop does not report",
+        }),
+        part(page, "tree").getByText("nobody is watching"),
       ),
     ).resolves.toBe(true);
-    await expect(page.getByText("No agent is running").count()).resolves.toBe(
-      0,
-    );
+    await expect(
+      part(page, "tree").getByText("No agent is running").count(),
+    ).resolves.toBe(0);
   });
 
   it("A machine that reports, with no agent, says that none is running", async () => {
     const { page } = await open({ floor: [at(laptop())] });
-    const said = exactly(page.locator("body"), "No agent is running.");
+    const said = exactly(part(page, "tree"), "No agent is running.");
     await expect(see(said)).resolves.toBe(true);
   });
 
-  it("A link is there only for claude:// and https://", async () => {
+  it("A link is there only for claude://, codex://threads/ and https://", async () => {
     const good = [
       "claude://resume?session=made-up",
+      "codex://threads/made-up",
       "https://example.com/made-up",
     ];
     const bad = [
@@ -349,6 +360,7 @@ describe("The tree in a browser", () => {
       "javascript:document.title='Broken into'",
       "data:text/html,made-up",
       "http://example.com/made-up",
+      "codex://settings",
       " https://example.com/made-up",
       // oxlint-disable-next-line eslint/no-script-url -- Nor of this one.
       "JAVASCRIPT:document.title='Broken into'",
@@ -363,7 +375,7 @@ describe("The tree in a browser", () => {
     const others = [...bad.keys()].map(async (place) =>
       anchors(row(page, `bad-${place}`)),
     );
-    await expect(Promise.all(others)).resolves.toStrictEqual([0, 0, 0, 0, 0]);
+    await expect(Promise.all(others)).resolves.toStrictEqual(bad.map(() => 0));
   });
 
   it.for(
@@ -405,7 +417,9 @@ describe("The tree in a browser", () => {
         standIn.send(
           ...all(busyFloor.map((one) => ({ ...one, ...different }))),
         );
-        const shown = page.locator(".title").getByText(sign, { exact: true });
+        const shown = part(page, "tree")
+          .locator(".title")
+          .getByText(sign, { exact: true });
         await vi.waitFor(async () => {
           await expect(shown.count()).resolves.toBe(busyFloor.length);
         });
@@ -497,8 +511,8 @@ describe("The tree in a browser", () => {
     });
     await row(page, "silent").waitFor();
     await stop();
-    await page.getByText("OpsFloor does not answer.").waitFor();
-    const said = await page.locator(".word").allTextContents();
+    await noAnswer(page).waitFor();
+    const said = await part(page, "tree").locator(".word").allTextContents();
     expect(said.toSorted()).toStrictEqual([
       "Ended",
       "Needed an answer",
@@ -522,15 +536,15 @@ describe("The tree in a browser", () => {
       losesConnection: true,
       floor: [at(laptop())],
     });
-    await page.getByText("No agent is running.").waitFor();
+    await part(page, "tree").getByText("No agent is running.").waitFor();
     await stop();
-    const said = page.getByText(
+    const said = part(page, "tree").getByText(
       "No agent was running when the last news came.",
     );
     await expect(see(said)).resolves.toBe(true);
-    await expect(page.getByText("No agent is running").count()).resolves.toBe(
-      0,
-    );
+    await expect(
+      part(page, "tree").getByText("No agent is running").count(),
+    ).resolves.toBe(0);
   });
 
   it("What a newer OpsFloor says of an agent hides nobody", async () => {
@@ -543,7 +557,7 @@ describe("The tree in a browser", () => {
       now(agent("two"), "waiting"),
     );
     await exactly(page.getByRole("banner"), "3 waiting").waitFor();
-    const said = await page.locator(".word").allTextContents();
+    const said = await part(page, "tree").locator(".word").allTextContents();
     expect(said).toStrictEqual([
       "Waiting",
       "Unknown",
