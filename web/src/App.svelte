@@ -231,6 +231,8 @@
     block-size: 1.35rem;
     color: var(--quiet);
     overflow: hidden;
+    /* So that it cuts the separators off too. Otherwise one of them makes a narrow page wider than its window. */
+    position: relative;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

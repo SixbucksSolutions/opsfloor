@@ -691,7 +691,7 @@ describe("The page in a browser", () => {
     await expect(Promise.all(others)).resolves.toStrictEqual([0, 0, 0, 0, 0]);
   });
 
-  it.for([360, 800, 1600])(
+  it.for([280, 360, 800, 1600])(
     "Nothing is wider than a window of %i pixels",
     async (width) => {
       const { page } = await open({
