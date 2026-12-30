@@ -1,7 +1,7 @@
 // Keeps the program up to date that Codex runs before it asks for permission. Terry puts it at its place, and docs/codex-hook.md says how.
 //
-// RFC 2119 keywords; the capitals are load-bearing. Codex trusts what stands at that place and never checks it again. So nothing MAY get there
-// that nobody has reviewed, and nothing MAY get there while Terry has none there.
+// RFC 2119 keywords; the capitals are load-bearing. Codex trusts what stands at that place and never checks it again. So what
+// nobody has reviewed MUST NOT get there, and neither MUST anything else while Terry has no program there.
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
