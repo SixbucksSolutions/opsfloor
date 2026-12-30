@@ -204,9 +204,9 @@ export async function see(...locators: readonly Locator[]): Promise<boolean> {
 }
 
 /**
- * Waits until this holds, and gives what it gives. Vitest's own limit is one second. On GitHub's Windows a test once ran out of it while the browser had
- * not even answered the first question, which takes 0.04 seconds there and 0.11 at the most of 60 times (measured on 2026-12-30). So it was the computer that
- * stood still, and not the page. This limit is below that of a whole test, so that a failure still says what did not hold.
+ * Waits until this holds, and gives what it gives. Vitest's own limit is one second. On GitHub's Windows a test once ran out of it before the first look at
+ * the page had ended. Such a look takes 0.04 seconds there, and took 0.11 at the most of 60 times (measured on 2026-12-30), with 0.002 of it in the page. So
+ * the computer most likely stood still. This limit is below that of a whole test, so that a failure still says what did not hold.
  */
 export const soon = async <Given>(
   holds: () => Given | Promise<Given>,
