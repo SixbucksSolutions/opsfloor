@@ -8,20 +8,22 @@
   The sign is as high in one state as in the others, and nothing comes between it and the list. So no news moves an entry.
 -->
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { tick, untrack } from "svelte";
   import { seesEverything } from "../floor.ts";
   import { lightStateOf, type PartProps } from "../live.svelte.ts";
   import { timeWords } from "../words.ts";
-  import { onceAlone } from "./alone.ts";
+  import { whenAlone } from "./alone.ts";
   import CallEntry from "./CallEntry.svelte";
   import { after, nothingYet, tidied } from "./places.ts";
   import { clearTab, showInTab } from "./tab.ts";
+  import { type Hidden, watchView } from "./view.ts";
   import {
     countWords,
     gapWords,
     headings,
     summaryOf,
     titleOf,
+    wayTo,
   } from "./words.ts";
 
   const { floor, link, isOld, today }: PartProps = $props();
@@ -38,7 +40,8 @@
   const gaps = $derived(isOld ? [] : light.gaps);
   const unclear = $derived(isOld ? [] : light.unclear);
 
-  let section: HTMLElement | undefined = $state();
+  let list: HTMLElement | undefined = $state();
+  let hidden: Hidden = $state();
   let memory = $state.raw(nothingYet);
   $effect.pre(() => {
     memory = after(
@@ -52,13 +55,62 @@
   const hasOver = $derived(
     memory.places.some(({ presence }) => presence === "over"),
   );
-  $effect(() =>
-    hasOver && section !== undefined
-      ? onceAlone(section, () => {
-          memory = tidied(memory);
-        })
-      : undefined,
-  );
+  /** The list closes up under the pointer and never above it. So no entry comes under a pointer that rests on it, however long it does. */
+  function closeUp(): void {
+    const entries = [
+      ...(list?.querySelectorAll(":scope > div > ul > li") ?? []),
+    ];
+    const place = entries.findIndex((entry) => entry.matches(":hover"));
+    memory = tidied(memory, place + 1);
+  }
+  $effect(() => (hasOver ? whenAlone(closeUp) : undefined));
+  // Nobody needs anybody, so nothing is left to hold a place for. The moment is for a click that was meant for the last call: the next one MUST NOT
+  // come under it.
+  $effect(() => {
+    if (!hasOver || shown !== "calm") {
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      memory = tidied(memory);
+    }, 3000);
+    return () => {
+      clearTimeout(timer);
+    };
+  });
+
+  const callsIn = (within: Element): HTMLElement[] => [
+    ...within.querySelectorAll<HTMLElement>("[data-call]"),
+  ];
+  // A call that waits can be out of view, under some that are over or in a list that somebody has scrolled. The sign then leads there.
+  $effect(() => {
+    const entries =
+      list === undefined || memory.places.length === 0 ? [] : callsIn(list);
+    if (list === undefined || entries.length === 0) {
+      hidden = undefined;
+      return undefined;
+    }
+    return watchView(list, entries, (where) => {
+      hidden = where;
+    });
+  });
+  /** The pointer is on the sign, so the whole list may close up. */
+  async function show(): Promise<void> {
+    memory = tidied(memory);
+    await tick();
+    const [first] = list === undefined ? [] : callsIn(list);
+    first?.scrollIntoView({ block: "nearest" });
+    first?.querySelector("a")?.focus({ preventScroll: true });
+  }
+
+  /** What is in the list MUST NOT get shorter than what somebody has scrolled to, or the browser would move all of it down. */
+  function holdScroll(): void {
+    const inside = list?.firstElementChild;
+    if (list !== undefined && inside instanceof HTMLElement) {
+      const { scrollTop, clientHeight } = list;
+      inside.style.minBlockSize =
+        scrollTop > 0 ? `${scrollTop + clientHeight}px` : "";
+    }
+  }
 
   function tellTab(): void {
     showInTab(shown, count, seesAll);
@@ -82,12 +134,7 @@
   });
 </script>
 
-<section
-  bind:this={section}
-  class={shown}
-  aria-labelledby="light"
-  data-light={shown}
->
+<section class={shown} aria-labelledby="light" data-light={shown}>
   <div class="sign">
     {#if shown === "on"}
       <!-- The sentence beside it says the same. As a drawing it is as wide with any font, so that the words always have their room. -->
@@ -123,7 +170,12 @@
     {/if}
     <div class="words">
       <h2 id="light">{headings[shown]}</h2>
-      <p>{summaryOf(shown, count, seesAll, isOld)}</p>
+      <p>
+        {summaryOf(shown, count, seesAll, isOld)}
+        {#if shown === "on" && hidden !== undefined}
+          <button type="button" onclick={show}>{wayTo(count, hidden)}</button>
+        {/if}
+      </p>
     </div>
   </div>
 
@@ -132,36 +184,46 @@
     {#key memory.said.turn}<p>{memory.said.text}</p>{/key}
   </div>
 
-  <div class="list">
-    {#if memory.places.length > 0}
-      <ul>
-        {#each memory.places as { call, presence } (call.id)}
-          <CallEntry {call} {presence} agents={floor.agents} {isOld} {today} />
-        {/each}
-      </ul>
-    {/if}
+  <div class="list" bind:this={list} onscroll={holdScroll}>
+    {#if memory.places.length + gaps.length + unclear.length > 0}
+      <div>
+        {#if memory.places.length > 0}
+          <ul>
+            {#each memory.places as { call, presence } (call.id)}
+              <CallEntry
+                {call}
+                {presence}
+                agents={floor.agents}
+                {isOld}
+                {today}
+              />
+            {/each}
+          </ul>
+        {/if}
 
-    <!-- Under the calls, so that a source that falls silent does not move one that somebody is about to click. -->
-    {#if gaps.length + unclear.length > 0}
-      <div class="unseen">
-        <h3>OpsFloor cannot see</h3>
-        <ul>
-          {#each gaps as { name, seen_at: seen, watched }, place (place)}
-            <li>
-              {#if name === null}
-                {gapWords[watched].nameless}
-              {:else}
-                {gapWords[watched].of} <bdi>{name}</bdi>.
-                {seen === null
-                  ? "Not once since OpsFloor started."
-                  : `Last seen ${timeWords(seen, today)}.`}
-              {/if}
-            </li>
-          {/each}
-          {#each unclear as id (id)}
-            <li>What <bdi>{titleOf(floor.agents.get(id))}</bdi> does.</li>
-          {/each}
-        </ul>
+        <!-- Under the calls, so that a source that falls silent does not move one that somebody is about to click. -->
+        {#if gaps.length + unclear.length > 0}
+          <div class="unseen">
+            <h3>OpsFloor cannot see</h3>
+            <ul>
+              {#each gaps as { name, seen_at: seen, watched }, place (place)}
+                <li>
+                  {#if name === null}
+                    {gapWords[watched].nameless}
+                  {:else}
+                    {gapWords[watched].of} <bdi>{name}</bdi>.
+                    {seen === null
+                      ? "Not once since OpsFloor started."
+                      : `Last seen ${timeWords(seen, today)}.`}
+                  {/if}
+                </li>
+              {/each}
+              {#each unclear as id (id)}
+                <li>What <bdi>{titleOf(floor.agents.get(id))}</bdi> does.</li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
       </div>
     {/if}
   </div>
@@ -169,18 +231,17 @@
 
 <style>
   /*
-    Above the tree it always has the same height, and scrolls in itself. Otherwise each call would move every row of the tree. Beside the tree it
-    is as high as what it says, and `App.svelte` lets it scroll.
+    Above the tree it always has the same height. Otherwise each call would move every row of the tree. Beside the tree it is as high as what it
+    says, and at the most as high as `App.svelte` lets it be. The list scrolls and the sign does not, so the sign never lies over an entry.
   */
   section {
     --sign: 8rem;
-    /* How much of the list can be under the sign. */
-    --cover: var(--sign);
 
     block-size: 18rem;
     border-block-end: 1px solid var(--line);
     box-sizing: border-box;
-    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
     /* So that the flash and the words for a screen reader stay in it. */
     position: relative;
   }
@@ -197,19 +258,17 @@
     list-style: none;
   }
 
-  /* It stays while the list moves under it. */
   .sign {
     align-items: center;
     background: var(--ground);
     block-size: var(--sign);
     box-sizing: border-box;
     display: flex;
+    flex: none;
     gap: 1rem;
-    inset-block-start: 0;
     overflow: hidden;
     padding: 0.5rem 1rem;
-    position: sticky;
-    z-index: 1;
+    position: relative;
   }
 
   .mark {
@@ -285,7 +344,35 @@
   }
 
   .list {
+    min-block-size: 0;
     min-inline-size: 0;
+    overflow-y: auto;
+  }
+
+  button {
+    background: none;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 0;
+    text-decoration: underline;
+  }
+
+  /* All of the sign is its button. */
+  button::after {
+    content: "";
+    inset: 0;
+    position: absolute;
+  }
+
+  button:focus-visible {
+    outline: none;
+  }
+
+  button:focus-visible::after {
+    outline: 0.25rem solid currentColor;
+    outline-offset: -0.5rem;
   }
 
   .said {
@@ -348,7 +435,6 @@
   /* Room for the sign beside the list, both still above the tree. */
   @media (44rem <= width < 75rem) {
     section {
-      --cover: 0rem;
       --sign: 14rem;
 
       block-size: var(--sign);
@@ -377,7 +463,7 @@
 
       block-size: auto;
       border-block-end: 0;
-      overflow: visible;
+      max-block-size: inherit;
     }
 
     h2 {

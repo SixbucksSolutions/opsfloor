@@ -38,10 +38,31 @@
       : { to: board, word: "Open card", whom: call.card?.number };
   });
 
+  /** The news that could not be drawn, and what draws the entry again. */
+  let failure:
+    | {
+        readonly call: Call;
+        readonly presence: Presence;
+        readonly again: () => void;
+      }
+    | undefined;
   /** For the console of the browser, since a boundary keeps the mistake to itself. */
-  function note(mistake: unknown): void {
+  function note(mistake: unknown, again: () => void): void {
+    failure = { call, presence, again };
     reportError(mistake);
   }
+  // Once there is other news about it.
+  $effect(() => {
+    const now = { call, presence };
+    if (
+      failure !== undefined &&
+      (failure.call !== now.call || failure.presence !== now.presence)
+    ) {
+      const { again } = failure;
+      failure = undefined;
+      again();
+    }
+  });
 </script>
 
 <!-- The entry itself is outside of the boundary. So it keeps its place and its height when nothing in it can be drawn. -->
@@ -87,8 +108,16 @@
 
     {#snippet failed()}
       <div class="what">This call cannot be shown</div>
-      <div class="who">Somebody needs you.</div>
-      <div class="card">Reload the page to see who.</div>
+      <div class="who">
+        {#if presence === "over"}
+          No longer needs you
+        {:else if presence === "unseen"}
+          May still need you
+        {:else}
+          Somebody needs you
+        {/if}
+      </div>
+      <div class="card">Reload the page to see who it is.</div>
     {/snippet}
   </svelte:boundary>
 </li>
@@ -158,8 +187,6 @@
     line-height: 1.5rem;
     min-inline-size: 7rem;
     padding: 0.25rem 0.75rem;
-    /* The sign lies over the list. Without this, the browser would put a link that is reached with the keyboard under it. */
-    scroll-margin-block: calc(var(--cover) + 7rem) 1rem;
     text-align: center;
     text-decoration: none;
   }

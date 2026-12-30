@@ -1,5 +1,5 @@
 // What the light remembers from one piece of news to the next: the place of each call, and what a screen reader has heard.
-import type { AgentId, Call, CallId, LightState } from "../api/types.ts";
+import type { Call, CallId, LightState } from "../api/types.ts";
 import { type Floor, seesEverything } from "../floor.ts";
 import { callWords, headings, summaryOf } from "./words.ts";
 
@@ -9,10 +9,20 @@ import { callWords, headings, summaryOf } from "./words.ts";
  */
 export type Presence = "here" | "over" | "unseen";
 
+/** What a call has ever rested on, since OpsFloor has to see all of it to know that the call is over. */
+interface Grounds {
+  readonly card: boolean;
+  /** An agent at a prompt. */
+  readonly prompt: boolean;
+  /** What a person calls the machine of that agent, if the page knew it. */
+  readonly machine: string | undefined;
+}
+
 /** One entry of the list. It stays when its call is gone, so that the next one does not come under the pointer of somebody who clicks. */
 export interface Place {
   readonly call: Call;
   readonly presence: Presence;
+  readonly grounds: Grounds;
 }
 
 export interface Memory {
@@ -39,32 +49,69 @@ export const nothingYet: Memory = {
 /** A card that calls twice has the same ID both times, and another moment. */
 const keyOf = ({ id, began_at: began }: Call): string => `${id} ${began}`;
 
-function presenceOf(call: Call, { agents, light }: Floor): Presence {
-  const caller: AgentId | null = call.agent;
+/** What a call rests on now, and what it rested on before. */
+function groundsOf(
+  call: Call,
+  { agents, sites }: Floor,
+  before?: Grounds,
+): Grounds {
+  const caller = call.agent === null ? undefined : agents.get(call.agent);
+  const site = caller === undefined ? undefined : sites.get(caller.site);
+  return {
+    card: call.card !== null || (before?.card ?? false),
+    prompt:
+      call.card === null ||
+      call.waiting_for !== null ||
+      caller?.status === "waiting" ||
+      (before?.prompt ?? false),
+    machine: site?.name ?? before?.machine,
+  };
+}
+
+/** Whether a call that is gone is over. It is not known when anything is silent that it ever rested on, whichever of the two went first. */
+function presenceOf(
+  { agent }: Call,
+  { card, prompt, machine }: Grounds,
+  { agents, light }: Floor,
+): Presence {
   const isUnseen =
-    call.card === null
-      ? caller !== null && agents.get(caller)?.status === "unknown"
-      : light.gaps.some(({ watched }) => watched === "cards");
+    light.gaps.some(({ watched, name }) => {
+      if (watched === "cards") {
+        return card;
+      }
+      // Another machine that is silent says nothing about this one.
+      const isElsewhere =
+        name !== null && machine !== undefined && name !== machine;
+      return watched === "other" || (prompt && !isElsewhere);
+    }) ||
+    (prompt && agent !== null && agents.get(agent)?.status === "unknown");
   return isUnseen ? "unseen" : "over";
 }
 
-/** The entries after some news: each where it was, and a new one last. When nobody needs anybody, none is left to be moved, and all go. */
+/** The entries after some news: each where it was, and a new one last. */
 function placesAfter(before: readonly Place[], floor: Floor): Place[] {
-  const { calls, state } = floor.light;
-  if (state === "calm" && calls.size === 0) {
-    return [];
-  }
+  const { calls } = floor.light;
   const known = new Set<CallId>(before.map(({ call }) => call.id));
   return [
-    ...before.map(({ call: old }): Place => {
-      const call = calls.get(old.id);
-      return call === undefined
-        ? { call: old, presence: presenceOf(old, floor) }
-        : { call, presence: "here" };
+    ...before.map((place): Place => {
+      const call = calls.get(place.call.id);
+      if (call === undefined) {
+        return {
+          ...place,
+          presence: presenceOf(place.call, place.grounds, floor),
+        };
+      }
+      // One that was over calls anew.
+      const last = place.presence === "over" ? undefined : place.grounds;
+      return { call, presence: "here", grounds: groundsOf(call, floor, last) };
     }),
     ...[...calls.values()]
       .filter(({ id }) => !known.has(id))
-      .map((call): Place => ({ call, presence: "here" })),
+      .map((call): Place => ({
+        call,
+        presence: "here",
+        grounds: groundsOf(call, floor),
+      })),
   ];
 }
 
@@ -107,10 +154,12 @@ export function after(
   };
 }
 
-/** Without the entries whose calls are over, for a moment in which nobody is about to click. */
-export function tidied(memory: Memory): Memory {
+/** Without the entries whose calls are over. The first ones stay as they are, for a pointer that rests on the last of them. */
+export function tidied(memory: Memory, kept = 0): Memory {
   return {
     ...memory,
-    places: memory.places.filter(({ presence }) => presence !== "over"),
+    places: memory.places.filter(
+      ({ presence }, place) => place < kept || presence !== "over",
+    ),
   };
 }

@@ -134,6 +134,14 @@ describe("The light", () => {
     expect(icons[0]?.getAttribute("href")).toContain("/unknown.svg");
   });
 
+  it("Says in the tab that it is not known before anything else, so also when it cannot be drawn at all", () => {
+    document.title = "Nobody needs you | OpsFloor";
+    const floor = { ...floorWith(light()), light: undefined };
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The types rule it out, and a mistake of ours would do it.
+    expect(() => draw(floor as unknown as Floor)).toThrow(TypeError);
+    expect(document.title).toBe("Cannot tell | OpsFloor");
+  });
+
   it("Leaves the title out of the card's line when it is said above it", () => {
     const now = light({ calls: [call("1")] });
     const shown = draw(floorWith(now));

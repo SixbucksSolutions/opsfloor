@@ -11,17 +11,14 @@ const signs = [
   "keydown",
 ] as const;
 
-/** Calls `then` once nobody has touched the page for a while, and the pointer does not rest on this element. Gives what ends the wait. */
-export function onceAlone(element: Element, then: () => void): () => void {
+/** Calls `then` each time that nobody has touched the page for a while. The pointer can still rest somewhere. Gives what ends it. */
+export function whenAlone(then: () => void): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const wait = (): void => {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      if (element.matches(":hover")) {
-        wait();
-      } else {
-        then();
-      }
+      then();
+      wait();
     }, patience);
   };
   // Before anything else on the page takes it, and without holding up a scroll.

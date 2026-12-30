@@ -38,6 +38,11 @@ export function summaryOf(
     : "Somebody may need you.";
 }
 
+/** What the sign offers when no call that waits is in view, and where that one is. */
+export function wayTo(calls: number, hidden: "above" | "below"): string {
+  return `Show ${calls === 1 ? "it" : "them"} ${hidden}`;
+}
+
 /** What the browser's tab says. Its first letters are what a narrow tab still shows. */
 export function tabTitle(
   state: LightState,

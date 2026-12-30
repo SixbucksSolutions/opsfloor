@@ -3,6 +3,7 @@ import {
   agent,
   call,
   card,
+  laptop,
   light,
   silentLaptop,
   storyUntil,
@@ -65,32 +66,131 @@ describe("The places of the calls", () => {
     expect(placesOf(back)).toStrictEqual(["1 here", "2 here", "3 here"]);
   });
 
-  it("Has nothing left when nobody needs anybody", () => {
-    const seen = through([lit({ calls: [call("1")] }), lit()]);
-    expect(placesOf(seen)).toStrictEqual([]);
+  it("Leaves the entries down to the one that a pointer rests on", () => {
+    const calls = ["1", "2", "3", "4"].map((id) => call(id));
+    const { memory } = through([
+      lit({ calls }),
+      lit({ calls: calls.slice(3) }),
+    ]);
+    const left = [0, 1, 2, 4].map((kept) =>
+      tidied(memory, kept).places.map(({ call: { id } }) => id),
+    );
+    expect(left).toStrictEqual([
+      ["4"],
+      ["1", "4"],
+      ["1", "2", "4"],
+      ["1", "2", "3", "4"],
+    ]);
   });
 
-  it("Never says that a call is over when OpsFloor only cannot see it anymore", () => {
-    const prompt = call("prompt", { agent: "a", card: null });
-    const both = [
-      { type: "agent", agent: agent("a", { status: "waiting" }) },
-      lit({ calls: [call("card"), prompt] }),
-    ] as const;
-    const noCards = through([
-      ...both,
-      lit({ calls: [prompt], gaps: [silentCards] }),
-    ]);
-    expect(placesOf(noCards)).toStrictEqual(["card unseen", "prompt here"]);
-    // It may still wait, so it stays, whoever looks.
-    expect(tidied(noCards.memory).places).toHaveLength(2);
-    const noAgents = through([
-      ...both,
-      { type: "agent", agent: agent("a", { status: "unknown" }) },
-      lit({ calls: [call("card")], gaps: [silentLaptop] }),
-    ]);
-    expect(placesOf(noAgents)).toStrictEqual(["card here", "prompt unseen"]);
-    const answered = through([lit({ gaps: [silentLaptop] })], noAgents);
-    expect(placesOf(answered)).toStrictEqual(["card over", "prompt unseen"]);
+  describe("When something is silent that a call rested on", () => {
+    const waiting = agent("a", {
+      status: "waiting",
+      waiting_for: "permission",
+    });
+    const prompt = call("1", {
+      agent: "a",
+      card: null,
+      waiting_for: "permission",
+    });
+    const both = call("1", { agent: "a", waiting_for: "permission" });
+    const byCard = call("1", { agent: "a" });
+    const waits: readonly Event[] = [
+      { type: "site", site: laptop() },
+      { type: "agent", agent: waiting },
+    ];
+    const working: Event = {
+      type: "agent",
+      agent: agent("a", { status: "working" }),
+    };
+    const unknown: Event = {
+      type: "agent",
+      agent: agent("a", { status: "unknown" }),
+    };
+    const elsewhere: Gap = { ...silentLaptop, name: "Other" };
+
+    it.for<[string, readonly Event[], string]>([
+      [
+        "A card",
+        [lit({ calls: [call("1")] }), lit({ gaps: [silentCards] })],
+        "unseen",
+      ],
+      [
+        "A card, while only agents are silent",
+        [lit({ calls: [call("1")] }), lit({ gaps: [silentLaptop] })],
+        "over",
+      ],
+      [
+        "A prompt",
+        [lit({ calls: [prompt] }), unknown, lit({ gaps: [silentLaptop] })],
+        "unseen",
+      ],
+      [
+        "A prompt, while only cards are silent",
+        [lit({ calls: [prompt] }), working, lit({ gaps: [silentCards] })],
+        "over",
+      ],
+      [
+        "A prompt, while another machine is silent",
+        [lit({ calls: [prompt] }), working, lit({ gaps: [elsewhere] })],
+        "over",
+      ],
+      [
+        "A prompt of an agent that nobody can tell about",
+        [lit({ calls: [prompt] }), unknown, lit({ unclear: ["a"] })],
+        "unseen",
+      ],
+      [
+        "A prompt, after a new start of OpsFloor whose sources do not report yet",
+        [
+          lit({ calls: [prompt] }),
+          {
+            type: "snapshot",
+            agents: [],
+            sites: [],
+            light: light({
+              gaps: [{ watched: "agents", name: "Laptop", seen_at: null }],
+            }),
+            drill: false,
+          },
+        ],
+        "unseen",
+      ],
+      [
+        "Both, when the cards fall silent and then the prompt is answered",
+        [
+          lit({ calls: [both] }),
+          lit({ calls: [prompt], gaps: [silentCards] }),
+          working,
+          lit({ gaps: [silentCards] }),
+        ],
+        "unseen",
+      ],
+      [
+        "Both, when the agents fall silent and then the card is answered",
+        [
+          lit({ calls: [both] }),
+          unknown,
+          lit({ calls: [byCard], gaps: [silentLaptop] }),
+          lit({ gaps: [silentLaptop] }),
+        ],
+        "unseen",
+      ],
+    ])("%s", ([, events, presence]) => {
+      const seen = through([...waits, ...events]);
+      expect(placesOf(seen)).toStrictEqual([`1 ${presence}`]);
+      // Once everything reports again, it is known to be over.
+      const known = through([working, lit()], seen);
+      expect(placesOf(known)).toStrictEqual(["1 over"]);
+    });
+
+    it("Never leaves the list, whoever looks", () => {
+      const { memory } = through([
+        lit({ calls: [call("1")] }),
+        lit({ gaps: [silentCards] }),
+      ]);
+      expect(tidied(memory).places).toHaveLength(1);
+    });
   });
 
   it("Is the same when the same news comes twice", () => {
@@ -105,8 +205,7 @@ describe("The places of the calls", () => {
       const before = seen.memory.places.map(({ call: { id } }) => id);
       seen = told(seen, event);
       const now = seen.memory.places.map(({ call: { id } }) => id);
-      // Only once nobody needs anybody are they gone, and then all of them.
-      expect([[], before]).toContainEqual(now.slice(0, before.length));
+      expect(now.slice(0, before.length)).toStrictEqual(before);
       const here = seen.memory.places.filter(
         ({ presence }) => presence === "here",
       );
