@@ -9,7 +9,7 @@ use reqwest::{
     redirect::Policy,
 };
 use serde::de::DeserializeOwned;
-use tokio::sync::Semaphore;
+use tokio::{sync::Semaphore, time::timeout};
 use tracing::debug;
 
 use crate::{
@@ -29,19 +29,20 @@ const LIST_TRIES: usize = 4;
 /// How many requests are under way at once.
 const AT_ONCE: usize = 8;
 const CONNECTS_WITHIN: Duration = Duration::from_secs(5);
-const ANSWERS_WITHIN: Duration = Duration::from_secs(20);
 
 pub(crate) struct Client {
     http: reqwest::Client,
     base: Url,
     slots: Semaphore,
+    /// How long an answer may take. For the live events, that is its beginning.
+    answers_within: Duration,
 }
 
 /// Pairs of a name and a value, for the query of an address.
 type Query<'text> = &'text [(&'text str, &'text str)];
 
 impl Client {
-    pub(crate) fn new(credential: &Credential) -> Result<Self, Problem> {
+    pub(crate) fn new(credential: &Credential, answers_within: Duration) -> Result<Self, Problem> {
         let mut token = HeaderValue::from_str(&format!("Bearer {}", credential.token()))
             .map_err(|_shows_it| Problem::Refused)?;
         // It is then left out wherever the header is printed.
@@ -58,17 +59,17 @@ impl Client {
             http,
             base: Url::parse(credential.base()).map_err(|_why| Problem::NotThere)?,
             slots: Semaphore::new(AT_ONCE),
+            answers_within,
         })
     }
 
-    /// Opens the live events. They have no end, so no time is set for them.
+    /// Opens the live events. They have no end, so only their beginning has a limit.
     pub(crate) async fn events(&self) -> Result<Response, Problem> {
         const WHAT: What = "its live events";
-        let response = self
-            .http
-            .get(self.api(&["events"], &[]))
-            .send()
+        let request = self.http.get(self.api(&["events"], &[])).send();
+        let response = timeout(self.answers_within, request)
             .await
+            .map_err(|_elapsed| Problem::NotThere)?
             .map_err(|_why| Problem::NotThere)?;
         checked(&response, WHAT)?;
         let is_stream = response
@@ -151,7 +152,7 @@ impl Client {
         let response = self
             .http
             .get(self.api(path, query))
-            .timeout(ANSWERS_WITHIN)
+            .timeout(self.answers_within)
             .send()
             .await
             .map_err(|why| {
@@ -196,5 +197,24 @@ fn checked(response: &Response, what: What) -> Result<(), Problem> {
             what,
             status: status.as_u16(),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The library prints the headers that it was given, unless they are marked.
+    #[test]
+    fn the_token_is_not_printed_with_the_client() {
+        const TOKEN: &str = "Made-up_token_1";
+        let credential = Credential::new("http://127.0.0.1:1", TOKEN).unwrap();
+        let client = Client::new(&credential, CONNECTS_WITHIN).unwrap();
+        let request = client.http.get("http://127.0.0.1:1");
+        for printed in [format!("{:?}", client.http), format!("{request:?}")] {
+            assert!(!printed.contains(TOKEN), "{printed}");
+        }
+        // The header is there, so it could have been printed.
+        assert!(format!("{:?}", client.http).contains("authorization"));
     }
 }

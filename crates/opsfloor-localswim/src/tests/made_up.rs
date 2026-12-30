@@ -3,7 +3,7 @@
 
 use std::{
     convert::Infallible,
-    mem,
+    future, mem,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -31,6 +31,10 @@ const PAGE: usize = 4;
 
 /// What it has, and how it is broken.
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "Each is a fault of its own, and a test may want any of them together"
+)]
 pub(super) struct World {
     pub(super) boards: Vec<Board>,
     /// Only this one is let in.
@@ -41,6 +45,14 @@ pub(super) struct World {
     pub(super) ends_early: bool,
     /// Asked for this address, with its query, it answers with this.
     pub(super) broken: Option<(&'static str, StatusCode, &'static str)>,
+    /// Asked for this address, it never answers.
+    pub(super) hangs: Option<&'static str>,
+    /// Every answer leads to this other server.
+    pub(super) leads_to: Option<String>,
+    /// The answer for a whole board is as old as the one before the last change.
+    pub(super) is_whole_behind: bool,
+    /// The history of a card comes with the newest first.
+    pub(super) is_history_backwards: bool,
     /// Something is written on this board while the next answer for this address is under way.
     pub(super) in_between: Option<(&'static str, InBetween)>,
     /// Entries of the activity about these comments and cards are left out.
@@ -58,6 +70,7 @@ pub(super) struct Board {
     pub(super) id: String,
     pub(super) name: String,
     pub(super) availability: &'static str,
+    pub(super) error_code: Option<&'static str>,
     revision: u64,
     lanes: Vec<(&'static str, &'static str)>,
     cards: Vec<Card>,
@@ -291,7 +304,7 @@ impl World {
                     return (StatusCode::BAD_REQUEST, Value::Null);
                 };
                 let is_full = get("view") == Some("full");
-                let entries = board
+                let mut entries: Vec<_> = board
                     .activity
                     .iter()
                     .filter(|entry| (from..=to).contains(&entry.at.as_str()))
@@ -299,9 +312,18 @@ impl World {
                     .filter(|entry| !self.without_entry.contains(&entry.resource.1))
                     .map(|entry| if is_full { entry.full() } else { entry.short() })
                     .collect();
+                if is_full && self.is_history_backwards {
+                    entries.reverse();
+                }
                 board.page("activities", entries, get("cursor"))
             }
-            _ if whole.is_some() && get("view") == Some("lanes") => (StatusCode::OK, board.whole()),
+            _ if whole.is_some() && get("view") == Some("lanes") => {
+                let mut whole = board.whole();
+                if self.is_whole_behind {
+                    whole["board"]["revision"] = json!(board.revision - 1);
+                }
+                (StatusCode::OK, whole)
+            }
             _ => NOT_FOUND,
         }
     }
@@ -324,7 +346,7 @@ impl Board {
     fn listed(&self) -> Value {
         json!({
             "id": self.id, "name": self.name, "revision": self.revision, "availability": self.availability,
-            "error_code": null,
+            "error_code": self.error_code,
         })
     }
 
@@ -517,11 +539,20 @@ impl Drop for MadeUp {
 
 async fn answer(State(shared): State<Shared>, request: Request) -> Response {
     let address = request.uri().to_string();
+    let hangs = shared.world.lock().unwrap().hangs;
+    let answer = respond(&shared, &request, &address);
+    if hangs.is_some_and(|at| address.contains(at)) {
+        return future::pending().await;
+    }
+    answer
+}
+
+fn respond(shared: &Shared, request: &Request, address: &str) -> Response {
     let changes = shared.changes.subscribe();
     let mut world = shared.world.lock().unwrap();
     world
         .asked
-        .push((request.method().clone(), address.clone()));
+        .push((request.method().clone(), address.to_owned()));
     if request.method() != Method::GET {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
     }
@@ -530,6 +561,10 @@ async fn answer(State(shared): State<Shared>, request: Request) -> Response {
     if world.token.is_empty() || given.is_none_or(|given| given.as_bytes() != expected.as_bytes()) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    if let Some(other) = &world.leads_to {
+        let there = [(header::LOCATION, format!("{other}{address}"))];
+        return (StatusCode::TEMPORARY_REDIRECT, there).into_response();
+    }
     if let Some((_, status, body)) = world.broken.filter(|(at, ..)| address.contains(at)) {
         return (status, body).into_response();
     }
@@ -537,7 +572,7 @@ async fn answer(State(shared): State<Shared>, request: Request) -> Response {
         let token = world.token.clone();
         let (is_mute, ends_early) = (world.is_mute, world.ends_early);
         drop(world);
-        return events(shared, changes, token, is_mute, ends_early);
+        return events(shared.clone(), changes, token, is_mute, ends_early);
     }
     let url = reqwest::Url::parse(&format!("http://made.up{address}")).unwrap();
     let query: Vec<_> = url.query_pairs().into_owned().collect();

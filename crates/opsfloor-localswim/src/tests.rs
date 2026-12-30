@@ -6,6 +6,7 @@ mod made_up;
 mod news;
 mod quiet;
 mod reports;
+mod token;
 mod watched;
 
 use serde::de::DeserializeOwned;

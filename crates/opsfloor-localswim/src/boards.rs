@@ -30,6 +30,8 @@ const LAST_TIME: &str = "2099-12-31 23:59:59+00:00";
 #[derive(Default)]
 pub(crate) struct Boards {
     by_id: BTreeMap<String, Board>,
+    /// Those that the log has a word about.
+    odd: BTreeSet<String>,
 }
 
 /// An open board.
@@ -64,6 +66,18 @@ impl Boards {
     /// Finds out what has changed. When it fails, what it could read is kept, and the rest is read by the next look.
     pub(crate) async fn look(&mut self, client: &Client) -> Result<(), Problem> {
         let listed = client.list::<BoardsPage>("boards", &[]).await?;
+        for board in &listed {
+            // Nobody has seen one. It calls nobody, since it is closed, but somebody may wonder.
+            if board.availability == Availability::Closed
+                && board.error_code.is_some()
+                && self.odd.insert(board.id.clone())
+            {
+                warn!(
+                    board = board.id,
+                    "localswim names an error for a board that is closed. The board is passed over like any closed one"
+                );
+            }
+        }
         let (open, others): (Vec<_>, Vec<_>) = listed
             .into_iter()
             .filter(|board| board.availability != Availability::Closed)
@@ -111,15 +125,21 @@ impl Boards {
 
 impl Board {
     async fn read(client: &Client, listed: &Listed, known: Option<&Self>) -> Result<Self, Problem> {
+        let named = listed.revision.ok_or(Problem::Board)?;
         if let Some(known) = known {
-            match known.follow(client).await {
+            match known.follow(client, named).await {
                 Ok(Some(board)) => return Ok(board),
                 // Something is not as it was when the whole board was read, so that is done again.
                 Ok(None) | Err(Problem::Moving) => {}
                 Err(why) => return Err(why),
             }
         }
-        Self::whole(client, &listed.id).await
+        let board = Self::whole(client, &listed.id).await?;
+        // What is older than the list lacks something that is known to be there.
+        if board.revision < named {
+            return Err(Problem::Moving);
+        }
+        Ok(board)
     }
 
     async fn whole(client: &Client, id: &str) -> Result<Self, Problem> {
@@ -161,9 +181,9 @@ impl Board {
         })
     }
 
-    /// Reads only the cards that were touched since. `None` when that is not enough.
-    async fn follow(&self, client: &Client) -> Result<Option<Self>, Problem> {
-        let Some(changes) = self.changes(client).await? else {
+    /// Reads only the cards that were touched since, up to the revision that the list named. `None` when that is not enough.
+    async fn follow(&self, client: &Client, named: u64) -> Result<Option<Self>, Problem> {
+        let Some(changes) = self.changes(client, named).await? else {
             return Ok(None);
         };
         let cards = changes.cards.into_iter().map(async |id| {
@@ -185,9 +205,9 @@ impl Board {
         Ok(Some(board))
     }
 
-    /// `None` when the activity does not account for every revision since, when it has something that is about no card, or when it is
+    /// `None` when the activity does not account for every revision since, up to the one that the list named, when it has something that is about no card, or when it is
     /// about too many.
-    async fn changes(&self, client: &Client) -> Result<Option<Changes>, Problem> {
+    async fn changes(&self, client: &Client, named: u64) -> Result<Option<Changes>, Problem> {
         let query = [
             ("board_id", self.ground.board.id.as_str()),
             ("view", "monitor"),
@@ -219,8 +239,10 @@ impl Board {
                 .cards
                 .extend(touch.cards.into_iter().map(|card| card.card_id));
         }
-        // The list of boards named another revision. If there is no entry for it, something is not as we know it.
-        let is_enough = changes.revision > self.revision && changes.cards.len() <= CARDS_AT_ONCE;
+        // The list can name an older one than we know, when somebody put an old board back.
+        let is_enough = named > self.revision
+            && changes.revision >= named
+            && changes.cards.len() <= CARDS_AT_ONCE;
         Ok(is_enough.then_some(changes))
     }
 }

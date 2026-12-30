@@ -5,6 +5,7 @@ use std::sync::Arc;
 use opsfloor_core::card::{Board, Card, CardCall, CardFacts, CardNumber, Signature};
 
 use super::{
+    log,
     made_up::{AGENT, PERSON, World, at},
     watched::{A, B, Watched, two_boards},
 };
@@ -178,4 +179,30 @@ async fn a_comment_without_an_entry_names_nobody() {
             "Two #0001, nobody calls: its title",
         ])
         .await;
+}
+
+#[tokio::test]
+async fn the_revision_says_the_order_and_not_the_place_in_the_answer() {
+    let mut world = two_boards();
+    world.is_history_backwards = true;
+    world.comment("One", 1, AGENT, &call(B));
+    world.move_card("One", 1, "any-name");
+    world.move_card("One", 1, "doing");
+    world.move_card("One", 1, "any-name");
+    let mut watched = Watched::start(world).await;
+    watched
+        .until(&["One #0001, work of a-1, nobody calls: its title"])
+        .await;
+}
+
+#[tokio::test]
+async fn a_closed_board_with_an_error_gets_one_line_in_the_log() {
+    let mut world = two_boards();
+    world.board("Two").availability = "closed";
+    world.board("Two").error_code = Some("made_up");
+    let mut watched = Watched::start(world).await;
+    watched.until(&["One #0001, work of a-1"]).await;
+    watched.asks("boards?", 3).await;
+    let line = "names an error for a board that is closed";
+    assert_eq!(log::said().matches(line).count(), 1);
 }

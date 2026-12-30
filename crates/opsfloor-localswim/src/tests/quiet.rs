@@ -4,7 +4,10 @@ use std::sync::Arc;
 
 use axum::http::StatusCode;
 
-use super::watched::{Watched, two_boards};
+use super::{
+    log,
+    watched::{Watched, two_boards},
+};
 
 /// Breaks the answer for this address, and shows that it falls silent, and what it says when it is right again.
 async fn is_silent_while(address: &'static str, status: StatusCode, body: &'static str) {
@@ -116,5 +119,46 @@ async fn the_events_end_again_and_again() {
 
 #[tokio::test]
 async fn the_events_are_something_else() {
-    is_silent_while("events", StatusCode::OK, "<html>").await;
+    let mut watched = Watched::start(two_boards()).await;
+    watched.until(&["One #0001, work of a-1"]).await;
+    let localswim = Arc::clone(&watched.localswim);
+    localswim.world().broken = Some(("events", StatusCode::OK, "<html>"));
+    localswim.start_again("Made-up_token_2").await;
+    watched.is_silent("events").await;
+    // Its end alone would have been another reason.
+    let why = "localswim's answer for its live events has a form that this program does not know";
+    assert!(log::said().contains(why));
+    localswim.world().broken = None;
+    watched.until(&["One #0001, work of a-1"]).await;
+}
+
+/// A server that takes the connection and never answers. It is asked again and again, and the log says why.
+#[tokio::test]
+async fn an_answer_never_comes() {
+    for (address, why) in [
+        ("events", "localswim does not answer"),
+        (
+            "boards?",
+            "localswim did not finish its answer for the list of boards",
+        ),
+    ] {
+        let mut world = two_boards();
+        world.hangs = Some(address);
+        let mut watched = Watched::start_in_a_hurry(world).await;
+        watched.is_silent(address).await;
+        assert_eq!(log::said().matches(why).count(), 1, "{address}");
+        watched.localswim.world().hangs = None;
+        watched.until(&["One #0001, work of a-1"]).await;
+    }
+}
+
+/// The list of boards names a revision, and what the board itself says is older.
+#[tokio::test]
+async fn a_board_is_older_than_the_list_says() {
+    let mut world = two_boards();
+    world.is_whole_behind = true;
+    let mut watched = Watched::start(world).await;
+    watched.is_silent("boards?").await;
+    watched.localswim.world().is_whole_behind = false;
+    watched.until(&["One #0001, work of a-1"]).await;
 }

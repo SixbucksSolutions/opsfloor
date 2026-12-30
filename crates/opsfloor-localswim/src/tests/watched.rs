@@ -20,8 +20,11 @@ use crate::{Localswim, watch::Pace};
 
 /// Nothing here takes that long. It only ends a test that would hang.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// More than any answer here takes.
+pub(super) const LIMIT: Duration = PATIENCE;
 const FAST: Pace = Pace {
     mute_after: Duration::from_secs(1),
+    answers_within: LIMIT,
     between_looks: Duration::from_millis(1),
     first_pause: Duration::from_millis(5),
     longest_pause: Duration::from_millis(20),
@@ -60,6 +63,15 @@ impl Watched {
         world.is_mute = true;
         let pace = Pace {
             mute_after: PATIENCE * 2,
+            ..FAST
+        };
+        Self::start_at(pace, world).await
+    }
+
+    /// With little time for an answer.
+    pub(super) async fn start_in_a_hurry(world: World) -> Self {
+        let pace = Pace {
+            answers_within: Duration::from_millis(300),
             ..FAST
         };
         Self::start_at(pace, world).await

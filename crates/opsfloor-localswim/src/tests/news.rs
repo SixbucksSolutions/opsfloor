@@ -2,10 +2,12 @@
 
 use std::sync::Arc;
 
+use axum::http::StatusCode;
+
 use super::{
     log,
     made_up::{AGENT, World},
-    watched::{A, B, Watched, two_boards},
+    watched::{A, B, Watched, two_boards, words},
 };
 
 #[tokio::test]
@@ -180,4 +182,66 @@ async fn what_changed_while_the_events_were_cut_is_seen() {
     localswim.world().move_card("Two", 1, "any-name");
     localswim.start_again("Made-up_token_2").await;
     watched.until(&["Two #0001, nobody calls: its title"]).await;
+}
+
+/// Nothing follows the entry that is missing, so only the list of boards tells that there is one. Without heartbeats, no later look
+/// would put it right.
+#[tokio::test]
+async fn a_missing_last_entry_leads_to_the_whole_board() {
+    let mut world = two_boards();
+    world.add_card("Two", "Another", "backlog");
+    let mut watched = Watched::start_without_heartbeats(world).await;
+    watched.until(&["One #0001, work of a-1"]).await;
+    let localswim = Arc::clone(&watched.localswim);
+    localswim.change(|world| {
+        world.without_entry.push("card-2-of-Two".to_owned());
+        world.move_card("Two", 1, "any-name");
+        world.move_card("Two", 2, "any-name");
+    });
+    // Its first word after the change has both.
+    assert_eq!(
+        words(&watched.cards().await),
+        [
+            "One #0001, work of a-1",
+            "Two #0001, nobody calls: its title",
+            "Two #0002, nobody calls: its title",
+        ]
+    );
+}
+
+#[tokio::test]
+async fn many_cards_at_once_are_read_with_their_board() {
+    for (number, is_whole) in [(32, false), (33, true)] {
+        let mut world = two_boards();
+        for _ in 0..number {
+            world.add_card("Two", "Another", "backlog");
+        }
+        let mut watched = Watched::start(world).await;
+        watched.until(&["One #0001, work of a-1"]).await;
+        let localswim = Arc::clone(&watched.localswim);
+        localswim.asked();
+        localswim.change(|world| {
+            for card in 2..=number {
+                world.rename_card("Two", card, "Renamed");
+            }
+            world.move_card("Two", number + 1, "any-name");
+        });
+        watched.cards().await;
+        let asked = localswim.asked();
+        let has = |start: &str| asked.iter().any(|address| address.starts_with(start));
+        assert_eq!(has("boards/id-of-Two"), is_whole, "{number}");
+        assert_eq!(has("cards/"), !is_whole, "{number}");
+    }
+}
+
+/// The activity still names it, and localswim answers 404 for it.
+#[tokio::test]
+async fn a_card_that_is_not_there_anymore_is_over() {
+    let mut watched = Watched::start(two_boards()).await;
+    watched.until(&["One #0001, work of a-1"]).await;
+    watched.localswim.change(|world| {
+        world.move_card("One", 1, "any-name");
+        world.broken = Some(("cards/", StatusCode::NOT_FOUND, ""));
+    });
+    watched.until(&[]).await;
 }

@@ -23,6 +23,8 @@ use crate::{
 pub(crate) struct Pace {
     /// After this long without a word, the live events count as dead. localswim sends a heartbeat every 15 seconds.
     pub(crate) mute_after: Duration,
+    /// How long an answer may take. The largest one has 2.5 MB.
+    pub(crate) answers_within: Duration,
     /// How far apart two looks are at least, so that many changes at once share one.
     pub(crate) between_looks: Duration,
     /// How long the first pause is after something failed. Each next one is twice as long.
@@ -34,6 +36,7 @@ pub(crate) struct Pace {
 impl Pace {
     pub(crate) const REAL: Self = Self {
         mute_after: Duration::from_secs(35),
+        answers_within: Duration::from_secs(20),
         between_looks: Duration::from_millis(100),
         first_pause: Duration::from_millis(250),
         longest_pause: Duration::from_secs(5),
@@ -83,7 +86,7 @@ async fn connection(
         .await
         .map_err(|_panic| Problem::NotThere)?
         .map_err(Problem::from)?;
-    let client = Client::new(&credential)?;
+    let client = Client::new(&credential, pace.answers_within)?;
     drop(credential);
     // First the events, and then the boards. So nothing is missed between the two.
     let mut events = Events::new(client.events().await?, pace.mute_after);
