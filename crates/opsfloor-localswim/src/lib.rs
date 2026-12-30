@@ -5,6 +5,10 @@
 //! [`Report::Cards`](opsfloor_core::source::Report::Cards). It MUST only read, and localswim's token MUST NOT reach a log, an error or a
 //! report.
 
+mod credential;
+
+pub use credential::{Credential, NoCredential};
+
 // Until the story uses them, so that it finds its libraries in the lock file. The story removes this block, and from Cargo.toml what
 // it did not need. That changes `Cargo.lock` too, which is committed with it. Cargo reports only some of the dependencies that nobody
 // uses, so the list SHOULD be read once more by hand.
