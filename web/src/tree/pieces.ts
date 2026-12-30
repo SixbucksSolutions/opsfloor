@@ -34,6 +34,18 @@ function smallest(numbers: readonly number[]): number[] {
 const isBetween = (letter: string | undefined): boolean =>
   letter !== undefined && /[\s\-_:/]/u.test(letter);
 
+const isDigit = (letter: string | undefined): boolean =>
+  letter !== undefined && /\d/u.test(letter);
+
+/** Where the number begins that a digit is in. */
+function numberAt(letters: readonly string[], place: number): number {
+  let start = place;
+  while (isDigit(letters[start - 1])) {
+    start -= 1;
+  }
+  return start;
+}
+
 /** From where to where the word goes that a letter is in. What stands between two words belongs to both, since a title can end there or go on. */
 function wordAt(letters: readonly string[], place: number): [number, number] {
   let start = place;
@@ -48,7 +60,9 @@ function wordAt(letters: readonly string[], place: number): [number, number] {
   ) {
     end += 1;
   }
-  return [start, end];
+  // Of "Sprint02" the number is enough, when that makes the difference. A short one such as "S02" is easier to read as a whole.
+  const number = isDigit(letters[place]) ? numberAt(letters, place) : start;
+  return [number - start > gap ? number : start, end];
 }
 
 function cut(

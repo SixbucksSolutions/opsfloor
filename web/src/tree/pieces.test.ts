@@ -35,6 +35,16 @@ describe("The pieces of a title", () => {
     ]);
   });
 
+  it("Keeps the number of a long word, and all of a short one", () => {
+    expect(
+      drawn("E_Sprint01-T01: Lamp", "E_Sprint12-T01: Lamp", "E_Sprint12-T02"),
+    ).toStrictEqual([
+      "E_Sprint[01]-T01: Lamp",
+      "E_Sprint[12][-][T01]: Lamp",
+      "E_Sprint[12][-][T02]",
+    ]);
+  });
+
   it("Keeps every word that tells one from some of the others", () => {
     expect(
       drawn(
@@ -70,11 +80,11 @@ describe("The pieces of a title", () => {
 
   it("Keeps only what is around the difference in an endless word", () => {
     const [first] = drawn(
-      `${"a".repeat(1000)}1${"b".repeat(1000)}`,
-      `${"a".repeat(1000)}2${"b".repeat(1000)}`,
+      `${"a".repeat(1000)}x${"b".repeat(1000)}`,
+      `${"a".repeat(1000)}y${"b".repeat(1000)}`,
     );
     expect(first).toBe(
-      `${"a".repeat(976)}[${"a".repeat(24)}1${"b".repeat(23)}]${"b".repeat(977)}`,
+      `${"a".repeat(976)}[${"a".repeat(24)}x${"b".repeat(23)}]${"b".repeat(977)}`,
     );
   });
 

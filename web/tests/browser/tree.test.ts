@@ -313,10 +313,14 @@ const scenes: readonly {
   },
 ];
 
-/** How the text of the page is wider or narrower than here, as it is with another font. */
+/**
+ * How the text of the page is wider or narrower than here, as it is with another font. The widest is a third wider than the one of this project's
+ * host, about as DejaVu Sans is with letters that stand apart.
+ */
 const fonts = {
   "this font": 0,
   "a wider font": 0.08,
+  "a much wider font": 0.17,
   "a narrower font": -0.05,
 };
 

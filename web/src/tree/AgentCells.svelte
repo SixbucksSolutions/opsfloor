@@ -349,7 +349,7 @@
     outline-offset: -2px;
   }
 
-  /* The title has the whole width up to "Open", and the model stands under its end. */
+  /* The title has the whole width up to "Open", and the model stands under both, so that the card's title has room. */
   @container (width < 68rem) {
     .runs {
       align-self: end;
@@ -368,8 +368,15 @@
       grid-column-end: runs-end;
     }
 
+    .runs {
+      grid-column-end: open-end;
+      inline-size: 7.5rem;
+      justify-self: end;
+    }
+
+    /* What the model takes of it, beside what it has under "Open". */
     .work {
-      margin-inline-end: 8.5rem;
+      margin-inline-end: 4.5rem;
     }
   }
 

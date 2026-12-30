@@ -23,7 +23,8 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the left 
   somebody unknown has the dashed edge of doubt, so that it does not look calm.
 - **Working is bold, with a green edge. Idle is neither.** News alone changes nothing else, and nothing moves or blinks because of it.
 - **The project is there only when it is not that of the row above it in the tree,** since it is nearly always the same.
-- **A title is cut in what its neighbors have too,** a card's title as well. Each word that tells it from one beside it stays, and each cut has its "…".
+- **A title is cut in what its neighbors have too,** a card's title as well. Each word that tells it from one beside it stays, or of a long word the number, and each
+  cut has its "…".
 - **What a folded branch says stands under its status,** and never in the line of its name, which would lose its end to it.
 - **Nothing MAY rest on how wide a letter is,** since each machine has its own fonts. `tree.test.ts` in `tests/browser` reads what is really in view, at many
   widths, with wider and narrower letters. A new layout SHOULD be tried there, right before and after each width at which it changes.

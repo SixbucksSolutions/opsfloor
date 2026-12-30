@@ -288,6 +288,11 @@
     font-weight: 800;
   }
 
+  /* It begins under the shape of the status, and not under its word, so that it has room with wide letters too. */
+  .high :global(.details) {
+    padding-inline-start: 0;
+  }
+
   /*
     With room for what a folded branch says beside since when it waits, or for a moment of another day, which has its date. `AgentCells.svelte` has the
     same widths, since CSS cannot share them.
@@ -326,6 +331,15 @@
         "what what what" auto
         "runs runs runs" auto
         / auto minmax(0, 1fr) 2.75rem;
+    }
+
+    /* "Open" is only as high as the line above. */
+    .high :global(.state) {
+      margin-inline-end: -3.5rem;
+    }
+
+    .high :global(.status) {
+      margin-inline-end: 3.5rem;
     }
   }
 
