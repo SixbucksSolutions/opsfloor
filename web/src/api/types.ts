@@ -117,8 +117,14 @@ export interface components {
       readonly model: string | null;
       /** @description The link that opens it in its own app. A client MUST NOT follow one that begins with `javascript:` or `data:`. */
       readonly open_url: string | null;
+      /** @description Who may write to its chat. */
       readonly owner: components["schemas"]["Owner"] | null;
+      /**
+       * @description Who started it, of any lab and on any machine. That agent may not be in the list, or not yet or not anymore, and records can
+       *     name each other as parents in a circle. A client MUST still show every agent. It can place a subagent by its `session`.
+       */
       readonly parent: components["schemas"]["AgentId"] | null;
+      /** @description How we know the parent. */
       readonly parent_from: components["schemas"]["ParentFrom"] | null;
       /** @description The project that it works on. */
       readonly project: string | null;
@@ -128,6 +134,8 @@ export interface components {
        *     the time of that event's cause.
        */
       readonly seen_at: string;
+      /** @description The session that a subagent runs in. It is always in the list while the subagent is. It is `null` for a session itself. */
+      readonly session: components["schemas"]["AgentId"] | null;
       /** @description Where it runs. */
       readonly site: components["schemas"]["SiteId"];
       /** @description What it does right now. */
@@ -136,7 +144,13 @@ export interface components {
       readonly ticket: string | null;
       /** @description The title of its session. It is text from an agent: a client MUST show it as text, and MUST NOT run it. */
       readonly title: string | null;
+      /** @description What it waits for. It is `null` unless the status is `waiting`. */
       readonly waiting_for: components["schemas"]["WaitingFor"] | null;
+      /**
+       * Format: date-time
+       * @description Since when it waits, as far as OpsFloor saw it. It is `null` unless the status is `waiting`.
+       */
+      readonly waiting_since: string | null;
     };
     /**
      * Format: uuid
@@ -152,6 +166,7 @@ export interface components {
        * @description Since when, as far as OpsFloor saw it.
        */
       readonly began_at: string;
+      /** @description What it needs. */
       readonly waiting_for: components["schemas"]["WaitingFor"] | null;
     };
     /**

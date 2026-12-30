@@ -102,6 +102,39 @@ impl State {
     }
 }
 
+/// What sort of agent it is, as a source sees it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentKind {
+    /// A chat of its own.
+    Session,
+    /// An agent that runs inside a session, and ends with it.
+    Subagent {
+        /// The session that it runs in, also when another subagent started it. It is on the floor only while that session is.
+        session: AgentKey,
+    },
+}
+
+impl AgentKind {
+    /// The field of the API that this stands for.
+    #[must_use]
+    pub const fn kind(&self) -> Kind {
+        match self {
+            Self::Session => Kind::Session,
+            Self::Subagent { .. } => Kind::Subagent,
+        }
+    }
+
+    /// The session that a subagent runs in. `None` for a session.
+    #[must_use]
+    pub const fn session(&self) -> Option<&AgentKey> {
+        match self {
+            Self::Session => None,
+            Self::Subagent { session } => Some(session),
+        }
+    }
+}
+
 /// Everything that one source knows about one agent. `None` means that this source does not know, and never that there is none.
 ///
 /// Two sources SHOULD NOT both state a field. When they do, one that reports beats a silent one, and then the one whose
@@ -110,11 +143,11 @@ impl State {
 pub struct Facts {
     /// Which agent.
     pub key: AgentKey,
-    /// A session or a subagent.
-    pub kind: Kind,
+    /// A session, or a subagent and its session.
+    pub kind: AgentKind,
     /// What it does. The agent is on the floor only while some source states this.
     pub state: Option<State>,
-    /// Who started it.
+    /// Who started it. It says nothing about when a subagent ends: that follows from the session in `kind`.
     pub parent: Option<Parent>,
     /// The model, as the lab writes it.
     pub model: Option<String>,
@@ -139,7 +172,7 @@ pub struct Facts {
 impl Facts {
     /// Facts that say only that this agent exists. Fill in what is known: `Facts { title, ..Facts::new(key, kind) }`.
     #[must_use]
-    pub const fn new(key: AgentKey, kind: Kind) -> Self {
+    pub const fn new(key: AgentKey, kind: AgentKind) -> Self {
         Self {
             key,
             kind,
@@ -163,7 +196,7 @@ impl Facts {
 #[serde(rename_all = "snake_case")]
 pub enum Report {
     /// Everything that this source knows now. It replaces all that it said before. It MUST be a source's first report, and it is how
-    /// a source starts over.
+    /// a source starts over. The floor passes over whatever comes before it.
     Snapshot(Vec<Facts>),
     /// Everything that this source knows about one agent, new or changed. It replaces what it said about that one.
     Changed(Box<Facts>),

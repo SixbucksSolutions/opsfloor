@@ -9,11 +9,13 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use opsfloor_core::{
-    agent::{Agent, AgentId, AgentKey, Kind, ParentFrom, Status, WaitingFor},
+    agent::{Agent, AgentId, AgentKey, ParentFrom, Status, WaitingFor},
     event::Event,
     fake::{key, laptop},
     floor::{Floor, Now, UnknownSource},
-    source::{Facts, Parent, Report, SILENT_AFTER, SourceId, SourceInfo, SourceReport, State},
+    source::{
+        AgentKind, Facts, Parent, Report, SILENT_AFTER, SourceId, SourceInfo, SourceReport, State,
+    },
 };
 use tokio::time::Instant;
 
@@ -90,7 +92,7 @@ fn helper() -> AgentKey {
 fn does(state: State) -> Facts {
     Facts {
         state: Some(state),
-        ..Facts::new(chat(), Kind::Session)
+        ..Facts::new(chat(), AgentKind::Session)
     }
 }
 
@@ -98,18 +100,23 @@ fn titled(title: &str) -> Facts {
     Facts {
         title: Some(title.to_owned()),
         commands: Some(3),
-        ..Facts::new(chat(), Kind::Session)
+        ..Facts::new(chat(), AgentKind::Session)
     }
 }
 
 fn helper_works() -> Facts {
+    subagent(helper(), Some(chat()))
+}
+
+/// A subagent of the chat that works.
+fn subagent(key: AgentKey, parent: Option<AgentKey>) -> Facts {
     Facts {
         state: Some(State::Working),
-        parent: Some(Parent {
-            key: chat(),
+        parent: parent.map(|key| Parent {
+            key,
             from: ParentFrom::Lab,
         }),
-        ..Facts::new(helper(), Kind::Subagent)
+        ..Facts::new(key, AgentKind::Subagent { session: chat() })
     }
 }
 
@@ -157,8 +164,9 @@ fn neither_source_overwrites_what_the_other_knows() {
 fn a_source_can_take_back_what_it_said() {
     let mut test = Test::new();
     test.sessions_say(Report::Snapshot(vec![does(State::Working)]));
-    test.details_say(changed(titled("Lamp")));
-    test.details_say(changed(Facts::new(chat(), Kind::Session)));
+    test.details_say(Report::Snapshot(vec![titled("Lamp")]));
+    assert_eq!(test.agent(&chat()).unwrap().title.as_deref(), Some("Lamp"));
+    test.details_say(changed(Facts::new(chat(), AgentKind::Session)));
     assert_eq!(test.agent(&chat()).unwrap().title, None);
 }
 
@@ -180,45 +188,124 @@ fn a_chat_that_ends_leaves_with_its_subagents() {
     test.details_say(Report::Snapshot(vec![titled("Lamp"), helper_works()]));
 
     // Its program was killed, and only one of the sources saw it.
-    let mut left = test.sessions_say(Report::Gone(chat()));
-    let mut expected = [chat(), helper()].map(|key| Event::AgentLeft {
+    let left = test.sessions_say(Report::Gone(chat()));
+    let expected = [helper(), chat()].map(|key| Event::AgentLeft {
         id: AgentId::of(&key),
     });
-    left.sort_by_key(|event| format!("{event:?}"));
-    expected.sort_by_key(|event| format!("{event:?}"));
     assert_eq!(left, expected);
     assert!(test.floor.agents().is_empty());
 }
 
-#[test]
-fn a_subagent_whose_parent_nobody_knows_is_shown() {
+/// The chat runs, and so do these subagents. The source of the subagents says nothing about the chat itself.
+fn with_subagents(subagents: Vec<Facts>) -> Test {
     let mut test = Test::new();
-    test.details_say(Report::Snapshot(vec![helper_works()]));
-    assert_eq!(test.agent(&helper()).unwrap().status, Status::Working);
+    test.sessions_say(Report::Snapshot(vec![does(State::Working)]));
+    let count = subagents.len();
+    test.details_say(Report::Snapshot(subagents));
+    assert_eq!(
+        test.floor.agents().len(),
+        count + 1,
+        "All of them are shown while the chat runs"
+    );
+    test
+}
+
+/// The chat is killed, and comes back with its ID. Nobody is there without it, and nobody comes back with it.
+fn all_leave_with_the_chat(mut test: Test) {
+    test.sessions_say(Report::Gone(chat()));
+    assert_eq!(test.floor.agents(), [], "The chat was killed");
+    test.sessions_say(changed(does(State::Working)));
+    let back: Vec<AgentId> = test.floor.agents().iter().map(|agent| agent.id).collect();
+    assert_eq!(back, [AgentId::of(&chat())]);
 }
 
 #[test]
-fn records_that_name_each_other_as_parents_do_no_harm() {
-    let mut test = Test::new();
+fn a_subagent_leaves_with_its_session_when_its_parent_ended_before() {
+    let below = key("anthropic", "chat/below");
+    let mut test = with_subagents(vec![
+        helper_works(),
+        subagent(below.clone(), Some(helper())),
+    ]);
+    test.details_say(Report::Gone(helper()));
+    let shown = test.agent(&below).unwrap();
+    assert_eq!(shown.parent, Some(AgentId::of(&helper())));
+    assert_eq!(shown.session, Some(AgentId::of(&chat())));
+    all_leave_with_the_chat(test);
+}
+
+#[test]
+fn a_subagent_without_a_parent_leaves_with_its_session() {
+    all_leave_with_the_chat(with_subagents(vec![subagent(helper(), None)]));
+}
+
+#[test]
+fn subagents_that_name_each_other_as_parents_leave_with_their_session() {
     let other = key("anthropic", "chat/other");
-    let under = |key: AgentKey, parent: AgentKey| Facts {
-        parent: Some(Parent {
-            key: parent,
-            from: ParentFrom::Lab,
-        }),
-        state: Some(State::Idle),
-        ..Facts::new(key, Kind::Subagent)
-    };
-    test.details_say(Report::Snapshot(vec![
-        under(helper(), other.clone()),
-        under(other, helper()),
+    all_leave_with_the_chat(with_subagents(vec![
+        subagent(helper(), Some(other.clone())),
+        subagent(other, Some(helper())),
     ]));
+}
+
+#[test]
+fn a_subagent_waits_for_its_session() {
+    let mut test = Test::new();
+    test.details_say(Report::Snapshot(vec![helper_works()]));
+    assert_eq!(test.floor.agents(), [], "Nobody said that its chat runs");
+    let came: Vec<AgentKey> = test
+        .sessions_say(Report::Snapshot(vec![does(State::Working)]))
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Agent { agent } => Some(key(agent.lab.as_str(), &agent.lab_id)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(came, [chat(), helper()], "Its session comes first");
+    assert_eq!(test.agent(&helper()).unwrap().status, Status::Working);
+    assert_eq!(test.agent(&chat()).unwrap().session, None);
+}
+
+#[test]
+fn a_subagent_does_not_count_as_a_session_of_another() {
+    let mut test = with_subagents(vec![helper_works()]);
+    test.details_say(changed(Facts {
+        state: Some(State::Working),
+        ..Facts::new(
+            key("anthropic", "chat/below"),
+            AgentKind::Subagent { session: helper() },
+        )
+    }));
     assert_eq!(test.floor.agents().len(), 2);
+}
+
+#[test]
+fn a_session_that_ended_and_is_shown_has_no_subagent_at_work() {
+    let mut test = with_subagents(vec![helper_works()]);
+    test.sessions_say(changed(does(State::Ended)));
+    assert_eq!(test.agent(&helper()).unwrap().status, Status::Ended);
+    // Its source has not noticed yet.
+    test.details_say(changed(helper_works()));
+    assert_eq!(test.agent(&helper()).unwrap().status, Status::Ended);
+    // The chat goes on, and the subagent does not.
+    test.sessions_say(changed(does(State::Working)));
+    assert_eq!(test.agent(&helper()).unwrap().status, Status::Ended);
+}
+
+#[test]
+fn a_subagent_stays_when_the_source_of_its_session_falls_silent() {
+    let mut test = with_subagents(vec![helper_works()]);
+    test.at(30).details_say(Report::Heartbeat);
+    test.at(45);
+    test.floor.notice_silence(test.now);
+    assert_eq!(test.agent(&chat()).unwrap().status, Status::Unknown);
+    assert_eq!(test.agent(&helper()).unwrap().status, Status::Working);
 }
 
 #[test]
 fn a_parent_can_be_of_another_lab_and_a_person_knows_best() {
     let mut test = Test::new();
+    test.sessions_say(Report::Snapshot(vec![]));
+    test.details_say(Report::Snapshot(vec![]));
     let architect = key("openai", "architect");
     let with_parent = |key: AgentKey, from| Facts {
         parent: Some(Parent { key, from }),
@@ -304,6 +391,56 @@ fn a_machine_is_not_calm_before_all_of_its_sources_spoke() {
 }
 
 #[test]
+fn a_source_reports_from_its_first_snapshot_on() {
+    let mut test = Test::new();
+    test.details_say(Report::Snapshot(vec![]));
+    for early in [
+        Report::Heartbeat,
+        changed(does(State::Working)),
+        Report::Gone(chat()),
+    ] {
+        assert_eq!(test.sessions_say(early), []);
+        assert!(!test.floor.sites()[0].reporting, "It has not looked yet");
+        assert_eq!(test.floor.sites()[0].seen_at, None);
+        assert_eq!(test.floor.agents(), []);
+    }
+    test.sessions_say(Report::Snapshot(vec![]));
+    assert!(test.floor.sites()[0].reporting);
+}
+
+#[test]
+fn an_agent_says_since_when_it_waits() {
+    let mut test = Test::new();
+    let waits = does(State::Waiting(Some(WaitingFor::Answer)));
+    test.sessions_say(Report::Snapshot(vec![does(State::Working)]));
+    assert_eq!(test.agent(&chat()).unwrap().waiting_since, None);
+    let events = test.at(5).sessions_say(changed(waits.clone()));
+    let first = Some(start() + Duration::from_secs(5));
+    assert!(
+        matches!(&*events, [Event::Agent { agent }] if agent.waiting_since == first),
+        "{events:?}"
+    );
+
+    // Its source hangs, and nobody can tell. Then it starts over, and the agent waits still.
+    test.at(50);
+    test.floor.notice_silence(test.now);
+    assert_eq!(test.agent(&chat()).unwrap().waiting_since, None);
+    assert_eq!(test.floor.calls(), []);
+    test.at(60)
+        .sessions_say(Report::Snapshot(vec![waits.clone()]));
+    assert_eq!(test.agent(&chat()).unwrap().waiting_since, first);
+    assert_eq!(Some(test.floor.calls()[0].began_at), first);
+
+    // It worked in between, so this is another wait.
+    test.at(70).sessions_say(changed(does(State::Working)));
+    test.at(80).sessions_say(changed(waits));
+    assert_eq!(
+        test.agent(&chat()).unwrap().waiting_since,
+        Some(start() + Duration::from_secs(80))
+    );
+}
+
+#[test]
 fn a_call_lasts_as_long_as_the_agent_waits() {
     let mut test = Test::new();
     let waits = does(State::Waiting(Some(WaitingFor::Permission)));
@@ -324,7 +461,7 @@ fn projects_are_counted() {
     let on = |lab_id: &str, project: &str| Facts {
         project: Some(project.to_owned()),
         state: Some(State::Idle),
-        ..Facts::new(key("anthropic", lab_id), Kind::Session)
+        ..Facts::new(key("anthropic", lab_id), AgentKind::Session)
     };
     test.sessions_say(Report::Snapshot(vec![
         on("a", "Lighthouse"),

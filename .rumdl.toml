@@ -17,6 +17,7 @@ unfixable = [
     "MD001",  # The level of a heading.
     "MD011",  # A link that is written the wrong way around.
     "MD014",  # A `$` before a command.
+    "MD018",  # A `#` without a space. `#mvp` at the start of a line is a word of a card, and no heading.
     "MD025",  # A second title.
     "MD026",  # The mark at the end of a heading.
     "MD029",  # The number of a step.

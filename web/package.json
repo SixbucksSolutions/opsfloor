@@ -1,5 +1,6 @@
 {
   "name": "opsfloor-web",
+  "//": "Behind on purpose, since ADR 0012 lets a release wait for 3 days: svelte (5.63.1 came out on 2026-12-29).",
   "private": true,
   "type": "module",
   "scripts": {

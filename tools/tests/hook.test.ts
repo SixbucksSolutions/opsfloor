@@ -2,7 +2,15 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, symlinkSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { describe, it } from "node:test";
@@ -64,6 +72,17 @@ async function hold(file: string): Promise<() => void> {
   return () => {
     holder.stdin.end("\n");
   };
+}
+
+/** A file that is staged, and the lock that another program holds on the index. */
+async function stagedWithLock(
+  repository: Repository,
+): Promise<{ lock: string }> {
+  repository.write("a.ts", bad);
+  await repository.git("add", "--all");
+  const lock = path.join(repository.folder, ".git/index.lock");
+  writeFileSync(lock, "", { flag: "wx" });
+  return { lock };
 }
 
 describe("The hook", { concurrency: true }, () => {
@@ -172,6 +191,67 @@ describe("The hook", { concurrency: true }, () => {
       assert.equal(await repository.status(), "");
     });
   });
+
+  it("Waits when another program holds the index for a moment", async () => {
+    await within(async (repository) => {
+      const { lock } = await stagedWithLock(repository);
+      const letGo = setTimeout(() => {
+        rmSync(lock);
+      }, 700);
+      try {
+        await repository.runHook();
+      } finally {
+        clearTimeout(letGo);
+        rmSync(lock, { force: true });
+      }
+      assert.equal(await repository.staged("a.ts"), good);
+      assert.equal(repository.read("a.ts"), good);
+    });
+  });
+
+  it("Says so when another program keeps the index", async () => {
+    await within(async (repository) => {
+      const { lock } = await stagedWithLock(repository);
+      const said = await repository.runHook();
+      rmSync(lock);
+      assert.match(
+        said,
+        /^Committed as it is, since it could not be staged: a\.ts: .*index\.lock/mu,
+      );
+      assert.equal(await repository.staged("a.ts"), bad);
+      assert.equal(repository.read("a.ts"), bad);
+    });
+  });
+
+  it("Commits a file that is not UTF-8 as it is, and says so", async () => {
+    await within(async (repository) => {
+      const latin1 = Buffer.from('export const  a = "caf\u00E9"\n', "latin1");
+      const file = path.join(repository.folder, "a.ts");
+      writeFileSync(file, latin1);
+      await repository.git("add", "--all");
+      const said = await repository.commit();
+      assert.match(said, /was not formatted: a\.ts: It is not UTF-8$/mu);
+      assert.deepEqual(readFileSync(file), latin1);
+      assert.equal(await repository.status(), "");
+    });
+  });
+
+  it(
+    "Keeps the mode of a file on disk",
+    { skip: process.platform === "win32" && "Windows has no such modes" },
+    async () => {
+      await within(async (repository) => {
+        const file = path.join(repository.folder, "a.ts");
+        repository.write("a.ts", bad);
+        await repository.git("add", "--all");
+        chmodSync(file, 0o775);
+        await repository.commit();
+        await assertBoth(repository, "a.ts", good);
+        assert.equal(statSync(file).mode % 0o1_0000, 0o775);
+        assert.equal(await repository.status(), " M a.ts\n");
+      });
+    },
+  );
 
   it("Takes names with spaces, quotes and other letters", async () => {
     await within(async (repository) => {

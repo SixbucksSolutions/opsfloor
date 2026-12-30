@@ -4,7 +4,10 @@
 //! paths. A call that comes later is added here, in the same way.
 
 use serde::{Deserialize, Serialize};
-use utoipa::{OpenApi, ToSchema};
+use utoipa::{
+    Modify, OpenApi, ToSchema,
+    openapi::{OpenApi as Document, RefOr, Schema},
+};
 
 use crate::{
     agent::Agent,
@@ -33,6 +36,7 @@ pub struct Problem {
 /// The description of the whole API.
 #[derive(Clone, Copy, Debug, OpenApi)]
 #[openapi(
+    modifiers(&FieldsExplained),
     info(
         title = "OpsFloor",
         description = "Who runs, where, on what, and who needs a person. A client MUST pass over a field and a kind of event that it \
@@ -49,6 +53,36 @@ pub struct Problem {
     )
 )]
 pub struct Description;
+
+/// Puts the explanation of a field that can be `null` where the page's types are made from. utoipa writes it beside the type that the
+/// field has when it is not `null`, and openapi-typescript leaves it out there.
+struct FieldsExplained;
+
+impl Modify for FieldsExplained {
+    fn modify(&self, document: &mut Document) {
+        let schemas = document
+            .components
+            .iter_mut()
+            .flat_map(|components| components.schemas.values_mut());
+        for schema in schemas {
+            let RefOr::T(Schema::Object(object)) = schema else {
+                continue;
+            };
+            for property in object.properties.values_mut() {
+                let RefOr::T(Schema::OneOf(one_of)) = property else {
+                    continue;
+                };
+                for item in &mut one_of.items {
+                    if let RefOr::Ref(reference) = item
+                        && !reference.description.is_empty()
+                    {
+                        one_of.description = Some(std::mem::take(&mut reference.description));
+                    }
+                }
+            }
+        }
+    }
+}
 
 /// One function for each call, for its description alone. The API's own crate has those that answer.
 #[expect(

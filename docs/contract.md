@@ -49,7 +49,15 @@ A Claude session is seen by two sources, and each field has one owner:
   title that is still in the records does not bring back a session that has ended.
 - **Two sources SHOULD NOT state the same field.** If they do, one that reports beats a silent one, and then the first name in the alphabet wins.
   For a parent, what a person set beats what OpsFloor knows, and that beats the lab's record.
-- **A subagent leaves with its session.** When a session's program is killed, the source that sees its subagents may not know it.
+- **A subagent's facts name its session,** and it is on the floor only while that session is. Its parents do not count: one of them can end before
+  it, a record can name none, and two can name each other. The page gets the session too, so it can place a subagent whose parent has left.
+- **A subagent leaves with its session.** The floor then forgets what was said about it, so that it does not come back when the session does. While a
+  session is shown as `ended`, its subagents are `ended` too.
+- **Claude Code never records the end of a subagent whose session was killed.** So `opsfloor-claude-details` MUST NOT take a missing end for a sign of
+  work:
+  - After its own start, a subagent with no recorded end counts as running only if its files were written since the session's present program
+    started.
+  - It MUST NOT report a subagent as working while the session has no program.
 - **A field that no source states is `null`.**
 
 ## Silence
@@ -59,12 +67,27 @@ A Claude session is seen by two sources, and each field has one owner:
 - **After 45 seconds without a report, a source's agents are `unknown`.** Only those whose status it stated: a session keeps its status when the
   source of its title hangs. Its number of commands turns `null`, since an old count would be a guess. An old title stays.
 - **A machine says whether all of its sources report.** Without that, an empty list would look calm while nobody is watching.
+- **A source counts as reporting from its first `Snapshot` on.** What comes before that counts for nothing, a heartbeat too, since nobody knows
+  yet what the source has not seen.
 - **A source that starts again reports everything first.** Who is not in it has ended meanwhile.
 - **Nobody starts a source again that has ended with an error.** The API MUST log the error, and the source's
   agents turn `unknown` after the 45 seconds, as with any silence.
 - **So a source MUST get over by itself what it can get over,** such as a lost event or a folder that is gone for a moment. It then reads
   everything again and reports a `Snapshot`, which it MAY do at any time. It MUST end only when it cannot go on.
 - **Time is measured with a clock that nobody can set.** The one that people read is only shown.
+- **An agent says since when it waits,** as far as OpsFloor saw it. When its source falls silent and it still waits after that, the first moment
+  stays.
+
+## The guard and the page
+
+`#0050` builds the guard, and `#0049` the page. This is what each can count on:
+
+- **The secret is a cookie that the browser keeps.** It MUST be `HttpOnly` and `SameSite=Strict`. The page's code neither sees it nor sends it: the
+  browser adds it to each request, that of an `EventSource` too.
+- **How the browser gets the cookie** is for `#0050` to decide.
+- **When a request is refused, the answer is a `Problem`,** as JSON, and says what a person can do.
+- **An `EventSource` does not show that answer.** So after a connection that failed, the page MUST ask `GET /api/v1/agents` once to learn why, and then
+  say what to do.
 
 ## The fake source
 

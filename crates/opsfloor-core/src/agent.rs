@@ -131,7 +131,11 @@ pub struct Agent {
     pub lab: Lab,
     /// A session or a subagent.
     pub kind: Kind,
-    /// Who started it, of any lab and on any machine. That agent may not be in the list, or not yet.
+    /// The session that a subagent runs in. It is always in the list while the subagent is. It is `null` for a session itself.
+    #[schema(required)]
+    pub session: Option<AgentId>,
+    /// Who started it, of any lab and on any machine. That agent may not be in the list, or not yet or not anymore, and records can
+    /// name each other as parents in a circle. A client MUST still show every agent. It can place a subagent by its `session`.
     #[schema(required)]
     pub parent: Option<AgentId>,
     /// How we know the parent.
@@ -162,6 +166,9 @@ pub struct Agent {
     /// What it waits for. It is `null` unless the status is `waiting`.
     #[schema(required)]
     pub waiting_for: Option<WaitingFor>,
+    /// Since when it waits, as far as OpsFloor saw it. It is `null` unless the status is `waiting`.
+    #[schema(required, value_type = Option<String>, format = DateTime)]
+    pub waiting_since: Option<Timestamp>,
     /// How many shell commands run under it now.
     #[schema(required)]
     pub commands: Option<u32>,

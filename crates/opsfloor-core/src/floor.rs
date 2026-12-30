@@ -15,7 +15,7 @@ use crate::{
     agent::{Agent, AgentId, Kind, Status},
     event::Event,
     place::{Call, Project, Site, SiteId},
-    source::{Facts, Parent, Report, SILENT_AFTER, SourceId, SourceInfo, SourceReport},
+    source::{Facts, Parent, Report, SILENT_AFTER, SourceId, SourceInfo, SourceReport, State},
 };
 
 /// The time, twice. One clock is for people. The other never jumps, and is what silence is measured with. A test can move that one
@@ -49,9 +49,9 @@ pub struct UnknownSource(pub SourceId);
 struct Held {
     info: SourceInfo,
     facts: BTreeMap<AgentId, Facts>,
-    /// When it last reported. `None` until its first report.
+    /// When it last reported. `None` until its first snapshot.
     heard: Option<Now>,
-    /// Whether it reports. It does not before its first report, nor after [`SILENT_AFTER`] without one.
+    /// Whether it reports. It does not before its first snapshot, nor after [`SILENT_AFTER`] without a report.
     reporting: bool,
 }
 
@@ -62,7 +62,7 @@ pub struct Floor {
     sources: BTreeMap<SourceId, Held>,
     agents: BTreeMap<AgentId, Agent>,
     sites: BTreeMap<SiteId, Site>,
-    /// Since when each agent that waits does so.
+    /// Since when each agent waits, by what its source last said. A source that falls silent does not end that.
     waiting_since: BTreeMap<AgentId, Timestamp>,
 }
 
@@ -73,8 +73,8 @@ impl Floor {
         Self::default()
     }
 
-    /// Adds a source, before its first report. Until that report, its machine is shown as one that does not report. A source that is
-    /// there already stays as it is.
+    /// Adds a source, before its first report. Until its first snapshot, its machine is shown as one that does not report. A source
+    /// that is there already stays as it is.
     pub fn add_source(&mut self, info: SourceInfo, now: Now) -> Vec<Event> {
         self.sources.entry(info.id.clone()).or_insert(Held {
             info,
@@ -85,7 +85,8 @@ impl Floor {
         self.refresh(now)
     }
 
-    /// Takes in a report, and says what changed.
+    /// Takes in a report, and says what changed. What comes before a source's first snapshot counts for nothing, not even as a sign
+    /// of life: nobody knows yet what the source has not seen.
     ///
     /// # Errors
     ///
@@ -94,6 +95,9 @@ impl Floor {
         let Some(held) = self.sources.get_mut(&report.source) else {
             return Err(UnknownSource(report.source));
         };
+        if held.heard.is_none() && !matches!(report.report, Report::Snapshot(_)) {
+            return Ok(Vec::new());
+        }
         held.heard = Some(now);
         held.reporting = true;
         match report.report {
@@ -183,12 +187,14 @@ impl Floor {
     #[must_use]
     pub fn calls(&self) -> Vec<Call> {
         let mut calls: Vec<Call> = self
-            .waiting_since
-            .iter()
-            .map(|(id, began_at)| Call {
-                agent: *id,
-                waiting_for: self.agents.get(id).and_then(|agent| agent.waiting_for),
-                began_at: *began_at,
+            .agents
+            .values()
+            .filter_map(|agent| {
+                Some(Call {
+                    agent: agent.id,
+                    waiting_for: agent.waiting_for,
+                    began_at: agent.waiting_since?,
+                })
             })
             .collect();
         calls.sort_by_key(|call| call.began_at);
@@ -197,6 +203,8 @@ impl Floor {
 
     /// Makes the picture anew, and says what is different from the last one.
     fn refresh(&mut self, now: Now) -> Vec<Event> {
+        self.end_subagents();
+        self.waiting_since = self.waits(now);
         let sites = self.merged_sites();
         let agents = self.merged_agents();
         let mut events = Vec::new();
@@ -206,25 +214,68 @@ impl Floor {
                 events.push(Event::Site { site: site.clone() });
             }
         }
-        for (id, agent) in &agents {
-            let before = self.agents.get(id);
-            if before.is_none_or(|before| !same_agent(before, agent)) {
-                events.push(Event::Agent {
-                    agent: agent.clone(),
-                });
+        // A session comes before its subagents and leaves after them, so a client never has one whose session it does not know.
+        for kind in [Kind::Session, Kind::Subagent] {
+            for (id, agent) in agents.iter().filter(|(_, agent)| agent.kind == kind) {
+                let before = self.agents.get(id);
+                if before.is_none_or(|before| !same_agent(before, agent)) {
+                    events.push(Event::Agent {
+                        agent: agent.clone(),
+                    });
+                }
             }
         }
-        for id in self.agents.keys().filter(|id| !agents.contains_key(id)) {
-            events.push(Event::AgentLeft { id: *id });
+        for kind in [Kind::Subagent, Kind::Session] {
+            let left = self.agents.values().filter(|agent| agent.kind == kind);
+            for agent in left.filter(|agent| !agents.contains_key(&agent.id)) {
+                events.push(Event::AgentLeft { id: agent.id });
+            }
         }
-        self.waiting_since = agents
-            .iter()
-            .filter(|(_, agent)| agent.status == Status::Waiting)
-            .map(|(id, _)| (*id, self.waiting_since.get(id).copied().unwrap_or(now.wall)))
-            .collect();
         self.sites = sites;
         self.agents = agents;
         events
+    }
+
+    /// A subagent runs inside its session, and the source that sees it may not know that the session is over. So when a session
+    /// leaves, what was said about its subagents goes too, and does not come back with it. When a session has ended and is still
+    /// shown, its subagents have ended as well.
+    fn end_subagents(&mut self) {
+        let shown = |status: fn(State) -> bool| -> BTreeSet<AgentId> {
+            self.known()
+                .filter(|id| self.kind_of(*id) == Some(Kind::Session))
+                .filter(|id| self.state_of(*id).is_some_and(|(_, state)| status(state)))
+                .collect()
+        };
+        let here = shown(|_| true);
+        let ended = shown(|state| state == State::Ended);
+        let left: BTreeSet<AgentId> = self
+            .agents
+            .values()
+            .filter(|agent| agent.kind == Kind::Session && !here.contains(&agent.id))
+            .map(|agent| agent.id)
+            .collect();
+        for held in self.sources.values_mut() {
+            held.facts.retain(|_, facts| {
+                let session = facts.kind.session().map(AgentId::of);
+                session.is_none_or(|session| !left.contains(&session))
+            });
+            for facts in held.facts.values_mut() {
+                let session = facts.kind.session().map(AgentId::of);
+                if facts.state.is_some() && session.is_some_and(|session| ended.contains(&session))
+                {
+                    facts.state = Some(State::Ended);
+                }
+            }
+        }
+    }
+
+    /// Since when each agent waits. One that waited already keeps its moment.
+    fn waits(&self, now: Now) -> BTreeMap<AgentId, Timestamp> {
+        self.known()
+            .filter(|id| self.is_on_floor(*id))
+            .filter(|id| matches!(self.state_of(*id), Some((_, State::Waiting(_)))))
+            .map(|id| (id, self.waiting_since.get(&id).copied().unwrap_or(now.wall)))
+            .collect()
     }
 
     fn merged_sites(&self) -> BTreeMap<SiteId, Site> {
@@ -251,15 +302,20 @@ impl Floor {
     }
 
     fn merged_agents(&self) -> BTreeMap<AgentId, Agent> {
+        self.known()
+            .filter(|id| self.is_on_floor(*id))
+            .filter_map(|id| Some((id, self.merged_agent(id)?)))
+            .collect()
+    }
+
+    /// Every agent that some source said anything about, each once.
+    fn known(&self) -> impl Iterator<Item = AgentId> {
         let ids: BTreeSet<AgentId> = self
             .sources
             .values()
             .flat_map(|held| held.facts.keys().copied())
             .collect();
         ids.into_iter()
-            .filter(|id| !self.session_is_over(*id))
-            .filter_map(|id| Some((id, self.merged_agent(id)?)))
-            .collect()
     }
 
     /// What each source says about one agent: first those that report, then the silent ones, each in the order of their names.
@@ -273,25 +329,27 @@ impl Floor {
         with(true).chain(with(false))
     }
 
-    /// Whether this is a subagent of a session that is known and not on the floor. A subagent runs inside its session. So when a
-    /// session's program is killed, its subagents leave with it, though the source that sees them may not know why.
-    fn session_is_over(&self, id: AgentId) -> bool {
-        let mut seen = BTreeSet::new();
-        let mut at = id;
-        // Records that name each other as parents would go around forever.
-        while seen.insert(at) {
-            let Some((_, facts)) = self.said_of(at).next() else {
-                return false;
-            };
-            if facts.kind == Kind::Session {
-                return self.said_of(at).all(|(_, facts)| facts.state.is_none());
-            }
-            let Some(parent) = self.parent_of(at) else {
-                return false;
-            };
-            at = AgentId::of(&parent.key);
-        }
-        false
+    fn kind_of(&self, id: AgentId) -> Option<Kind> {
+        let (_, facts) = self.said_of(id).next()?;
+        Some(facts.kind.kind())
+    }
+
+    /// What an agent does, and who says so.
+    fn state_of(&self, id: AgentId) -> Option<(&Held, State)> {
+        self.said_of(id)
+            .find_map(|(held, facts)| Some((held, facts.state?)))
+    }
+
+    /// Whether some source states what this agent does, and for a subagent, also what its session does. The session is the one that
+    /// its facts name. Its parents do not count: one of them can end before it, and records can name each other in a circle.
+    fn is_on_floor(&self, id: AgentId) -> bool {
+        let Some((_, facts)) = self.said_of(id).next() else {
+            return false;
+        };
+        self.state_of(id).is_some()
+            && facts.kind.session().map(AgentId::of).is_none_or(|session| {
+                self.kind_of(session) == Some(Kind::Session) && self.state_of(session).is_some()
+            })
     }
 
     /// The parent that we are surest of.
@@ -310,9 +368,7 @@ impl Floor {
 
     /// One agent, made of what all sources say. `None` when none states its status.
     fn merged_agent(&self, id: AgentId) -> Option<Agent> {
-        let (stated_by, state) = self
-            .said_of(id)
-            .find_map(|(held, facts)| Some((held, facts.state?)))?;
+        let (stated_by, state) = self.state_of(id)?;
         let (_, first) = self.said_of(id).next()?;
         let (status, waiting_for) = if stated_by.reporting {
             state.fields()
@@ -327,7 +383,8 @@ impl Floor {
             id,
             lab_id: first.key.lab_id.clone(),
             lab: first.key.lab.clone(),
-            kind: first.kind,
+            kind: first.kind.kind(),
+            session: first.kind.session().map(AgentId::of),
             parent: parent.map(|parent| AgentId::of(&parent.key)),
             parent_from: parent.map(|parent| parent.from),
             model: text(|facts| &facts.model),
@@ -339,6 +396,11 @@ impl Floor {
             title: text(|facts| &facts.title),
             status,
             waiting_for,
+            waiting_since: self
+                .waiting_since
+                .get(&id)
+                .copied()
+                .filter(|_| status == Status::Waiting),
             // A count of what runs now. From a silent source it would be a guess.
             commands: self
                 .said_of(id)

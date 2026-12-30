@@ -143,12 +143,21 @@ export function formatterOf(language: File["language"]): Formatter | undefined {
   );
 }
 
-/** Bytes and not letters, so that a file in another encoding is not harmed. */
-function withLineFeeds(text: Buffer): Buffer {
-  return Buffer.from(
-    text.toString("latin1").replaceAll("\r\n", "\n"),
-    "latin1",
-  );
+const byteOrderMark = Buffer.from([0xef, 0xbb, 0xbf]);
+
+/** The text of a file. Another encoding is refused: read as UTF-8, its letters would be lost without a word. */
+function decoded(text: Buffer): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+      text,
+    );
+  } catch {
+    throw new NotFormattedError("It is not UTF-8");
+  }
+}
+
+function withLineFeeds(text: string): string {
+  return text.replaceAll("\r\n", "\n");
 }
 
 /** Puts a text into the team's format, with a line feed at the end of each line. */
@@ -157,17 +166,21 @@ export async function formatText(
   name: string,
   text: Buffer,
 ): Promise<Buffer> {
+  // A byte order mark stays, and no formatter has to know of it.
+  const mark = text.subarray(0, 3).equals(byteOrderMark)
+    ? byteOrderMark
+    : Buffer.alloc(0);
+  const given = withLineFeeds(decoded(text.subarray(mark.length)));
   // An empty file has nothing to format, and some formatters would put a line into it.
-  if (text.length === 0) {
+  if (given === "") {
     return text;
   }
   // A program in Python writes the line ends of Windows there, whatever it has read.
-  const formatted = withLineFeeds(
-    await formatter.format(name, withLineFeeds(text)),
-  );
+  const answer = await formatter.format(name, Buffer.from(given));
+  const formatted = withLineFeeds(decoded(answer));
   // A formatter that ends early and still reports success MUST NOT empty a file.
-  if (formatted.length === 0 && text.toString().trim() !== "") {
+  if (formatted === "" && given.trim() !== "") {
     throw new NotFormattedError(`${formatter.check} gave nothing back`);
   }
-  return formatted;
+  return Buffer.concat([mark, Buffer.from(formatted)]);
 }

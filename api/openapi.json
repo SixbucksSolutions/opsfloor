@@ -178,6 +178,7 @@
           "lab_id",
           "lab",
           "kind",
+          "session",
           "parent",
           "parent_from",
           "model",
@@ -189,6 +190,7 @@
           "title",
           "status",
           "waiting_for",
+          "waiting_since",
           "commands",
           "owner",
           "open_url",
@@ -236,35 +238,35 @@
           "owner": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/Owner",
-                "description": "Who may write to its chat."
+                "$ref": "#/components/schemas/Owner"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Who may write to its chat."
           },
           "parent": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/AgentId",
-                "description": "Who started it, of any lab and on any machine. That agent may not be in the list, or not yet."
+                "$ref": "#/components/schemas/AgentId"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Who started it, of any lab and on any machine. That agent may not be in the list, or not yet or not anymore, and records can\nname each other as parents in a circle. A client MUST still show every agent. It can place a subagent by its `session`."
           },
           "parent_from": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/ParentFrom",
-                "description": "How we know the parent."
+                "$ref": "#/components/schemas/ParentFrom"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "How we know the parent."
           },
           "project": {
             "type": ["string", "null"],
@@ -274,6 +276,17 @@
             "type": "string",
             "format": "date-time",
             "description": "When the source that knows its status last reported. No event is sent for a change of this alone, so in an event it is\nthe time of that event's cause."
+          },
+          "session": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The session that a subagent runs in. It is always in the list while the subagent is. It is `null` for a session itself."
           },
           "site": {
             "$ref": "#/components/schemas/SiteId",
@@ -294,13 +307,18 @@
           "waiting_for": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/WaitingFor",
-                "description": "What it waits for. It is `null` unless the status is `waiting`."
+                "$ref": "#/components/schemas/WaitingFor"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "What it waits for. It is `null` unless the status is `waiting`."
+          },
+          "waiting_since": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Since when it waits, as far as OpsFloor saw it. It is `null` unless the status is `waiting`."
           }
         }
       },
@@ -326,13 +344,13 @@
           "waiting_for": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/WaitingFor",
-                "description": "What it needs."
+                "$ref": "#/components/schemas/WaitingFor"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "What it needs."
           }
         }
       },

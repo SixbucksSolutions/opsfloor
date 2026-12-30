@@ -141,6 +141,22 @@ export class Repository {
     return output;
   }
 
+  /** Runs the hook alone, for a test that holds the index: `git commit` would refuse before it comes to the hook. */
+  async runHook(): Promise<string> {
+    const { output } = await run(
+      process.execPath,
+      [path.join(this.folder, "tools/format-staged.ts")],
+      { cwd: this.folder, env: this.#env },
+    );
+    this.said.push(output);
+    return output;
+  }
+
+  /** A file as it is staged. */
+  async staged(name: string): Promise<string> {
+    return this.git("show", `:${name}`);
+  }
+
   write(name: string, text: string): void {
     const file = path.join(this.folder, name);
     mkdirSync(path.dirname(file), { recursive: true });

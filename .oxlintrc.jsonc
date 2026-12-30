@@ -35,6 +35,7 @@
     // Each asks for the opposite of another rule, or of what our tools need.
     "import/no-named-export": "off", // Against `no-default-export`.
     "import/prefer-default-export": "off", // The same.
+    "unicorn/number-literal-case": "off", // Prettier decides it, and writes the digits of `0xef` in lowercase.
     // `promise-function-async` wants the word `async`, and this one then an `await`, so a stand-in in a test could not be written.
     "typescript/require-await": "off",
     "typescript/explicit-member-accessibility": [

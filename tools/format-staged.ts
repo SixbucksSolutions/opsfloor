@@ -3,13 +3,14 @@
 // It works on what Git is about to commit and not on the files on disk, so a half staged file keeps its other changes to itself.
 // A file on disk is written anew only when it was the same as what is staged. When a file cannot be formatted, it is committed as
 // it is, and when it cannot be written to the disk, only the commit has the format. Both are said.
+import { chmodSync, statSync } from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isFile, isRecording, languageOf } from "./files.ts";
 import { type Formatter, formatText, formatterOf } from "./format.ts";
 import { install } from "./install.ts";
-import { each, need, parts, type Result, run } from "./run.ts";
+import { each, need, parts, type Result, root, run } from "./run.ts";
 
 interface Staged {
   readonly mode: string;
@@ -26,6 +27,9 @@ interface Work extends Staged {
   readonly text: Buffer;
   readonly formatter: Formatter;
 }
+
+/** How long to wait before each try to write, in milliseconds. */
+const pauses = [0, 100, 200, 400, 800];
 
 /** Errors, so that `git commit` shows them and a program that reads its output is not confused. */
 function say(line: string): void {
@@ -96,8 +100,10 @@ async function readDisk(
   return found;
 }
 
-/** How long to wait before each try to write to the disk, in milliseconds. */
-const pauses = [0, 100, 200, 400, 800];
+function modeOnDisk(name: string): number | undefined {
+  const found = statSync(path.join(root, name), { throwIfNoEntry: false });
+  return found === undefined ? undefined : found.mode % 0o1_0000;
+}
 
 /**
  * Writes what is staged now to each file on disk that was the same as what was staged before. Gives the files that are not
@@ -129,6 +135,9 @@ async function writeDisk(
       }
     }
     if (same.length > 0) {
+      const modes = new Map(
+        same.map(({ before: { name } }) => [name, modeOnDisk(name)]),
+      );
       // Git writes them, with the ends of line that .gitattributes asks for and the right to run that each one has.
       const { output, status } = await run(
         "git",
@@ -139,6 +148,12 @@ async function writeDisk(
           ),
         },
       );
+      // Git makes each file anew, with the mode that is staged. A change of the mode alone is not staged, and stays.
+      for (const [name, mode] of modes) {
+        if (mode !== undefined && modeOnDisk(name) !== mode) {
+          chmodSync(path.join(root, name), mode);
+        }
+      }
       refused = status === 0 ? "" : firstLine(output);
       for (const { before } of same) {
         if (status === 0) {
@@ -157,7 +172,10 @@ async function writeDisk(
   return skipped;
 }
 
-/** Puts new blobs into an index of Git. */
+/**
+ * Puts new blobs into an index of Git. Another program can hold the lock of the index for a moment, as `git status` does in an editor
+ * or an app, so it tries again.
+ */
 async function stage(
   files: readonly Staged[],
   env: Readonly<Record<string, string>> = {},
@@ -165,10 +183,20 @@ async function stage(
   const input = files
     .map(({ blob, mode, name }) => `${mode} ${blob}\t${name}\0`)
     .join("");
-  await need("git", ["update-index", "-z", "--index-info"], {
-    env,
-    input: Buffer.from(input),
-  });
+  let reason = "";
+  for (const pause of pauses) {
+    await sleep(pause);
+    const { output, status } = await run(
+      "git",
+      ["update-index", "-z", "--index-info"],
+      { env, input: Buffer.from(input) },
+    );
+    if (status === 0) {
+      return;
+    }
+    reason = firstLine(output);
+  }
+  throw new Error(reason);
 }
 
 /**
@@ -267,7 +295,16 @@ async function main(): Promise<void> {
   const before = changed.map((change) => change.before);
   const after = changed.map((change) => change.after);
   // The commit first: whatever happens on disk, what is committed has the team's format.
-  await stage(after);
+  try {
+    await stage(after);
+  } catch (error) {
+    for (const { name } of after) {
+      say(
+        `Committed as it is, since it could not be staged: ${name}: ${firstLine(error)}`,
+      );
+    }
+    return;
+  }
   await stageInLocked(before, after);
   const skipped = await writeDisk(changed);
   for (const { name } of after) {

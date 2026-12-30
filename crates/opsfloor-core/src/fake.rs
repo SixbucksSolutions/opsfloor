@@ -14,13 +14,13 @@ use tokio::{
 };
 
 use crate::{
-    agent::{AgentKey, Kind, Lab, ParentFrom, WaitingFor},
+    agent::{AgentKey, Lab, ParentFrom, WaitingFor},
     event::Event,
     floor::{Floor, Now},
     place::{SiteId, SiteKind},
     source::{
-        Facts, FloorClosed, HEARTBEAT_EVERY, Parent, Report, Reporter, Running, Source, SourceInfo,
-        SourceSite, State, reports,
+        AgentKind, Facts, FloorClosed, HEARTBEAT_EVERY, Parent, Report, Reporter, Running, Source,
+        SourceInfo, SourceSite, State, reports,
     },
 };
 
@@ -169,7 +169,7 @@ pub fn story() -> Vec<FakeSource> {
     let does = |key: &AgentKey, state| Facts {
         state: Some(state),
         folder: Some("/work/lighthouse".to_owned()),
-        ..Facts::new(key.clone(), Kind::Session)
+        ..Facts::new(key.clone(), AgentKind::Session)
     };
     let changed = |facts| Step::Say(Report::Changed(Box::new(facts)));
     let sessions = vec![
@@ -198,7 +198,7 @@ pub fn story() -> Vec<FakeSource> {
         effort: Some(effort.to_owned()),
         project: Some("Lighthouse".to_owned()),
         commands: Some(0),
-        ..Facts::new(key.clone(), Kind::Session)
+        ..Facts::new(key.clone(), AgentKind::Session)
     };
     let architect_facts = about(&architect, "Lighthouse architect", "opus", "high");
     let details = vec![
@@ -207,7 +207,9 @@ pub fn story() -> Vec<FakeSource> {
             architect_facts.clone(),
             Facts {
                 state: Some(State::Working),
-                kind: Kind::Subagent,
+                kind: AgentKind::Subagent {
+                    session: architect.clone(),
+                },
                 folder: Some("/work/lighthouse".to_owned()),
                 parent: Some(Parent {
                     key: architect.clone(),

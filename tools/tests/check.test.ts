@@ -141,6 +141,27 @@ describe("A format", () => {
   });
 });
 
+it("Keeps a byte order mark, and refuses another encoding", async () => {
+  const given: string[] = [];
+  const same = {
+    check: "same",
+    tools: "node",
+    languages: ["typescript"],
+    format: async (_name: string, input: Buffer): Promise<Buffer> => {
+      given.push(input.toString());
+      return input;
+    },
+  } as const;
+  const marked = Buffer.from("\uFEFFa;\r\n");
+  const formatted = await formatText(same, "a.ts", marked);
+  assert.deepEqual(given, ["a;\n"]);
+  assert.equal(formatted.toString(), "\uFEFFa;\n");
+  await assert.rejects(
+    formatText(same, "a.ts", Buffer.from("\u00E9", "latin1")),
+    /not UTF-8/u,
+  );
+});
+
 it("Never empties a file when a formatter gives nothing back", async () => {
   const silent = {
     check: "silent",
