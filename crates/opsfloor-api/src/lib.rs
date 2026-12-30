@@ -1,13 +1,83 @@
 //! The API: who runs, and each change as it happens.
 //!
-//! `#0008` fills this crate. It owns the [`opsfloor_core::floor::Floor`] and its clock, reads the reports of all sources, and serves
-//! the paths of [`opsfloor_core::description`]. It gives an `axum::Router` and opens no port: the guard goes around it, and the
-//! program puts both together.
+//! RFC 2119 keywords; the capitals are load-bearing.
+//!
+//! [`start`] takes the sources and gives the paths of [`opsfloor_core::description`]. It opens no port and guards nothing: whoever
+//! calls it MUST put the guard around what it gives.
+//!
+//! # How it works
+//!
+//! - **One loop owns the [floor](opsfloor_core::floor::Floor) and its clock** ([`driver`]). Every report, every question and every
+//!   heartbeat goes through it. So an answer, and a heartbeat too, always says that the loop is alive.
+//! - **A client that connects is handled between two reports.** It gets everything there is at that moment, and from there on each
+//!   change, with none missing and none twice.
+//! - **Nothing that hangs takes the rest with it.** The loop has a thread of its own, and so has each source. A source that hangs harms
+//!   only itself: its agents turn unknown, and the other sources, the loop and the answers go on.
+//! - **All clients read from one queue of fixed length.** One that falls too far behind loses its place in it and gets everything
+//!   anew. So it holds up nobody, and it does not fill the memory.
+//!
+//! # What is in the log
+//!
+//! The API writes no title and no folder into the log. What a source gives as its error is written as it is, so a source MUST NOT put
+//! either into its error.
 
-// Until the story uses them, so that every story finds its libraries in the lock file. The story removes this block, and from
-// Cargo.toml what it did not need. That changes `Cargo.lock` too, which is committed with it. Cargo reports only some of the
-// dependencies that nobody uses, so the list SHOULD be read once more by hand.
-use {
-    axum as _, futures as _, opsfloor_core as _, serde as _, serde_json as _, tokio as _,
-    tokio_stream as _, tower as _, tracing as _, utoipa as _,
+mod driver;
+mod hidden;
+mod rooms;
+mod routes;
+#[cfg(test)]
+mod tests;
+
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    thread,
 };
+
+use axum::Router;
+use opsfloor_core::source::Source;
+use tokio::runtime::Builder;
+use tracing::error;
+
+use crate::{driver::Driver, rooms::Rooms};
+
+/// Runs the sources, and gives the API that says what they see.
+///
+/// When the loop cannot start, or ends by a mistake of ours, the log says so and every call answers 503.
+///
+/// # How it ends
+///
+/// The loop and the sources end once the router and all of its connections are gone. A page that is open keeps its connection for
+/// ever, so axum's graceful shutdown never finishes by itself. Whoever serves the router MUST give that a time limit, or drop the
+/// server without it. A source that hangs does not hold up the end of the program.
+pub fn start(sources: Vec<Box<dyn Source>>) -> Router {
+    let mut rooms = Rooms::default();
+    let (asker, driver) = Driver::new(sources, |name| rooms.add(name));
+    let started = thread::Builder::new()
+        .name("floor".to_owned())
+        .spawn(move || {
+            run(driver);
+            drop(rooms);
+        });
+    if let Err(why) = started {
+        error!(%why, "The floor has no thread, so nobody knows who runs");
+    }
+    routes::router(asker)
+}
+
+/// Runs the loop on this thread, with a clock of its own, until nobody can ask anymore.
+fn run(driver: Driver) {
+    let clock = match Builder::new_current_thread().enable_time().build() {
+        Ok(clock) => clock,
+        Err(why) => {
+            error!(%why, "The floor has no clock, so nobody knows who runs");
+            return;
+        }
+    };
+    // Whatever the panic left behind is dropped, and nobody sees it.
+    if catch_unwind(AssertUnwindSafe(|| clock.block_on(driver.run()))).is_err() {
+        // The text of a panic can quote a title, so it stays out of the log.
+        error!(
+            "The floor's loop panicked, so nobody knows who runs. Rust wrote where to the error output. Start OpsFloor again"
+        );
+    }
+}
