@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { agent, call, card } from "../../tests/made-up.ts";
+import { agent, call, card, laptop } from "../../tests/made-up.ts";
 import type { Agent } from "../api/types.ts";
 import {
   callWords,
   callerOf,
   headings,
+  placeOf,
   summaryOf,
   tabTitle,
   titleOf,
@@ -31,6 +32,14 @@ describe("What the light says", () => {
     expect(summaryOf("unknown", 1, true, true)).toBe(
       "The news stopped. 1 call waited for you then.",
     );
+  });
+
+  it("Says where an agent runs, as far as anybody knows", () => {
+    const sites = new Map([["laptop", laptop()]]);
+    const harbor = { site: "laptop", folder: "/work/harbor" };
+    expect(placeOf(harbor, sites)).toBe("Runs on Laptop in /work/harbor");
+    expect(placeOf({ ...harbor, folder: null }, sites)).toBe("Runs on Laptop");
+    expect(placeOf(harbor, new Map())).toBe("Runs on laptop in /work/harbor");
   });
 
   it("Begins the title of the tab with what a narrow one still shows", () => {

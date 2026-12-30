@@ -225,6 +225,32 @@ const moving = async (
 };
 
 describe("The light in a browser", () => {
+  it("Says where to find an agent that no click goes to", async () => {
+    const waiting = { card: null, answer_url: null, what: null } as const;
+    const { page } = await open({
+      floor: [
+        at(laptop()),
+        is(agent("terminal", { folder: "/work/harbor" })),
+        lit({
+          calls: [
+            call("1", { agent: "terminal", waiting_for: "answer", ...waiting }),
+            call("2", { agent: "terminal" }),
+          ],
+        }),
+      ],
+    });
+    const closed = entry(page, "1");
+    const isSaid = see(
+      closed.getByText("Runs on Laptop in /work/harbor"),
+      closed.getByText("Cannot be opened here"),
+    );
+    await expect(isSaid).resolves.toBe(true);
+    await expect(closed.getByRole("link").count()).resolves.toBe(0);
+    await expect(
+      entry(page, "2").getByText("Cannot be opened here").count(),
+    ).resolves.toBe(0);
+  });
+
   it.for(["light", "dark"] as const)(
     "Its three states differ in words, shape and color, in %s",
     async (colorScheme) => {

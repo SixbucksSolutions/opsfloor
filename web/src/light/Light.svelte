@@ -225,6 +225,7 @@
                 {call}
                 {presence}
                 agents={floor.agents}
+                sites={floor.sites}
                 {isOld}
                 {today}
               />

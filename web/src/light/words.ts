@@ -1,5 +1,12 @@
 // What only the light says.
-import type { Agent, AgentId, Call, LightState } from "../api/types.ts";
+import type {
+  Agent,
+  AgentId,
+  Call,
+  LightState,
+  Site,
+  SiteId,
+} from "../api/types.ts";
 import type { PageGap } from "../floor.ts";
 import { needWords } from "../words.ts";
 
@@ -80,6 +87,15 @@ export function callerOf(
         : "Agent not known, not in the list",
     isKnown: false,
   };
+}
+
+/** Where an agent runs that no link goes to, so that a person can find it. The folder is text from an agent. */
+export function placeOf(
+  { site, folder }: Pick<Agent, "folder" | "site">,
+  sites: ReadonlyMap<SiteId, Site>,
+): string {
+  const machine = `Runs on ${sites.get(site)?.name ?? site}`;
+  return typeof folder === "string" ? `${machine} in ${folder}` : machine;
 }
 
 /** What the person has to do. It is text from an agent, or a card's title, unless the agent only stands at a prompt. */

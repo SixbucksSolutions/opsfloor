@@ -35,7 +35,7 @@ RFC 2119 keywords; the capitals are load-bearing.
 - You MUST post a signed comment on a localswim card when you start work on it, and another one of its own each time you need Terry, before the card goes to Needs Terry. Who moves the card is the project's rule.
 - The last line of a signed comment MUST be `Signed: ` and the link to your chat, with nothing else on that line. In Claude, the link is `claude://claude.ai/epitaxy/` with the value of the environment variable `CLAUDE_CODE_HOST_SESSION_ID` right behind it, also in a subagent and under `claude -p`.
 - The first line of the comment that calls Terry MUST be `Needs Terry: ` and one sentence, which starts with a capital and says what he has to do.
-- If that variable is empty, you MUST leave out the `Signed: ` line. You MUST NOT make up a link or use another chat's.
+- If that variable is empty, or you are not allowed to read it, you MUST leave out the `Signed: ` line and MUST post the comment all the same. You MUST NOT make up a link or use another chat's.
 ```
 
 ### Tried
@@ -50,6 +50,9 @@ It was told not to move the card, since that lane calls Terry for real. So the m
 | **Opus 5.6/high, with Terry's global CLAUDE.md beside the rule** | Right | Right |
 | **Opus 5.6/high, which gave the card to a subagent** | Right | Right |
 | **Opus 5.6/high, without the variable** | No signature, as it should be | Right, with no signature |
+
+**What to do when the agent is not allowed to read the variable was added after these runs, and is not tried.** On 2026-12-30, a `claude -p` with Opus 5.6 that was allowed
+nothing but `localswim` could not read it, and then posted neither the start nor the call: the rule spoke only of an empty one. So nobody would have been called (`#0061`).
 
 An earlier wording did not ask for a comment of its own or for a capital. With it, Haiku made one comment of the start and the call, and most calls began with a small letter.
 

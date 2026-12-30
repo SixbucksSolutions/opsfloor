@@ -3,23 +3,24 @@
   the page only as `{text}`, which Svelte puts there as text.
 -->
 <script lang="ts">
-  import type { Agent, AgentId, Call } from "../api/types.ts";
+  import type { Agent, AgentId, Call, Site, SiteId } from "../api/types.ts";
   import { cardLink, safeLink, targetOf, timeWords } from "../words.ts";
   import type { Presence } from "./places.ts";
-  import { callerOf, whatOf } from "./words.ts";
+  import { callerOf, placeOf, whatOf } from "./words.ts";
 
   interface Props {
     readonly call: Call;
     /** Whether it still calls, as far as OpsFloor can see. */
     readonly presence: Presence;
     readonly agents: ReadonlyMap<AgentId, Agent>;
+    readonly sites: ReadonlyMap<SiteId, Site>;
     /** Whether the page has lost its connection, so that this may be over. */
     readonly isOld: boolean;
     /** The day that it is now. */
     readonly today: string;
   }
 
-  const { call, presence, agents, isOld, today }: Props = $props();
+  const { call, presence, agents, sites, isOld, today }: Props = $props();
 
   const caller = $derived(callerOf(call, agents));
   const what = $derived(whatOf(call, isOld));
@@ -36,6 +37,14 @@
     return board === undefined
       ? undefined
       : { to: board, word: "Open card", whom: call.card?.number };
+  });
+
+  /** Where to look for an agent that no click goes to, such as one of `claude -p`. */
+  const place = $derived.by(() => {
+    const agent = call.agent === null ? undefined : agents.get(call.agent);
+    return way !== undefined || call.card !== null || agent === undefined
+      ? undefined
+      : placeOf(agent, sites);
   });
 
   /** The news that could not be drawn, and what draws the entry again. */
@@ -76,8 +85,10 @@
     <div class={["who", { missing: !caller.isKnown }]} title={caller.name}>
       <bdi>{caller.name}</bdi>
     </div>
-    <div class="card" title={call.card?.title}>
-      {#if call.card !== null}
+    <div class="card" title={call.card?.title ?? place}>
+      {#if place !== undefined}
+        <bdi>{place}</bdi>
+      {:else if call.card !== null}
         <bdi>{call.card.number}</bdi> on
         <bdi>{call.card.board.name}</bdi>{#if what !== call.card.title}, <bdi>
             {call.card.title}
@@ -103,6 +114,8 @@
         >
           {way.word}
         </a>
+      {:else if presence !== "over"}
+        <span class="closed">Cannot be opened here</span>
       {/if}
     </div>
 
@@ -155,12 +168,17 @@
     white-space: nowrap;
   }
 
+  .closed {
+    flex: none;
+  }
+
   .who {
     font-weight: 600;
   }
 
   .card,
   .since,
+  .closed,
   .missing {
     color: var(--quiet);
   }
