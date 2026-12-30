@@ -40,6 +40,9 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
 
 - **`OPSFLOOR_SCREENSHOTS=<folder> npm run test:browser`** also takes pictures of the page, with made-up agents.
 
+- **`node web/tests/browser/watch-page.ts <open.html>`** says each change that the page of a running OpsFloor shows, with its time. It prints titles only
+  with `--texts`, since real chats have private ones.
+
 ## What holds for every change
 
 - **Text from an agent MUST go into the page as `{text}`,** and a link only through `safeLink`.
