@@ -132,8 +132,8 @@ Terry, 2026-12-29: "Each sprint ends in a demo". A sprint is done when Terry has
 
 ## Not known yet
 
-- Whether a prompt inside the Codex app shows up as `waiting`. In the Claude app on the laptop it does ([tried](existing-tools.md#can-another-program-see-that-a-chat-in-the-claude-app-waits-for-terry)
-  on 2026-12-29). A chat of the Claude app that runs on an AWS host is not tried (`#0034`).
+- How a prompt that Codex's automatic reviewer answers can be told from one that it passes on to Terry. A prompt inside the Codex app itself can be seen, by a hook ([tried](existing-tools.md#a-chat-in-the-codex-app) on 2026-12-30).
+- Whether a prompt can be seen on an AWS host. A chat of the Claude app that runs on an AWS host is not tried (`#0034`).
 - How long `waiting` stays on after Terry's click in the Claude app. For a `claude -p` that got its answer from a program, the light was off 0.02 seconds later on the laptop (measured once,
   on 2026-12-30).
 - Whether Terry's own subscriptions may be used this way ([ADR 0005](adr/0005-chat-is-in-the-mvp.md)).

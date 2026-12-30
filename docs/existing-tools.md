@@ -145,7 +145,7 @@ throwaway chat in the Claude app 20.3155.2 on Windows, with Claude Code 2.1.358 
 - **Not tried:** whether the Codex app can share its server with us. If not, a thread that is open there can only be read, and its prompts need [a hook](#what-codex-writes-and-whether-a-waiting-chat-can-be-seen).
 - **An old `codex` command loses models, tried:** 0.154.0 was refused every GPT-6 model that we tried, Astra 6.3 included. A newer copy on the same
   laptop and account was offered them. So keep the command up to date, on the AWS hosts too.
-- **A thread has a link, read:** [`codex://threads/`](https://learn.chatgpt.com/docs/reference/commands) and its ID opens it in the Codex
+- **A thread has a link, [tried](#a-chat-in-the-codex-app):** [`codex://threads/`](https://learn.chatgpt.com/docs/reference/commands) and its ID opens it in the Codex
   app. A thread that `codex exec` made may be missing from the app's sidebar.
 - **A Claude architect can drive a Codex dev lead by command, read:** `codex exec` starts it, with a model, a folder and a worktree, and
   `codex exec resume` with the ID sends the next message. It has nobody to ask, so an approval is refused at once, and its permissions
@@ -155,7 +155,7 @@ throwaway chat in the Claude app 20.3155.2 on Windows, with Claude Code 2.1.358 
 ### What Codex writes, and whether a waiting chat can be seen
 
 **Tried on 2026-12-30** with Codex 0.180.0 on the development host, on Linux for ARM, in throwaway chats that a program of ours drove through `codex app-server` or `codex exec`. Each case was seen once or twice. The keeper
-ran one `codex exec` chat with a subagent on the laptop too: Windows writes the same files, lines and locks. **The Codex app itself is not tried yet.**
+ran one `codex exec` chat with a subagent on the laptop too: Windows writes the same files, lines and locks. **The Codex app was tried the same day:** see [below](#a-chat-in-the-codex-app).
 
 | What we want to know | Where it stands | How fast |
 |---|---|---|
@@ -176,12 +176,23 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 **Two ways show a chat that waits for permission:**
 
 - **Listening on its server.** A second client on the same `codex app-server` heard `thread/status/changed` with `waitingOnApproval` for a chat that it had never joined, within 0.01 seconds, and was not asked itself. On the laptop such
-  a shared server runs, and the app starts one of its own beside it, over a pipe where nobody else can listen (its command line, seen by the keeper). So the app's chats are most likely not on the shared one. Not tried.
-- **The `PermissionRequest` hook.** It ran 0.01 seconds before the prompt, and names the subagent when one waits. It was given to one chat alone, with its trust check off for that chat. Whether the Codex app runs a hook of the user's
-  `~/.codex/hooks.json` is not in the documentation, which says that one can be trusted in the app under Settings, Hooks, for hooks of plugins (read).
+  a shared server runs, and the app starts one of its own beside it, over a pipe where nobody else can listen (its command line, seen by the keeper). The shared one said nothing about the app's chats, tried.
+- **The `PermissionRequest` hook.** It ran 0.01 seconds before the prompt, and names the subagent when one waits. It was given to one chat alone, with its trust check off for that chat. The Codex app runs it too, once it is trusted there.
 - **The hook also runs when Codex's automatic reviewer answers,** and nobody needs Terry then. The server never said `waitingOnApproval` for it. `approvals_reviewer` in the thread's file tells the two apart: `auto_review` or `user`. The
   laptop is set to `auto_review`. The reviewer has a thread of its own, with `guardian` as its source, which is no agent of Terry's.
 - **The hook does not say when the prompt is answered.** A denial is in the thread's file at once. An allowed command is there only when it has ended, 9 seconds later for one that took 9 seconds.
+
+#### A chat in the Codex app
+
+**Tried on 2026-12-30** in the app, which calls itself ChatGPT, 26.1218.102019 on Windows, with a Codex 0.180.0-alpha.5.1 of its own. Terry clicked, in one throwaway project.
+
+- **It writes the same files and locks as the command.** A new chat was there within about a second, and its subagent names it as its parent.
+- **Its locks stay held while a chat is idle,** a finished subagent's too, for as long as we watched, which was a few minutes. When the app lets go of them is not known.
+- **It finds the hooks in a project's `.codex/hooks.json` by itself,** and lists them under Settings, Coding, Hooks. None ran before "Trust all", which also switched them on. A hook in the user's own `hooks.json` is not tried.
+- **`PermissionRequest` ran for both prompts,** while the app showed "Needs approval". As a PowerShell script it came about 2 seconds after the command was on file.
+- **After "Deny"** the command's end was on file and no `PostToolUse` came. **After "Allow once"** the end came with that of the command.
+- **"Approve for me" is the automatic reviewer,** and says "Only ask for actions detected as potentially unsafe". So it can still ask Terry. What is on file then is not tried.
+- **The link `codex://threads/` and the thread's ID works.** Pasted into Chrome's address bar, it asked "Open ChatGPT?" and then went from another chat to that one. A click on a page is not tried.
 
 **Claude Code's speed** is `message.usage.speed` with each answer in the chat's file. All that we saw said `standard`, tried on 2026-12-30. What fast mode writes is not tried.
 
