@@ -487,3 +487,46 @@ fn the_cleaner_stops_at_what_it_does_not_know() {
     let why = clean::recording(false, "alone", raw).unwrap_err();
     assert!(why.contains("/json/status") && !why.contains("mquill"));
 }
+
+/// A raw recording of one answer with this speed.
+fn answer_at(speed: &Value) -> String {
+    let usage = json!({"input_tokens": 12_025_550_143_u64, "service_tier": "mquill", "inference_geo": "mquill", "speed": speed,
+        "iterations": [{"type": "mquill", "input_tokens": 12_025_550_143_u64}]});
+    let line =
+        json!({"type": "assistant", "message": {"model": "claude-opus-5-5", "usage": usage}});
+    let event = json!({"ms": 1, "event": "append", "line": line});
+    format!("{}\n{event}", json!({"folder": "/x"}))
+}
+
+#[test]
+fn of_the_use_of_an_answer_only_its_speed_stays() {
+    for speed in [json!("standard"), json!("fast"), json!(null)] {
+        let cleaned = clean::recording(false, "alone", &answer_at(&speed)).unwrap();
+        let event: Value = serde_json::from_str(&cleaned).unwrap();
+        assert_eq!(event["line"]["message"]["usage"], json!({"speed": speed}));
+    }
+}
+
+#[test]
+fn a_speed_that_nobody_read_about_stops_the_cleaner_and_fails_the_check() {
+    for speed in [
+        json!("mquill"),
+        json!("Fast"),
+        json!(""),
+        // Words that other fields may hold
+        json!("user"),
+        json!("Text removed"),
+        json!(5),
+        json!(true),
+        json!(["fast"]),
+        json!({"speed": "fast"}),
+    ] {
+        let why = clean::recording(false, "alone", &answer_at(&speed)).unwrap_err();
+        assert!(why.contains("/line/message/usage/speed"), "{why}");
+        assert!(!why.contains("mquill"));
+        let line = json!({"ms": 1, "event": "append", "line": {"type": "assistant", "message": {"usage": {"speed": speed}}}});
+        let found = schema::check_line(&line.to_string());
+        assert_eq!(found.len(), 1, "{speed}");
+        assert!(!format!("{found:?}").contains("mquill"));
+    }
+}
