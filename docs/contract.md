@@ -82,6 +82,8 @@ A Claude session is seen by two sources, and each field has one owner:
   agents turn `unknown` after the 45 seconds, as with any silence.
 - **So a source MUST get over by itself what it can get over,** such as a lost event or a folder that is gone for a moment. It then reads
   everything again and reports a `Snapshot`, which it MAY do at any time. It MUST end only when it cannot go on.
+- **A system that has no file watch left is no reason to end.** The source tries again at least every 15 seconds and sends nothing meanwhile, so that its
+  agents turn `unknown`. It says in the log why, once, and again when it works.
 - **Time is measured with a clock that nobody can set.** The one that people read is only shown.
 - **An agent says since when it waits,** as far as OpsFloor saw it. When its source falls silent and it still waits after that, the first moment
   stays.
@@ -99,8 +101,8 @@ A Claude session is seen by two sources, and each field has one owner:
 - **On Windows, OpsFloor's own folder MUST be in the user's `AppData\Local`,** and not `AppData\Local` itself. The secret's protection rests on that.
 - **The page MUST NOT give an order while it loads,** since a link on another website may open it. An order needs a click.
 - **When a request is refused, the answer is a `Problem`,** as JSON, and says what a person can do.
-- **Two more answers are a `Problem`,** and are not in `openapi.json`: 405 for a method that a path does not have, and 503 when the floor's own loop is
-  over. After a 503, only a new start of OpsFloor helps.
+- **Three more answers are a `Problem`,** and are not in `openapi.json`: 404 for an unknown path under `/api`, 405 for a method that a path does not have,
+  and 503 when the floor's own loop is over or does not answer within 3 seconds. When the loop is over, only a new start of OpsFloor helps.
 - **An `EventSource` does not show that answer.** So after a connection that failed, the page MUST ask `GET /api/v1/agents` once to learn why, and then
   say what to do.
 
