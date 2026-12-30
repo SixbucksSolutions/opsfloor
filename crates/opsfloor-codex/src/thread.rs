@@ -205,7 +205,7 @@ impl Thread {
     /// this chat, any turn.
     ///
     /// The last turn that a person started decides, and any note since its beginning will do. A person who writes into a later turn, which a
-    /// subagent's answer began, makes a new note, and the hook then deletes the older one.
+    /// subagent's answer began, makes a new note, and the hook can delete the older one at the start of a later turn.
     #[must_use]
     pub fn misses_prompts(&self, noted: impl IntoIterator<Item = Timestamp>) -> bool {
         !self.answers_itself
@@ -282,8 +282,8 @@ impl Thread {
 /// says nothing. While `None` stands here, [`Reader::is_over`](crate::read::Reader::is_over) MUST NOT be asked.
 ///
 /// By the rule of `#0084`, a reviewer answers when it was in a turn at that moment, or began one within [`REVIEW_BEGINS_WITHIN`]. When that turn
-/// [failed for good](Failure::ForGood), the person is asked when it ended, 6 to 10 seconds after it began (tried twice on 2026-12-30 with Codex 0.180.0
-/// on Linux). When it is [tried again](Failure::TriedAgain), the reviewer's next turn decides, which can be in another thread. So the answer
+/// [failed for good](Failure::ForGood), the person is asked when it ended, between 8 ms and 15 seconds after it began (tried several times on 2026-12-30
+/// with Codex 0.180.0 on Linux). When it is [tried again](Failure::TriedAgain), the reviewer's next turn decides, which can be in another thread. So the answer
 /// can change until the last of these turns has ended.
 ///
 /// It looks at the time alone, since the reviewer's file does not name the prompt. While it is busy, Codex reviews a second prompt in a copy of it
@@ -294,19 +294,42 @@ pub fn asks_a_person_since<'threads>(
     asked_at: Timestamp,
     threads: impl IntoIterator<Item = &'threads Thread>,
 ) -> Option<Timestamp> {
-    let turns: Vec<&Turn> = threads
-        .into_iter()
-        .filter(|thread| matches!(&thread.sort, Sort::Reviewer { of } if of == asking))
-        .flat_map(|thread| &thread.turns)
-        .collect();
+    let turns: Vec<&Turn> = reviews(asking, threads).collect();
     let mut since = asked_at;
-    for turn in turns.iter().filter(|turn| {
-        turn.began_at.duration_since(asked_at) <= REVIEW_BEGINS_WITHIN
-            && turn.ended_at.is_none_or(|ended_at| ended_at >= asked_at)
-    }) {
+    for turn in turns.iter().filter(|turn| is_about(turn, asked_at)) {
         since = since.max(failed_for_good_at(turn, &turns)?);
     }
     Some(since)
+}
+
+/// Whether the reviewer has answered what the thread `asking` asked at this moment. Then [`asks_a_person_since`] stays `None`, whatever comes later,
+/// and nobody has to ask it again. While it is `false`, the reviewer can still be at work, or a person has to answer.
+#[must_use]
+pub fn was_reviewed<'threads>(
+    asking: &str,
+    asked_at: Timestamp,
+    threads: impl IntoIterator<Item = &'threads Thread>,
+) -> bool {
+    reviews(asking, threads)
+        .filter(|turn| is_about(turn, asked_at))
+        .any(|turn| turn.ended_at.is_some() && turn.failed.is_none())
+}
+
+/// Every turn of this thread's reviewers.
+fn reviews<'threads>(
+    asking: &str,
+    threads: impl IntoIterator<Item = &'threads Thread>,
+) -> impl Iterator<Item = &'threads Turn> {
+    threads
+        .into_iter()
+        .filter(move |thread| matches!(&thread.sort, Sort::Reviewer { of } if of == asking))
+        .flat_map(|thread| &thread.turns)
+}
+
+/// Whether the reviewer was in this turn when that was asked, or began it right after.
+fn is_about(turn: &Turn, asked_at: Timestamp) -> bool {
+    turn.began_at.duration_since(asked_at) <= REVIEW_BEGINS_WITHIN
+        && turn.ended_at.is_none_or(|ended_at| ended_at >= asked_at)
 }
 
 /// When the review that began with this turn failed for good. `None` while it did not.
@@ -514,6 +537,25 @@ mod tests {
             Some(at(9000))
         );
         assert_eq!(since(vec![large, later], 7000), Some(at(9000)));
+    }
+
+    #[test]
+    fn a_review_that_ended_well_is_the_last_word() {
+        let was = |turns, asked| was_reviewed("lead", at(asked), &[reviewer(turns)]);
+        let answered = || turn(1000, Some(3000));
+        for (asked, is_said) in [(-1, false), (0, true), (3000, true), (3001, false)] {
+            assert_eq!(was(vec![answered()], asked), is_said, "{asked}");
+        }
+        assert!(!was(vec![turn(1000, None)], 1000));
+        for failure in [Failure::ForGood, Failure::TriedAgain] {
+            assert!(!was(vec![failed(1000, 3000, failure)], 1000));
+            assert!(was(vec![failed(1000, 3000, failure), answered()], 1000));
+        }
+        assert!(!was_reviewed(
+            "other",
+            at(1000),
+            &[reviewer(vec![answered()])]
+        ));
     }
 
     #[test]

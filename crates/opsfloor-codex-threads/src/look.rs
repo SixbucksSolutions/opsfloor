@@ -25,7 +25,7 @@ use crate::{
 pub(crate) struct Order {
     /// Threads whose file is looked for: where it is by their ID, and in today's folder.
     pub(crate) near: BTreeSet<String>,
-    /// Those of them whose file is looked for in every folder, when it is not there.
+    /// Those of them whose file is looked for in every folder.
     pub(crate) everywhere: BTreeSet<String>,
     /// Files that are known, whose folders go on being watched.
     pub(crate) known: BTreeSet<PathBuf>,
@@ -116,15 +116,11 @@ impl Desk {
         let mut hears = self.watch(&folders)?;
         let read = |why: io::Error| reason(&why);
         let mut found = files::find(&order.near, &folders).map_err(read)?;
-        let missing: BTreeSet<String> = order
-            .everywhere
-            .iter()
-            .filter(|thread| !found.contains_key(*thread))
-            .cloned()
-            .collect();
-        if !missing.is_empty() {
+        // Also for one that has a file where its ID says: somebody may have gone back to an earlier message on a later day, and then the file that
+        // counts is in the folder of that day.
+        if !order.everywhere.is_empty() {
             let far = files::days(&self.home).map_err(read)?;
-            let far = files::find(&missing, &far).map_err(read)?;
+            let far = files::find(&order.everywhere, &far).map_err(read)?;
             if !far.is_empty() {
                 let new = far.values().filter_map(|file| file.parent());
                 folders.extend(new.map(Path::to_path_buf));
@@ -209,5 +205,72 @@ impl Desk {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{slice::from_ref, sync::Arc};
+
+    use super::*;
+    use crate::watches::{Inbox, Judge};
+
+    /// Made on 2026-11-30.
+    const THREAD: &str = "01a22cf8-4d80-7000-8000-000000000001";
+    /// Somebody went back to an earlier message, 3 and 5 days later. Each of these is the version from then on.
+    const FIRST: &str = "01a23c6b-6180-7000-8000-000000000001";
+    const SECOND: &str = "01a246b8-1980-7000-8000-000000000001";
+
+    /// Looks for the thread in a home with these files, each with the folder of its day.
+    fn finds(files: &[(PathBuf, String)], home: &Path, is_everywhere: bool) -> PathBuf {
+        for (folder, name) in files {
+            fs::create_dir_all(folder).unwrap();
+            fs::write(folder.join(name), "").unwrap();
+        }
+        let inbox = Arc::new(Inbox::new(Judge::new(home, None)));
+        let mut desk = Desk::new(home.to_path_buf(), None, Watches::new(home, inbox));
+        let threads = BTreeSet::from([THREAD.to_owned()]);
+        let order = Order {
+            everywhere: if is_everywhere {
+                threads.clone()
+            } else {
+                BTreeSet::new()
+            },
+            near: threads,
+            ..Order::default()
+        };
+        desk.look(&order).unwrap().files.remove(THREAD).unwrap()
+    }
+
+    fn plain(ids: &str) -> String {
+        format!("rollout-2026-11-30T10-00-00-{ids}.jsonl")
+    }
+
+    #[test]
+    fn a_chat_that_was_taken_back_on_a_later_day_has_its_new_file_there() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let of = |version: &str| files::day(home, files::made_at(version).unwrap());
+        let old = (of(THREAD), plain(THREAD));
+        let first = (of(FIRST), plain(&format!("{THREAD}_{FIRST}")));
+        let second = (of(SECOND), plain(&format!("{THREAD}_{SECOND}")));
+        let path = |(folder, name): &(PathBuf, String)| folder.join(name);
+        assert_eq!(finds(from_ref(&old), home, true), path(&old));
+        assert_eq!(finds(from_ref(&first), home, true), path(&first));
+        assert_eq!(finds(from_ref(&second), home, true), path(&second));
+        // A look that is not asked to go through every day sees the old one.
+        assert_eq!(finds(&[], home, false), path(&old));
+    }
+
+    #[test]
+    fn a_chat_that_is_taken_back_today_has_its_new_file_in_todays_folder() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let today = files::day(home, Timestamp::now());
+        let made = files::day(home, files::made_at(THREAD).unwrap());
+        assert_ne!(made, today);
+        let new = (today, plain(&format!("{THREAD}_{FIRST}")));
+        let found = finds(&[(made, plain(THREAD)), new.clone()], home, false);
+        assert_eq!(found, new.0.join(new.1));
     }
 }

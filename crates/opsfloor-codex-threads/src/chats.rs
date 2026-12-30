@@ -17,7 +17,9 @@ use opsfloor_codex::{
     agent, link,
     opening::Opening,
     read::{Prompt, Unreadable},
-    thread::{HOOK_SPEAKS_WITHIN, REVIEW_BEGINS_WITHIN, Sort, Thread, asks_a_person_since},
+    thread::{
+        HOOK_SPEAKS_WITHIN, REVIEW_BEGINS_WITHIN, Sort, Thread, asks_a_person_since, was_reviewed,
+    },
 };
 use opsfloor_codex_hook::{Kind, Note};
 use opsfloor_codex_live::OpenThread;
@@ -39,6 +41,9 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(10);
 
 /// How much older than its opening a thread has to be to be one that was there before. Such a one has a file, wherever that is.
 const WAS_THERE_BEFORE: SignedDuration = SignedDuration::from_mins(1);
+
+/// The visit of a thread whose file is gone. No read has it.
+const LOST: u64 = 0;
 
 /// A read that is to be done.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -95,6 +100,8 @@ struct Chat {
     sought_from: Option<Instant>,
     /// What the file says, with every turn ended that is over because the thread was opened again.
     known: Option<Thread>,
+    /// Whether its last turn was ended by that alone. Its file may still say how it ended, or that a review failed.
+    is_broken_off: bool,
     /// When the last read that went well began.
     read_from: Option<Instant>,
     /// When the read that runs now began, and since when it was wanted.
@@ -121,6 +128,7 @@ impl Chat {
             lost_at: None,
             sought_from: None,
             known: None,
+            is_broken_off: false,
             read_from: None,
             reading: None,
             wanted_since: None,
@@ -153,6 +161,11 @@ impl Chat {
         seen_from.is_some_and(|from| from >= moment)
     }
 
+    /// Whether it had a file, and has none now.
+    const fn is_lost(&self) -> bool {
+        self.visit == LOST
+    }
+
     /// Every turn that began before this is over.
     fn over_before(&self) -> Option<Timestamp> {
         // No program goes on with a turn that is older than itself, whatever else is known.
@@ -179,7 +192,12 @@ struct Asked {
     is_checked: bool,
     /// Whether that look is done, and every file was seen. A thread that is opened later MUST NOT take a call back while nobody has read it.
     is_settled: bool,
+    /// Whether Codex's reviewer has answered it. Then it is over for good, and nobody MUST ask that again: a long chat has hundreds of them.
+    is_reviewed: bool,
 }
+
+/// The reviewers of each thread.
+type Reviewers<'a> = BTreeMap<&'a str, Vec<&'a Thread>>;
 
 /// Collects the next moment at which something has to be decided anew.
 #[derive(Debug)]
@@ -269,7 +287,9 @@ impl Chats {
             // Another one has it now, and nobody saw the first one let go. That was after it was last heard of.
             let let_go = known.and(self.heard_at);
             let opening = Opening {
-                closed_at: let_go.max(self.closed_at.get(&id).copied()),
+                closed_at: let_go
+                    .max(self.closed_at.get(&id).copied())
+                    .map(|at| at.min(now.wall)),
                 opened_at: None,
                 program_began_at,
             };
@@ -288,7 +308,8 @@ impl Chats {
     /// A thread was opened. `began` is when its program did.
     pub(crate) fn open(&mut self, thread: OpenThread, began: Option<Timestamp>, now: Now) {
         let id = thread.thread.to_string();
-        let closed_at = self.closed_at.get(&id).copied();
+        // A clock that was set back MUST NOT end the turns that are still to come.
+        let closed_at = self.closed_at.get(&id).map(|at| (*at).min(now.wall));
         // One that was made while we watched, and that nobody closed, was never open before. So no turn of it is an old one, however late the news of
         // its opening comes.
         let is_first = closed_at.is_none()
@@ -400,6 +421,12 @@ impl Chats {
 
     /// What the next look has to find out. `None` when there is nothing to.
     pub(crate) fn order(&mut self) -> Option<Order> {
+        // The file of a thread that lost it can come back on another day than its ID says, and an older one can be there.
+        let lost = self.chats.iter().filter(|(_, chat)| chat.is_lost());
+        let lost = lost
+            .map(|(id, _)| id)
+            .filter(|id| self.order.near.contains(*id));
+        self.order.everywhere.extend(lost.cloned());
         self.order.near.retain(|id| self.chats.contains_key(id));
         self.order
             .everywhere
@@ -425,6 +452,8 @@ impl Chats {
     /// No watch from before can be trusted.
     pub(crate) fn begin_afresh(&mut self, now: Now) {
         self.look_again(now);
+        // The look that failed may have been the one for a thread that is not where its ID says.
+        self.order.everywhere.extend(self.chats.keys().cloned());
         self.order.afresh = true;
     }
 
@@ -483,6 +512,7 @@ impl Chats {
                             due: due(note.at, REVIEW_BEGINS_WITHIN, now),
                             is_checked: false,
                             is_settled: false,
+                            is_reviewed: false,
                         }
                     });
                     asked.entry(thread).or_default().insert(*note, known);
@@ -554,6 +584,7 @@ impl Chats {
                     chat.hook_due = Some((turn.id.clone(), due));
                 }
                 chat.known = thread;
+                chat.is_broken_off = false;
             }
             Err(Unreadable(why)) => {
                 // It counts from the first time on.
@@ -578,9 +609,11 @@ impl Chats {
         for (id, chat) in &mut self.chats {
             let of = chat.reviews().and_then(|of| over_before.get(of)).copied();
             if let Some(thread) = &mut chat.known {
+                let was_in_turn = thread.open_turn().is_some();
                 for moment in of.into_iter().chain(over_before.get(id).copied()) {
                     thread.end_turns_from_before(moment);
                 }
+                chat.is_broken_off |= was_in_turn && thread.open_turn().is_none();
             }
         }
     }
@@ -598,9 +631,10 @@ impl Chats {
                 chat.lost_at = None;
                 chat.wanted_since = None;
                 chat.reading = None;
-                chat.visit = 0;
+                chat.visit = LOST;
             }
         }
+        self.pass_over_reviewed();
         // A prompt of which the file was never asked, or not since the reviewer failed at it.
         for (id, prompts) in self.prompts() {
             if let Some(chat) = self.chats.get_mut(&id)
@@ -626,9 +660,13 @@ impl Chats {
         // A prompt that no reviewer has taken yet. One may have, in a line that nobody has read. So the files are read once more before it is a call.
         let mut check = BTreeSet::new();
         let mut checked = Vec::new();
+        let reviewers = self.reviewers();
         for (id, notes) in &self.asked {
             for (note, asked) in notes {
-                if !asked.is_checked && asked.due <= now.instant && self.is_open(id, note).is_some()
+                if !asked.is_checked
+                    && !asked.is_reviewed
+                    && asked.due <= now.instant
+                    && self.is_open(id, note, &reviewers).is_some()
                 {
                     check.extend(self.concerned(id).map(|(id, _)| id.clone()));
                     checked.push((id.clone(), *note));
@@ -660,7 +698,11 @@ impl Chats {
             })
             .filter(|session| {
                 let chat = self.chats.get(*session).filter(|chat| chat.is_open);
-                chat.is_none_or(|chat| chat.file.is_none() && chat.sought_from.is_some())
+                chat.is_none_or(|chat| {
+                    let has_no_file = chat.file.is_none() && chat.sought_from.is_some();
+                    // One that somebody opens takes the stand-in's place when it is read. The subagent may call, and that MUST NOT go away until then.
+                    chat.known.is_none() && (has_no_file || self.apart_since.contains_key(*session))
+                })
             })
             .cloned()
             .collect();
@@ -683,22 +725,53 @@ impl Chats {
             .all(|(_, chat)| chat.is_seen_since(asked.due))
     }
 
+    /// Marks each prompt that Codex's reviewer has answered by now, by its own words.
+    fn pass_over_reviewed(&mut self) {
+        let mut asked = mem::take(&mut self.asked);
+        let reviewers = self.reviewers_among(|chat| !chat.is_broken_off);
+        for (id, notes) in &mut asked {
+            let Some(own) = reviewers.get(id.as_str()) else {
+                continue;
+            };
+            for (note, asked) in notes.iter_mut().filter(|(_, asked)| !asked.is_reviewed) {
+                asked.is_reviewed = was_reviewed(id, note.at, own.iter().copied());
+            }
+        }
+        self.asked = asked;
+    }
+
+    fn reviewers(&self) -> Reviewers<'_> {
+        self.reviewers_among(|_| true)
+    }
+
+    fn reviewers_among(&self, is_one: impl Fn(&Chat) -> bool) -> Reviewers<'_> {
+        let mut reviewers = Reviewers::new();
+        for chat in self.chats.values().filter(|chat| is_one(chat)) {
+            if let (Some(of), Some(thread)) = (chat.reviews(), &chat.known) {
+                reviewers.entry(of).or_default().push(thread);
+            }
+        }
+        reviewers
+    }
+
     /// Every prompt that was noted and that a person has to answer, by the thread that asked.
     fn prompts(&self) -> BTreeMap<String, Vec<Asks>> {
+        let reviewers = self.reviewers();
         self.asked
             .iter()
             .filter(|(id, _)| self.chats.contains_key(*id))
             .map(|(id, notes)| {
-                let prompts = notes.keys().filter_map(|note| self.asks(id, note));
+                let open = notes.iter().filter(|(_, asked)| !asked.is_reviewed);
+                let prompts = open.filter_map(|(note, _)| Self::asks(id, note, &reviewers));
                 (id.clone(), prompts.collect())
             })
             .collect()
     }
 
     /// That prompt, when a person has to answer it. `None` when Codex's reviewer does or has. It is asked anew each time, since a review can fail later.
-    fn asks(&self, id: &str, note: &Note) -> Option<Asks> {
-        let known = self.chats.values().filter_map(|chat| chat.known.as_ref());
-        let asked_at = asks_a_person_since(id, note.at, known)?;
+    fn asks(id: &str, note: &Note, reviewers: &Reviewers<'_>) -> Option<Asks> {
+        let own = reviewers.get(id).into_iter().flatten().copied();
+        let asked_at = asks_a_person_since(id, note.at, own)?;
         Some(Asks {
             note: *note,
             asked_at,
@@ -706,8 +779,8 @@ impl Chats {
     }
 
     /// Whether the file was asked about that prompt already. `None` when nobody has to answer it, or not anymore.
-    fn is_open(&self, id: &str, note: &Note) -> Option<bool> {
-        let asks = self.asks(id, note)?;
+    fn is_open(&self, id: &str, note: &Note, reviewers: &Reviewers<'_>) -> Option<bool> {
+        let asks = Self::asks(id, note, reviewers)?;
         let chat = self.chats.get(id)?;
         let judged = chat.judged.get(&asks);
         let can_wait = judged != Some(&true) && chat.known.as_ref()?.can_wait_for(asks.asked_at);
@@ -715,10 +788,11 @@ impl Chats {
     }
 
     /// Whether this thread waits for a person's permission. `None` while that is not decided yet.
-    fn waits(&self, id: &str, alarm: &mut Alarm) -> Option<bool> {
+    fn waits(&self, id: &str, reviewers: &Reviewers<'_>, alarm: &mut Alarm) -> Option<bool> {
         let mut is_open = false;
-        for (note, asked) in self.asked.get(id).into_iter().flatten() {
-            let Some(is_judged) = self.is_open(id, note) else {
+        let all = self.asked.get(id).into_iter().flatten();
+        for (note, asked) in all.filter(|(_, asked)| !asked.is_reviewed) {
+            let Some(is_judged) = self.is_open(id, note, reviewers) else {
                 continue;
             };
             if !alarm.is_past(asked.due) {
@@ -768,6 +842,7 @@ impl Chats {
         let mut alarm = Alarm::new(now.instant);
         let mut is_settling = false;
         let mut all = BTreeMap::new();
+        let reviewers = self.reviewers();
         for (id, chat) in &self.chats {
             if let Some(at) = chat.lost_at {
                 alarm.is_past(at + RETURNS_WITHIN);
@@ -812,7 +887,7 @@ impl Chats {
                 },
                 (_, None) => continue,
             };
-            let waits = self.waits(id, &mut alarm);
+            let waits = self.waits(id, &reviewers, &mut alarm);
             is_settling |= waits.is_none();
             let state = if is_stuck {
                 Some(State::Unknown)
@@ -837,7 +912,8 @@ impl Chats {
                     open_url: Some(link(id)),
                     ..Facts::new(agent(id), AgentKind::Session)
                 };
-                all.insert(id.clone(), facts);
+                // One that is open and cannot be read is there already, as `unknown`.
+                all.entry(id.clone()).or_insert(facts);
             }
         }
         // The floor forgets a subagent when its session leaves. So one without its session is left out, and told again when that comes back.

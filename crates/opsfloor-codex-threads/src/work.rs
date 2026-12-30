@@ -375,10 +375,133 @@ impl Work {
 
 #[cfg(test)]
 mod tests {
-    use opsfloor_codex::agent;
+    use opsfloor_codex::{agent, read, thread::Thread};
+    use opsfloor_codex_live::OpenThread;
     use opsfloor_core::source::{AgentKind, State};
+    use uuid::Uuid;
 
     use super::*;
+    use crate::chats::Done;
+
+    /// All of it can be seen, and one chat is open.
+    fn at_work(home: &Path, now: Now) -> Work {
+        let inbox = Arc::new(Inbox::new(Judge::new(home, None)));
+        let mut work = Work {
+            look: Look {
+                desk: Some(desk(home, None, &inbox)),
+                runs: None,
+            },
+            reading: Reading::new(Box::new(read::open)),
+            chats: Chats::default(),
+            sight: Sight {
+                knows_open: true,
+                heard_at: Some(now.instant),
+                ..Sight::default()
+            },
+            home: home.to_path_buf(),
+            notes: None,
+            live: LiveThreads::watch(home.to_path_buf()),
+            inbox,
+        };
+        let thread = OpenThread {
+            thread: THREAD,
+            process: None,
+        };
+        work.chats.open(thread, None, now);
+        work
+    }
+
+    const THREAD: Uuid = Uuid::from_u128(1);
+
+    /// Takes every read that is wanted as done, and says how many there were.
+    fn read_all(chats: &mut Chats) -> usize {
+        let now = Now::read();
+        let reads = chats.reads(now);
+        let count = reads.len();
+        for read in reads {
+            let done = Done {
+                thread: read.thread,
+                visit: read.visit,
+                result: Ok(None::<Thread>),
+                judged: Vec::new(),
+            };
+            chats.take_read(done, now);
+        }
+        count
+    }
+
+    fn seen() -> Seen {
+        let thread = THREAD.to_string();
+        Seen {
+            sought: [thread.clone()].into(),
+            files: [(thread, PathBuf::from("made-up.jsonl"))].into(),
+            ..Seen::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn it_falls_silent_when_nothing_is_heard_of_the_locks() {
+        let home = tempfile::tempdir().unwrap();
+        let now = Now::read();
+        let mut work = at_work(home.path(), now);
+        let end = now.instant + HEARS_WITHIN;
+        assert!(work.sees(end - Duration::from_millis(1)));
+        assert!(!work.sees(end));
+        assert_eq!(work.changes_at(now.instant), Some(end), "It wakes up then");
+        work.sight.heard_at = None;
+        assert!(!work.sees(now.instant));
+    }
+
+    #[tokio::test]
+    async fn it_falls_silent_when_a_look_hangs() {
+        let home = tempfile::tempdir().unwrap();
+        let now = Now::read();
+        let mut work = at_work(home.path(), now);
+        work.look.runs = Some(Runs {
+            from: now.instant,
+            done: tokio::spawn(pending()),
+        });
+        let end = now.instant + READS_WITHIN;
+        assert!(work.sees(end - Duration::from_millis(1)));
+        assert!(!work.sees(end));
+        assert_eq!(work.changes_at(now.instant), Some(end), "It wakes up then");
+    }
+
+    #[tokio::test]
+    async fn after_missed_events_and_a_look_that_failed_it_begins_afresh() {
+        let home = tempfile::tempdir().unwrap();
+        let now = Now::read();
+        let mut work = at_work(home.path(), now);
+        assert!(!work.chats.order().unwrap().afresh);
+        work.inbox
+            .put(Err(notify::Error::generic("Something was missed")));
+        work.take_news();
+        assert!(work.chats.order().unwrap().afresh);
+
+        work.take_look(None, now.instant);
+        assert!(!work.sees(Now::read().instant));
+        work.begin_look(Now::read());
+        assert!(work.look.runs.is_none(), "It waits before it tries again");
+        assert!(work.chats.order().unwrap().afresh);
+    }
+
+    #[tokio::test]
+    async fn what_was_written_while_it_was_blind_is_read_afterwards() {
+        let home = tempfile::tempdir().unwrap();
+        let now = Now::read();
+        let mut work = at_work(home.path(), now);
+        work.take_look(Some(seen()), now.instant);
+        assert_eq!(read_all(&mut work.chats), 1);
+        work.take_look(Some(seen()), now.instant);
+        assert_eq!(read_all(&mut work.chats), 0, "Nothing is new");
+
+        work.take_look(None, now.instant);
+        read_all(&mut work.chats);
+        // Whatever comes now is not heard.
+        work.take_look(Some(seen()), now.instant);
+        assert_eq!(read_all(&mut work.chats), 1);
+        assert!(work.sees(Now::read().instant));
+    }
 
     /// A later thread has a greater ID, and in these the subagent's is the smaller one.
     #[test]

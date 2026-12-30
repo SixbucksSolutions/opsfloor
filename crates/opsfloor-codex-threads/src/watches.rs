@@ -108,7 +108,7 @@ impl Inbox {
         mem::take(&mut *self.news.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
-    fn put(&self, event: notify::Result<Event>) {
+    pub(crate) fn put(&self, event: notify::Result<Event>) {
         let mut news = self.news.lock().unwrap_or_else(PoisonError::into_inner);
         self.judge.take(event, &mut news);
         let is_new = *news != News::default();
