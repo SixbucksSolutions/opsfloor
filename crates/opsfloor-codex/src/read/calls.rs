@@ -12,7 +12,9 @@ use jiff::{SignedDuration, Timestamp};
 use super::line::Payload;
 
 /// How long after the hook's note an output can still have been on its way before the prompt was there. Codex shows the prompt only when the hook
-/// has ended, and on Windows the longest run of ours took 0.32 seconds (`#0084`, measured on 2026-12-30). Nobody answers a prompt so fast.
+/// has ended, so what counts is the time from the note to that end. The start of PowerShell and of our program is over when the note is made. After it
+/// come only their ends, which nobody has measured alone. A whole run took 1.2 seconds at the longest on a laptop with Windows, and nearly all of that
+/// is PowerShell (measured on 2026-12-30). Nobody answers a prompt in half a second.
 const SHOWN_WITHIN: SignedDuration = SignedDuration::from_millis(500);
 
 /// The tools whose calls never ask for permission. The first ones speak with other agents, and are all in one namespace.

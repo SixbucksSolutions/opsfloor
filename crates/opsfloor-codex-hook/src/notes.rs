@@ -280,6 +280,17 @@ mod tests {
         assert_eq!(left(&all), all);
     }
 
+    /// It says nothing about the turns of this one, whose own next message comes while the prompt can still wait.
+    #[test]
+    fn a_message_in_another_chat_ends_no_prompt() {
+        let first = note(Kind::Turn, SECOND * 4, 1, 10);
+        let call = note(Kind::Asks, SECOND * 3, 1, 10);
+        let elsewhere = note(Kind::Turn, SECOND * 2, 2, 20);
+        let second = note(Kind::Turn, Duration::ZERO, 1, 11);
+        let all = [first, call, elsewhere, second];
+        assert_eq!(left(&all), all);
+    }
+
     #[test]
     fn a_very_old_note_goes_with_the_turn_of_any_thread() {
         let old = note(Kind::Asks, KEPT_FOR + SECOND, 2, 20);

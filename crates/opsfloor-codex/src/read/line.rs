@@ -56,6 +56,9 @@ pub(super) struct Payload {
     /// Which line is the first one that is not copied from the parent.
     #[serde(deserialize_with = "loose")]
     pub(super) subagent_history_start_ordinal: Option<u64>,
+    /// Where the lines before the first one are, when somebody went back to an earlier message.
+    #[serde(deserialize_with = "loose")]
+    pub(super) history_base: HistoryBase,
 
     // What the thread runs on
     #[serde(deserialize_with = "loose")]
@@ -94,6 +97,16 @@ pub(super) struct Payload {
     pub(super) delivery: Option<String>,
     #[serde(deserialize_with = "loose")]
     pub(super) questions: Several,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct HistoryBase {
+    /// The ID of a file. Codex calls it that of a thread, which it is only for a thread's first file.
+    #[serde(deserialize_with = "loose")]
+    pub(super) thread_id: Option<String>,
+    #[serde(deserialize_with = "loose")]
+    pub(super) end_ordinal_exclusive: Option<u64>,
 }
 
 #[derive(Default, Deserialize)]
@@ -539,6 +552,7 @@ macro_rules! object {
 
 object!(
     Payload,
+    HistoryBase,
     Settings,
     Attribution,
     Item,

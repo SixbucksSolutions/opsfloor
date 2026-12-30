@@ -312,3 +312,113 @@ fn a_known_line_is_not_logged() {
     let message = r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"Private"}]}}}"#;
     assert_eq!(logged(&[FIRST, &begin("t1"), message, LATER, LATER]), "");
 }
+
+/// The first line of a thread's file, whose lines begin with this number, and go on from another file up to that line.
+fn first_line(thread: &str, number: u64, base: Option<(&str, u64)>) -> String {
+    let base = base.map_or_else(String::new, |(file, end)| {
+        format!(r#","history_base":{{"thread_id":"{file}","end_ordinal_exclusive":{end},"end_byte_offset":7}}"#)
+    });
+    format!(
+        r#"{{"ordinal":{number},"type":"session_meta","payload":{{"id":"{thread}","source":"vscode"{base}}}}}"#
+    )
+}
+
+fn message(number: u64, words: &str) -> String {
+    format!(
+        r#"{{"ordinal":{number},"type":"event_msg","payload":{{"type":"item_completed","item":{{"type":"UserMessage","content":[{{"type":"text","text":"{words}"}}]}}}}}}"#
+    )
+}
+
+/// All from 2026-12-30, 18:56 in UTC, and each made after the one before it.
+const CHAT: &str = "01a2c84f-4b23-7c71-8eec-64ef32411d0c";
+const SECOND: &str = "01a2c84f-61c4-7311-ba89-40f61a5a15b7";
+const THIRD: &str = "01a2c84f-7000-7311-ba89-40f61a5a15b7";
+
+/// Writes a thread's file where Codex would, on this day of December.
+fn put(home: &TempDir, day: u8, name: &str, lines: &[String]) -> PathBuf {
+    let folder = home.path().join(format!("sessions/2026/12/{day}"));
+    fs::create_dir_all(&folder).unwrap();
+    let file = folder.join(format!("rollout-2026-12-{day}T13-56-09-{name}.jsonl"));
+    fs::write(&file, [&lines.join("\n"), "\n"].concat()).unwrap();
+    file
+}
+
+/// It is empty when there is none.
+fn title(file: &Path) -> String {
+    let thread = read::open(file).read().unwrap().unwrap();
+    thread.title.unwrap_or_default()
+}
+
+#[test]
+fn a_chat_keeps_its_title_when_somebody_goes_back_to_an_earlier_message() {
+    let home = tempfile::tempdir().unwrap();
+    // The computer was in a zone in which it was the next day already
+    let old = put(
+        &home,
+        31,
+        CHAT,
+        &[
+            first_line(CHAT, 0, None),
+            message(1, "Make the lamp turn"),
+            message(2, "Faster"),
+        ],
+    );
+    let second = put(
+        &home,
+        30,
+        &format!("{CHAT}_{SECOND}"),
+        &[first_line(CHAT, 2, Some((CHAT, 2))), message(3, "Slower")],
+    );
+    assert_eq!(title(&second), "Make the lamp turn");
+    // Somebody goes back once more, to a message of the second file
+    let third = put(
+        &home,
+        30,
+        &format!("{CHAT}_{THIRD}"),
+        &[first_line(CHAT, 4, Some((SECOND, 4))), message(5, "Stop")],
+    );
+    assert_eq!(title(&third), "Make the lamp turn");
+    // Codex compresses what nobody writes anymore
+    pack(
+        &fs::read_to_string(&old).unwrap().repeat(9),
+        &old.with_extension("jsonl.zst"),
+    );
+    fs::remove_file(&old).unwrap();
+    assert_eq!(title(&third), "Make the lamp turn");
+    // Without the oldest file, the first message that is left has to do
+    fs::remove_file(old.with_extension("jsonl.zst")).unwrap();
+    assert_eq!(title(&third), "Slower");
+}
+
+#[test]
+fn an_older_file_gives_a_title_only_from_before_the_place_that_somebody_went_back_to() {
+    let home = tempfile::tempdir().unwrap();
+    let second = |base: &str| {
+        put(
+            &home,
+            30,
+            &format!("{CHAT}_{SECOND}"),
+            &[first_line(CHAT, 1, Some((base, 1))), message(2, "Slower")],
+        )
+    };
+    let lines = [first_line(CHAT, 0, None), message(1, "Taken back")];
+    put(&home, 30, CHAT, &lines);
+    assert_eq!(title(&second(CHAT)), "Slower");
+    // Neither a file that names itself nor one that is made later is an older one
+    assert_eq!(title(&second(SECOND)), "Slower");
+    put(&home, 30, &format!("{CHAT}_{THIRD}"), &lines);
+    assert_eq!(title(&second(THIRD)), "Slower");
+}
+
+#[test]
+fn a_chat_that_was_made_from_another_one_has_a_title_of_its_own() {
+    let home = tempfile::tempdir().unwrap();
+    let lines = [first_line(CHAT, 0, None), message(1, "Make the lamp turn")];
+    put(&home, 30, CHAT, &lines);
+    let lines = [
+        first_line(SECOND, 2, Some((CHAT, 2))),
+        message(3, "Now the door"),
+    ];
+    let copy = put(&home, 30, SECOND, &lines);
+    assert_eq!(title(&copy), "Now the door");
+}

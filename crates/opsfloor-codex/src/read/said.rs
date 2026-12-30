@@ -7,6 +7,7 @@ use opsfloor_core::agent::Speed;
 
 use super::{
     Prompt,
+    before::Base,
     calls::Calls,
     line::{Item, Line, Made, Payload, Settings, Source, Title},
 };
@@ -25,6 +26,8 @@ pub(super) struct Said {
     lines: u64,
     /// The first line that is the thread's own. What stands before it was copied from the parent.
     own_from: u64,
+    /// The file that this one goes on from.
+    base: Option<Base>,
     /// The time of the last line that had one.
     last: Timestamp,
     /// What began the turn that is open.
@@ -51,6 +54,10 @@ impl Said {
 
     pub(super) const fn thread_mut(&mut self) -> Option<&mut Thread> {
         self.thread.as_mut()
+    }
+
+    pub(super) const fn base(&self) -> Option<&Base> {
+        self.base.as_ref()
     }
 
     /// The number of the line that comes next, from 1.
@@ -180,6 +187,11 @@ impl Said {
         self.lines = 1;
         self.own_from = said.subagent_history_start_ordinal.unwrap_or_default();
         self.last = at.unwrap_or_default();
+        let base = said.history_base;
+        self.base = base
+            .thread_id
+            .zip(base.end_ordinal_exclusive)
+            .map(|(file, end)| Base { file, end });
         self.thread = Some(Thread {
             title: task.as_deref().and_then(last_name),
             folder: said.cwd,
