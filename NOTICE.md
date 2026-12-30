@@ -2,12 +2,20 @@
 
 RFC 2119 keywords; the capitals are load-bearing.
 
-OpsFloor is an independent program. It is not made, sponsored, endorsed or approved by Anthropic, OpenAI, Amazon or any other company that its page
-names, and it has no partnership with them.
+OpsFloor is an independent program. It is not made, sponsored, endorsed or approved by Anthropic, OpenAI, Amazon or any other owner of the names
+below, and it has no partnership or affiliation with them.
 
 - **Anthropic and Claude** are trademarks of Anthropic, PBC.
 - **OpenAI, ChatGPT, GPT and Codex** are trademarks of OpenAI.
 - **Amazon Web Services and AWS** are trademarks of Amazon.com, Inc. or its affiliates.
+- **Windows and PowerShell** are trademarks of the Microsoft group of companies.
+- **GitHub** is a trademark of GitHub, Inc.
+- **Google Chrome** is a trademark of Google LLC.
+- **Linux** is a trademark of Linus Torvalds.
+- **Rust** is a trademark of the Rust Foundation, and **Node.js** one of the OpenJS Foundation.
+
+**Every other product, project and company that this repository names belongs to its own owner,** also when it has no line here. OpsFloor works with their
+software, and claims no right to it or to its name.
 
 OpsFloor writes these names in plain text, to say which lab made an agent and where it runs.
 

@@ -107,3 +107,8 @@ The work itself is on the OpsFloor board in localswim. Cards tagged `#mvp` come 
 ## License
 
 [MIT](LICENSE)
+
+## Trademarks
+
+OpsFloor is independent, and not affiliated with, sponsored or endorsed by the owners of the software that it works with. Their names are
+theirs: [NOTICE.md](NOTICE.md) says whose.
