@@ -22,9 +22,10 @@ from all that is known.
 | **Was it opened again?** | Turns from before that are over: by the closing and opening that we saw, and by the start of the program that has it open. A thread that was made while we watched and never closed keeps all of its turns, however late the news of its opening comes |
 | **Would a prompt be missed?** | Its hook has not spoken 5 seconds after the last turn that a person started. Or the hook's notes cannot be read |
 
-- **A review is asked for anew each time.** One that fails later makes the prompt a call at that moment: 6 to 11 seconds in four trials.
+- **A review is asked for anew each time.** One that fails for good makes the prompt a call at that moment, 6 to 11 seconds after it began in the trials.
 - **After a review that failed, only what the file says after its end is an answer.** While the reviewer decides, Codex also writes down what other commands say, and that looks like one. So a prompt that was over by its note's time can become a call.
 - **The file of a closed reviewer still counts** while the thread that it answers is open, since a command that it allowed can run on.
+- **A call that was made stays when another thread is opened,** although nobody has read that one yet.
 - **A subagent whose chat nobody has open** comes with a chat that is idle, 2 seconds later. Otherwise nobody would see its call.
 - **When a thread has two files, the newer one counts.** Codex begins another one when somebody goes back to an earlier message, and writes into that one alone from then on (tried on 2026-12-30 with 0.180.0 on Linux).
 
@@ -96,7 +97,8 @@ Tried on 2026-12-30 with throwaway chats of Codex 0.180.0 on Linux, each once or
 | **The person answers** | It works | 0.02 seconds |
 | **A subagent begins, asks, is answered and ends** | The same for the subagent | 0.12, 1.0, 0.02 and 0.01 seconds |
 | **Codex's reviewer allows a command that takes 5 seconds** | It works, all the time | |
-| **The reviewer fails, 11 seconds after it began** | It calls | 0.01 seconds after Codex asks the person |
+| **The reviewer fails, up to 11 seconds after it began,** also while another command writes its output | It calls | 0.01 seconds after Codex asks the person |
+| **Four chats at once ask and are answered** | Each calls until its last answer, without a break | |
 | **It asks a question** | It waits for an answer, also when its turn is over | Not measured |
 | **The chat ends** | It is gone | 0.01 seconds |
 | **Its program is killed while a prompt waits** | It is gone | 0.03 seconds |
