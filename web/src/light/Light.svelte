@@ -55,15 +55,51 @@
   const hasOver = $derived(
     memory.places.some(({ presence }) => presence === "over"),
   );
-  /** The list closes up under the pointer and never above it. So no entry comes under a pointer that rests on it, however long it does. */
-  function closeUp(): void {
-    const entries = [
-      ...(list?.querySelectorAll(":scope > div > ul > li") ?? []),
-    ];
-    const place = entries.findIndex((entry) => entry.matches(":hover"));
-    memory = tidied(memory, place + 1);
+  /** Somebody has scrolled the list, and what is in it is held as long as that needs. */
+  let isHeld = $state(false);
+  /** What is in the list MUST NOT get shorter than what somebody has scrolled to, or the browser would move all of it down. */
+  function holdScroll(): void {
+    const inside = list?.firstElementChild;
+    if (list !== undefined && inside instanceof HTMLElement) {
+      const { scrollTop, clientHeight } = list;
+      isHeld = scrollTop > 0;
+      inside.style.minBlockSize = isHeld ? `${scrollTop + clientHeight}px` : "";
+    }
   }
-  $effect(() => (hasOver ? whenAlone(closeUp) : undefined));
+  /** Scrolls back to where something is, when the list has become shorter. */
+  function fitScroll(): void {
+    const inside = list?.firstElementChild;
+    if (inside instanceof HTMLElement) {
+      inside.style.minBlockSize = "";
+      holdScroll();
+    }
+  }
+
+  /** The list closes up under the pointer and never above it. So no entry comes under a pointer that rests on it, however long it does. */
+  async function closeUp(): Promise<void> {
+    if (list === undefined) {
+      return;
+    }
+    const entries = [...list.querySelectorAll(":scope > div > ul > li")];
+    const place = entries.findIndex((entry) => entry.matches(":hover"));
+    const isTouched = list.matches(":hover");
+    // Between two entries of a scrolled list, or under the last one, closing up would bring another one there.
+    if (isTouched && isHeld && place === -1) {
+      return;
+    }
+    memory = tidied(memory, place + 1);
+    await tick();
+    if (!isTouched) {
+      fitScroll();
+    }
+  }
+  $effect(() =>
+    hasOver || isHeld
+      ? whenAlone(() => {
+          void closeUp();
+        })
+      : undefined,
+  );
   // Nobody needs anybody, so nothing is left to hold a place for. The moment is for a click that was meant for the last call: the next one MUST NOT
   // come under it.
   $effect(() => {
@@ -78,9 +114,13 @@
     };
   });
 
-  const callsIn = (within: Element): HTMLElement[] => [
-    ...within.querySelectorAll<HTMLElement>("[data-call]"),
-  ];
+  /** The entries of those who wait, or else of those who may. */
+  function callsIn(within: Element): HTMLElement[] {
+    const calls = [...within.querySelectorAll<HTMLElement>("[data-call]")];
+    return calls.length > 0
+      ? calls
+      : [...within.querySelectorAll<HTMLElement>("[data-gone].unseen")];
+  }
   // A call that waits can be out of view, under some that are over or in a list that somebody has scrolled. The sign then leads there.
   $effect(() => {
     const entries =
@@ -97,19 +137,10 @@
   async function show(): Promise<void> {
     memory = tidied(memory);
     await tick();
+    fitScroll();
     const [first] = list === undefined ? [] : callsIn(list);
     first?.scrollIntoView({ block: "nearest" });
     first?.querySelector("a")?.focus({ preventScroll: true });
-  }
-
-  /** What is in the list MUST NOT get shorter than what somebody has scrolled to, or the browser would move all of it down. */
-  function holdScroll(): void {
-    const inside = list?.firstElementChild;
-    if (list !== undefined && inside instanceof HTMLElement) {
-      const { scrollTop, clientHeight } = list;
-      inside.style.minBlockSize =
-        scrollTop > 0 ? `${scrollTop + clientHeight}px` : "";
-    }
   }
 
   function tellTab(): void {
@@ -172,7 +203,7 @@
       <h2 id="light">{headings[shown]}</h2>
       <p>
         {summaryOf(shown, count, seesAll, isOld)}
-        {#if shown === "on" && hidden !== undefined}
+        {#if hidden !== undefined && !isOld}
           <button type="button" onclick={show}>{wayTo(count, hidden)}</button>
         {/if}
       </p>

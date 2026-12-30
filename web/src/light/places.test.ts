@@ -184,6 +184,50 @@ describe("The places of the calls", () => {
       expect(placesOf(known)).toStrictEqual(["1 over"]);
     });
 
+    it("Is over once its agent does something else, although its machine is silent too", () => {
+      const seen = through([
+        ...waits,
+        lit({ calls: [prompt] }),
+        working,
+        lit({ gaps: [silentLaptop] }),
+      ]);
+      expect(placesOf(seen)).toStrictEqual(["1 over"]);
+      // The card of a call that was both is another matter.
+      const two = through([
+        ...waits,
+        lit({ calls: [both] }),
+        working,
+        lit({ gaps: [silentLaptop, silentCards] }),
+      ]);
+      expect(placesOf(two)).toStrictEqual(["1 unseen"]);
+    });
+
+    it("Stays over when something falls silent later, until it calls anew", () => {
+      const over = through([
+        ...waits,
+        lit({ calls: [both, call("2")] }),
+        working,
+        lit({ calls: [call("2")] }),
+      ]);
+      const silent = through(
+        [
+          unknown,
+          lit({ calls: [call("2")], gaps: [silentLaptop, silentCards] }),
+        ],
+        over,
+      );
+      expect(placesOf(silent)).toStrictEqual(["1 over", "2 here"]);
+      const anew = through(
+        [
+          lit({ calls: [both, call("2")] }),
+          unknown,
+          lit({ gaps: [silentLaptop, silentCards] }),
+        ],
+        silent,
+      );
+      expect(placesOf(anew)).toStrictEqual(["1 unseen", "2 unseen"]);
+    });
+
     it("Never leaves the list, whoever looks", () => {
       const { memory } = through([
         lit({ calls: [call("1")] }),

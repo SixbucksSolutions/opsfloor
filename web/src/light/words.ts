@@ -38,9 +38,10 @@ export function summaryOf(
     : "Somebody may need you.";
 }
 
-/** What the sign offers when no call that waits is in view, and where that one is. */
+/** What the sign offers when nobody who waits is in view, and where they are. Without a call, somebody only may wait. */
 export function wayTo(calls: number, hidden: "above" | "below"): string {
-  return `Show ${calls === 1 ? "it" : "them"} ${hidden}`;
+  const them = calls === 1 ? "it" : "them";
+  return `Show ${calls === 0 ? "who" : them} ${hidden}`;
 }
 
 /** What the browser's tab says. Its first letters are what a narrow tab still shows. */

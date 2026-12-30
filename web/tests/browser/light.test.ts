@@ -166,6 +166,20 @@ const ids = async (page: Page): Promise<(string | undefined)[]> =>
       entries.map(({ dataset }) => dataset["call"] ?? dataset["gone"]),
     );
 
+/** Scrolls the list to its end, and waits until the page has heard of it. */
+async function scrollToEnd(list: Locator): Promise<void> {
+  await list.evaluate((one) => {
+    one.scrollTop = one.scrollHeight;
+  });
+  await list
+    .page()
+    .waitForFunction(
+      () =>
+        document.querySelector<HTMLElement>("[data-light] .list > div")?.style
+          .minBlockSize !== "",
+    );
+}
+
 /** Whether all of an entry is where a person sees it. */
 async function entryIsInView(page: Page, id: string): Promise<boolean> {
   const its = await placeOf(entry(page, id));
@@ -290,6 +304,12 @@ describe("The light in a browser", () => {
       // The longest that it ever says: one is left under many that are over.
       standIn.send(lit({ calls: many.slice(11), gaps: [silentLaptop] }));
       await sign(page).getByRole("button", { name: "Show it below" }).waitFor();
+      await expect(hasRoom(page)).resolves.toBe(true);
+      standIn.send(
+        lit({ gaps: [{ watched: "cards", name: null, seen_at: null }] }),
+      );
+      const who = sign(page).getByRole("button", { name: "Show who below" });
+      await who.waitFor();
       await expect(hasRoom(page)).resolves.toBe(true);
     },
   );
@@ -577,19 +597,92 @@ describe("The light in a browser", () => {
       floor: [lit({ calls, gaps: [silentLaptop, silentLaptop, silentLaptop] })],
     });
     const list = page.locator("[data-light] .list");
-    await list.evaluate((one) => {
-      one.scrollTop = one.scrollHeight;
-    });
-    // The page hears of the scroll a moment later.
-    await page.waitForFunction(
-      () =>
-        document.querySelector<HTMLElement>("[data-light] .list > div")?.style
-          .minBlockSize !== "",
-    );
+    await scrollToEnd(list);
     const before = await placeOf(entry(page, "7"));
     standIn.send(lit({ calls }));
     await page.locator("[data-light] h3").waitFor({ state: "detached" });
     await expect(placeOf(entry(page, "7"))).resolves.toStrictEqual(before);
+  });
+
+  it.for([400, 1000, 1600])(
+    "A list that was scrolled still shows something after it has closed up, at %i pixels",
+    async (width) => {
+      const calls = Array.from({ length: 10 }, (_, place) => call(`${place}`));
+      const { page, standIn } = await open({
+        time: "2026-01-01T12:05:00Z",
+        viewport: { width, height: 700 },
+        floor: [lit({ calls })],
+      });
+      const list = page.locator("[data-light] .list");
+      await scrollToEnd(list);
+      standIn.send(lit({ calls: calls.slice(0, 1) }));
+      await page.locator('[data-gone="9"]').waitFor({ state: "attached" });
+      await page.clock.runFor(31_000);
+      await expect(ids(page)).resolves.toStrictEqual(["0"]);
+      await expect(entryIsInView(page, "0")).resolves.toBe(true);
+      // One entry fits into it, so nothing is above.
+      await expect(list.evaluate((one) => one.scrollTop)).resolves.toBe(0);
+    },
+  );
+
+  it("A scrolled list does not move under a pointer when it closes up", async () => {
+    const calls = Array.from({ length: 10 }, (_, place) => call(`${place}`));
+    const { page, standIn } = await open({
+      time: "2026-01-01T12:05:00Z",
+      viewport: { width: 1600, height: 700 },
+      floor: [lit({ calls })],
+    });
+    await scrollToEnd(page.locator("[data-light] .list"));
+    const link = entry(page, "8").getByRole("link");
+    await link.hover();
+    const before = await placeOf(link);
+    standIn.send(lit({ calls: calls.slice(8, 9) }));
+    await page.locator('[data-gone="9"]').waitFor({ state: "attached" });
+    await page.clock.runFor(61_000);
+    await expect(placeOf(link)).resolves.toStrictEqual(before);
+    // Once it is gone, nothing is left that has no use.
+    await page.mouse.move(5, 5);
+    await page.clock.runFor(31_000);
+    await expect(ids(page)).resolves.toStrictEqual(["8"]);
+    await expect(entryIsInView(page, "8")).resolves.toBe(true);
+  });
+
+  it.for([
+    ["the number", 0.15, 0.5],
+    ["a corner", 0.99, 0.98],
+  ] as const)(
+    "All of the sign leads to a call that is out of view, also %s",
+    async ([, across, down]) => {
+      const calls = Array.from({ length: 10 }, (_, place) => call(`${place}`));
+      const { page, standIn } = await open({
+        viewport: { width: 1600, height: 700 },
+        floor: [lit({ calls })],
+      });
+      standIn.send(lit({ calls: calls.slice(9) }));
+      await sign(page).getByRole("button").waitFor();
+      const { x, y, width, height } = await placeOf(sign(page));
+      await page.mouse.click(x + across * width, y + down * height);
+      await page.locator('[data-gone="0"]').waitFor({ state: "detached" });
+      await expect(entryIsInView(page, "9")).resolves.toBe(true);
+    },
+  );
+
+  it("Leads to who may still need a person when it cannot tell", async () => {
+    const calls = Array.from({ length: 6 }, (_, place) => call(`${place}`));
+    const gap = { watched: "cards", name: "Boards", seen_at: null } as const;
+    const { page, standIn } = await open({
+      viewport: { width: 400, height: 700 },
+      floor: [lit({ calls })],
+    });
+    standIn.send(lit({ calls: calls.slice(5) }), lit({ gaps: [gap] }));
+    await shows(page, "unknown").waitFor();
+    await sign(page).getByRole("button", { name: "Show who below" }).click();
+    const link = page.locator('[data-gone="5"]').getByRole("link");
+    await expect(
+      link.evaluate((one) => one === document.activeElement),
+    ).resolves.toBe(true);
+    await expect(hasRoom(page)).resolves.toBe(true);
+    await expect(tabOf(page)).resolves.toStrictEqual(notKnown);
   });
 
   it("A call that comes right after calm is not where the last one was", async () => {

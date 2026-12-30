@@ -68,23 +68,37 @@ function groundsOf(
   };
 }
 
-/** Whether a call that is gone is over. It is not known when anything is silent that it ever rested on, whichever of the two went first. */
+/**
+ * Whether a call that is gone is over. It is not known when anything is silent that it ever rested on, whichever of the two went first. What is
+ * known to be over stays over, whatever falls silent later.
+ */
 function presenceOf(
-  { agent }: Call,
-  { card, prompt, machine }: Grounds,
+  { call: { agent }, grounds, presence }: Place,
   { agents, light }: Floor,
 ): Presence {
+  if (presence === "over") {
+    return "over";
+  }
+  const { card, prompt, machine } = grounds;
+  const status = agent === null ? undefined : agents.get(agent)?.status;
+  // What an agent does now says that it is past its prompt, whatever else on its machine is silent.
+  const isPast =
+    status !== undefined && status !== "unknown" && status !== "waiting";
+  const isPrompt = prompt && !isPast;
   const isUnseen =
+    (isPrompt && status === "unknown") ||
     light.gaps.some(({ watched, name }) => {
       if (watched === "cards") {
         return card;
       }
+      if (watched === "other") {
+        return card || isPrompt;
+      }
       // Another machine that is silent says nothing about this one.
       const isElsewhere =
         name !== null && machine !== undefined && name !== machine;
-      return watched === "other" || (prompt && !isElsewhere);
-    }) ||
-    (prompt && agent !== null && agents.get(agent)?.status === "unknown");
+      return isPrompt && !isElsewhere;
+    });
   return isUnseen ? "unseen" : "over";
 }
 
@@ -96,10 +110,7 @@ function placesAfter(before: readonly Place[], floor: Floor): Place[] {
     ...before.map((place): Place => {
       const call = calls.get(place.call.id);
       if (call === undefined) {
-        return {
-          ...place,
-          presence: presenceOf(place.call, place.grounds, floor),
-        };
+        return { ...place, presence: presenceOf(place, floor) };
       }
       // One that was over calls anew.
       const last = place.presence === "over" ? undefined : place.grounds;
@@ -156,10 +167,10 @@ export function after(
 
 /** Without the entries whose calls are over. The first ones stay as they are, for a pointer that rests on the last of them. */
 export function tidied(memory: Memory, kept = 0): Memory {
-  return {
-    ...memory,
-    places: memory.places.filter(
-      ({ presence }, place) => place < kept || presence !== "over",
-    ),
-  };
+  const places = memory.places.filter(
+    ({ presence }, place) => place < kept || presence !== "over",
+  );
+  return places.length === memory.places.length
+    ? memory
+    : { ...memory, places };
 }
