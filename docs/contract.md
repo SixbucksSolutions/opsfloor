@@ -12,6 +12,7 @@ own explanation, and `cargo doc --open` shows them.
 | `crates/opsfloor-claude` | How an agent of Claude Code is named, for the two sources that read its records | `#0046` |
 | `crates/opsfloor-claude-sessions` | The source that knows what each session does | `#0006` |
 | `crates/opsfloor-claude-details` | The source that knows what a session runs on, and its subagents | `#0048` |
+| `crates/opsfloor-recordings` | What Claude Code really wrote, cleaned, to test the two sources with | `#0047` |
 | `crates/opsfloor-api` | The API, and the clock of the floor | `#0008` |
 | `crates/opsfloor-guard` | The guard before the API | `#0050` |
 | `crates/opsfloor` | The program that puts all of it together | `#0051` |
