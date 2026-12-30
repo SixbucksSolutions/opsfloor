@@ -284,14 +284,20 @@ fn content(file: &[u8]) -> Option<Vec<u8>> {
     }
 }
 
-/// The kind of a line of a thread's file, as [`kinds::KINDS`] writes it. A line without a `type` has none.
+/// The kind of a line of a thread's file, as [`kinds::KINDS`] writes it. A line has none when it has no `type`, or when something
+/// on the way to an inner one is no plain object or no plain text, such as a list.
 #[must_use]
 pub fn kind_of(line: &Value) -> Option<String> {
     let mut kind = line.get("type")?.as_str()?.to_owned();
-    for inner in ["/payload/type", "/payload/item/type"] {
-        if let Some(inner) = line.pointer(inner).and_then(Value::as_str) {
+    let mut outer = line.as_object()?;
+    for field in ["payload", "item"] {
+        let Some(inner) = outer.get(field) else {
+            break;
+        };
+        outer = inner.as_object()?;
+        if let Some(word) = outer.get("type") {
             kind.push('/');
-            kind.push_str(inner);
+            kind.push_str(word.as_str()?);
         }
     }
     Some(kind)
@@ -299,28 +305,49 @@ pub fn kind_of(line: &Value) -> Option<String> {
 
 /// The fields that something may have: those that it shares with others, and its own.
 #[derive(Clone, Copy, Debug)]
-struct Allowed([Fields; 3]);
+struct Allowed {
+    fields: [Fields; 3],
+    /// The kind of the line, as it stands in the list. An event has none, and no line of the index.
+    kind: Option<&'static str>,
+}
 
 impl Allowed {
     /// The fields of an event of the recorder.
     fn of_event(event: &Map<String, Value>) -> Option<Self> {
+        // The name of a kind has no place in an event
+        if event.contains_key("type") {
+            return None;
+        }
         let word = event.get("event")?.as_str()?;
         let (_, own) = kinds::EVENTS.iter().find(|(name, _)| *name == word)?;
-        Some(Self([kinds::EVERY_EVENT, own, &[]]))
+        Some(Self {
+            fields: [kinds::EVERY_EVENT, own, &[]],
+            kind: None,
+        })
     }
 
     /// The fields of a line that was added to a file.
     fn of_line(file: Option<&str>, line: &Value) -> Option<Self> {
         if file == Some(INDEX) {
-            return Some(Self([kinds::NAME, &[], &[]]));
+            // One with a kind would be a line that nobody has seen there
+            let has_kind = ["type", "payload"]
+                .iter()
+                .any(|field| line.get(field).is_some());
+            return (!has_kind).then_some(Self {
+                fields: [kinds::NAME, &[], &[]],
+                kind: None,
+            });
         }
         let kind = kind_of(line)?;
-        let (_, shared, own) = kinds::KINDS.iter().find(|(name, ..)| *name == kind)?;
-        Some(Self([kinds::EVERY_LINE, shared, own]))
+        let (name, shared, own) = kinds::KINDS.iter().find(|(name, ..)| *name == kind)?;
+        Some(Self {
+            fields: [kinds::EVERY_LINE, shared, own],
+            kind: Some(name),
+        })
     }
 
     fn all(self) -> impl Iterator<Item = &'static (&'static str, Rule)> {
-        self.0.into_iter().flatten()
+        self.fields.into_iter().flatten()
     }
 
     /// The rule of a field, by the way to it.
@@ -330,19 +357,25 @@ impl Allowed {
             .map(|(_, rule)| *rule)
     }
 
-    /// Whether some field that may be there lies inside this one. The kind of a line stands in `payload` always.
+    /// The word that has to stand at this place, since it is a part of the kind that was found in the list.
+    fn word_of_kind(self, place: &str) -> Option<&'static str> {
+        let part = match place {
+            "type" => 0,
+            "payload.type" => 1,
+            "payload.item.type" => 2,
+            _ => return None,
+        };
+        self.kind?.split('/').nth(part)
+    }
+
+    /// Whether some field that may be there lies inside this one. A part of the kind of a line can stand in `payload` alone.
     fn has_inside(self, place: &str) -> bool {
-        place == "payload"
+        (place == "payload" && self.kind.is_some())
             || self.all().any(|(name, _)| {
                 name.strip_prefix(place)
                     .is_some_and(|rest| rest.starts_with('.'))
             })
     }
-}
-
-/// Whether this is one of the three words that make the kind of a line. The list of kinds has them already.
-fn is_kind(place: &str) -> bool {
-    matches!(place, "type" | "payload.type" | "payload.item.type")
 }
 
 fn inside(place: &str, field: &str) -> String {
@@ -415,7 +448,10 @@ fn check(allowed: Allowed, value: &Value, place: &str, found: &mut Vec<Finding>)
         Value::Object(fields) => {
             for (field, value) in fields {
                 let place = inside(place, field);
-                if allowed.rule(&place).is_some() || allowed.has_inside(&place) || is_kind(&place) {
+                if allowed.rule(&place).is_some()
+                    || allowed.has_inside(&place)
+                    || allowed.word_of_kind(&place).is_some()
+                {
                     check(allowed, value, &place, found);
                 } else {
                     // The name of an unknown field may be private too, such as a path that is used as a key
@@ -439,7 +475,9 @@ fn check(allowed: Allowed, value: &Value, place: &str, found: &mut Vec<Finding>)
             }
         }
         Value::String(text) => {
-            if !is_kind(place) && !rule.is_some_and(|rule| fits(rule, text)) {
+            if allowed.word_of_kind(place) != Some(text)
+                && !rule.is_some_and(|rule| fits(rule, text))
+            {
                 refuse("does not have the form of its field");
             }
             // Each word of the list was read by somebody. One is the path of a subagent, which looks like that of a person

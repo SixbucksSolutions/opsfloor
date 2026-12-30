@@ -215,7 +215,7 @@ unless a line says otherwise. The files are not documented, so a new version can
 |---|---|---|---|
 | **Thread** | `session_meta`: `id`. It is in the file's name too, and in that of the lock | The lock with the start of the thread, the file with the first prompt | All |
 | **Folder** | `session_meta`, `turn_context` and `thread_settings_applied`: `cwd` | With the file | All |
-| **Name** | `session_index.jsonl`: `thread_name`. The last line with the `id` counts | At once. A thread without a name has no line | `renamed` |
+| **Name** | `session_index.jsonl`: `thread_name`. The last line with the `id` counts | At once. A thread without a name has no line. **The reviewer's thread gets one too:** `Guardian review` in the raw files, and `Title 1` or `Title 2` in ours | `renamed`, `reviewed` |
 | **Model, effort** | `turn_context`: `model`, `effort`. `thread_settings_applied`: `model`, `reasoning_effort` | 1.0 to 3.3 s after the first `task_started`. When they are changed, the settings come at once, and `turn_context` with the next turn | `renamed` |
 | **Speed** | `thread_settings_applied`: `service_tier`, `priority` for Fast and `default` for standard | Same | `fast`, `standard`, `renamed` |
 | **Who answers a prompt** | `turn_context` and `thread_settings_applied`: `approval_policy` and `approvals_reviewer` | Same | See below |
@@ -223,7 +223,7 @@ unless a line says otherwise. The files are not documented, so a new version can
 | **A command's end** | `item_completed/CommandExecution`: `status`, `exit_code`, `duration` | When it ends | `allowed` |
 | **Who made the chat** | `session_meta`: `source`, `originator` | With the file. Ours say `vscode` and `opsfloor_recorder`, and `exec` and `codex_exec` for `codex exec` | `exec` |
 
-**`ordinal` is the number of a line in its file,** from 0 and without a gap, in all recordings.
+**`ordinal` is the number of a line in its file,** from 0 and without a gap, in all recordings. A test holds that, and that the times run forward.
 
 ### Is a prompt waiting for a person?
 
@@ -290,7 +290,12 @@ that it "can only be used by the root thread". It wrote to its parent instead. I
 not. So a copy should hold the **call** of a question that its parent has open (concluded, and in no recording), and a reader MUST go by the `AgentMessage` and not
 by the call.
 
-An older model asks with a call that waits inside the turn. Its end is `retained_context/verified_answer`, which does name the call (`question-waits`).
+**An older model asks with a call that waits inside the turn** (`question-waits`). After the answer comes `retained_context/verified_answer`, and **it does not name that
+call:** its `call_id` begins with `exec-`, is that of an inner call, and is on no other line. What links them is the same `turn_id`, and the output of the call, which
+comes right after it.
+
+**That such a question is open is a known gap.** From line 26 to line 30 of `question-waits`, the file has a call `exec` without an output, as while any command runs.
+Only the call's `input` names the tool, and the cleaner leaves that out, as was decided on 2026-12-30. So no test can tell it from a command by the lines of the file.
 
 ### The recordings of Codex, line by line
 
@@ -308,14 +313,14 @@ On closing, the lock's file goes, and then the program.
 | `allowed-soon` | 21 the call. 23, 24 it waits. 25 allowed, 3 s later. **27 the command's end, 20 s later.** 28 the output. 35 the turn ends | It needs me for 3 s only. After 25 it works, though no file says so before 27 |
 | `denied` | 21 the call. 23, 24 it waits. 25 denied. 27 the end, `declined`. 28 the output. 34 the turn ends | I said no, no command ran, and it is done |
 | `asks-anyway` | 13, 14 the reviewer is set, with `untrusted`. 19 the call. 21, 22 it waits. 23 allowed. 25 the end. 33 the turn ends | It needed me, though a reviewer is set |
-| `reviewed` | 4 the reviewer's lock. 20 the call. 21, 22 the reviewer's thread and turn. 36 it has decided. 37 its turn ends. 38 the command's end. 45 the chat's turn ends | It never needed me. The second thread is no work of its own |
-| `refused` | 22 the call. 24, 25 the reviewer's thread and turn. 36 decided. **42 the output, and no end of a command.** 48 the turn ends. 50 the person says yes. 58 the second call. 61 the same reviewer's second turn. 68 refused again. 73 the output. 80 the turn ends | After 48 it has asked me something in plain words, and no field says so. No command ran |
+| `reviewed` | 4 the reviewer's lock. 20 the call. 21, 22 the reviewer's thread and turn. 23 its name in `session_index.jsonl`. 36 it has decided. 37 its turn ends. 38 the command's end. 45 the chat's turn ends | It never needed me. The second thread is no work of its own |
+| `refused` | 22 the call. 24, 25 the reviewer's thread and turn. 26 its name. 36 decided. **42 the output, and no end of a command.** 48 the turn ends. 50 the person says yes. 58 the second call. 61 the same reviewer's second turn. 68 refused again. 73 the output. 80 the turn ends | After 48 it has asked me something in plain words, and no field says so. No command ran |
 | `question` | 21 the call `request_user_input_async`. **22 an answer with `delivery: async` and `questions`.** 24 the output, at once. 30 the turn ends. 32 the person answers with a prompt. 44 the turn ends | From 22 to 32 a question is open, though the thread is idle. After 44 all is done |
 | `question-ignored` | 19 the call `request_user_input_async`. 20 the question. 22 the output. 28 the turn ends. 30 the person writes about something else. 37 that message. 43 the turn ends | From 20 to 30 a question is open. After that it was passed over, and nothing says so |
 | `question-closed` | 23 the call. 24 the question. 26 the output. 32 the turn ends. 34 closed. 37, 38 a new program resumes the chat. 39 the lock. **No line of the thread's file after 32** | From 24 a question is open, to the end. It was never answered |
 | `question-stopped` | 23 the call. 24 the question. 28 the agent starts a command. 30 interrupted. 35 `turn_aborted`. 38 the command's end, when the program closes | I stopped it, and its question with it |
 | `question-steered` | 19 the call. 20 the question. 24 the agent starts a command. 26 the person answers. 27 the output of the command so far. **30 the message, in the same turn.** 33 the command's end. 41 the turn ends | From 20 to 26 a question is open while it works. After 41 it is done |
-| `question-waits` | 12 an older model, `gpt-5.6-luna`, in the mode `plan`. 26 the call, an `exec` like any other. 27, 28 the server says that it waits for an answer. 30 answered. 32 `retained_context/verified_answer`. 39 the turn ends | From 26 to 30 it needs me. On file it looks like a command that runs |
+| `question-waits` | 12 an older model, `gpt-5.6-luna`, in the mode `plan`. 26 the call, an `exec` like any other. 27, 28 the server says that it waits for an answer. 30 answered. 32 `retained_context/verified_answer`, with an ID of its own. 33 the output of the call in 26. 39 the turn ends | From 26 to 30 it needs me. On file it looks like a command that runs |
 | `interrupted` | 19 the call. 21 interrupted. 22 the output. 26 `turn_aborted`. 27 the next prompt. 40 its turn ends. **43 the end of the first command, when the program closes** | After 26 it is idle. Its command ran on until 42 |
 | `killed` | 5 the turn. 19 the call that starts a subagent. 21, 22 its lock and file. 44 its command's call. 46 killed. 48, 49 both locks are free, and **their files stay.** 50, 51 a new program resumes the chat. 52 the lock is taken. 53 the subagent's lock goes. 56 a new turn. 69 it ends | After 46 nothing runs, and the turn 5 never ended. After 69 it is done, and the subagent is dead |
 | `resumed` | 23 the first turn ends. 26, 27 closed. 28, 29 a new program resumes it. 30 the lock. **34 the next turn, in the same file and with no new `session_meta`.** 46 it ends | It is one chat all the way, and is done |
@@ -324,7 +329,7 @@ On closing, the lock's file goes, and then the program.
 | `subagent-asks` | 20, 21 a subagent, as a copy until 35. 41 its own first turn. 57 its call. **59, 60 the server says that the subagent waits,** and not the chat. 61 allowed. 63 the command's end. 71 the subagent's turn ends, 82 the chat's | From 57 to 61 the subagent needs me |
 | `subagent-asks-anyway` | 13, 14 the reviewer is set, with `untrusted`. 21, 26 a subagent, with no copy. 46 its call. 48, 49 the server says that the subagent waits. 50 allowed. 52 the command's end. 66 the subagent's turn ends, 71 the chat's | From 46 to 50 the subagent needs me, though a reviewer is set |
 | `subagent-message` | 21 the call. 22, 23 a subagent, as a copy until 40. 46 its own turn. 55 its task. 56 the chat calls `send_message`. **67, 68 the message, in the subagent's running turn, 1.6 s later.** 69 its command's call. 75 the command's end. 95 its turn ends, 100 the chat's | The chat wrote to its subagent, and nobody needs me |
-| `subagent-reviewed` | 4 the lock of the chat's reviewer, which never gets a file. 22 a command of the chat that needs no permission. 30, 31 a subagent, as a copy until 51. 58 the lock of its own reviewer. 74 its call. **75, 76 the reviewer's thread and turn, with the subagent as parent.** 90 decided. 96 the command's end. 104 the subagent's turn ends, 115 the chat's | It never needed me. Of the four threads, two are agents of mine |
+| `subagent-reviewed` | 4 the lock of the chat's reviewer, which never gets a file. 22 a command of the chat that needs no permission. 30, 31 a subagent, as a copy until 51. 58 the lock of its own reviewer. 74 its call. **75, 76 the reviewer's thread and turn, with the subagent as parent.** 86 its name. 90 decided. 96 the command's end. 104 the subagent's turn ends, 115 the chat's | It never needed me. Of the four threads, two are agents of mine |
 | `exec` | 1 `codex exec` starts. 4 its `source` is `exec`. 18 the call. 20 the command has `failed` within 0.04 s, with no exit code. 27 the turn ends. 28 the lock goes | It could not ask me, did not run the command, and is done |
 | `compressed` | 24 the turn ends. 29 the file is made 30 days old. 30 another program starts. **31 the thread's `.jsonl` is replaced by a `.jsonl.zst`.** 34, 35 a third one resumes the chat. 37 the `.jsonl` is back | It is an old chat that is done, all the way |
 

@@ -162,6 +162,18 @@ fn a_planted_piece_of_private_data_is_found() {
             json!({"repository_url": "https://example.org/mquill"}),
         ),
         ("allowed", "/line/payload", "/home/mquill", json!(1)),
+        // Text in a `type` that is no part of the kind of a line
+        ("renamed", "/line", "payload", json!({"type": "mquill"})),
+        ("allowed", "", "type", json!("mquill")),
+        ("allowed", "/line/payload", "type", json!(["mquill"])),
+        ("allowed", "/line", "payload", json!([{"type": "mquill"}])),
+        (
+            "allowed",
+            "/line/payload",
+            "item",
+            json!([{"type": "mquill"}]),
+        ),
+        ("denied", "/line/payload/item", "type", json!(["mquill"])),
         // Kinds that are not in the list
         ("allowed", "/line", "type", json!("mquill")),
         ("allowed", "", "event", json!("mquill")),
@@ -175,6 +187,50 @@ fn a_planted_piece_of_private_data_is_found() {
         let report = format!("{found:?}");
         for private in ["mquill", "Mara", "mara", ACCOUNT, CHAT, &run, "4155550123"] {
             assert!(!report.contains(private), "Case {number} is repeated");
+        }
+    }
+}
+
+#[test]
+fn text_in_a_type_that_nobody_compared_is_found() {
+    let index = |line: Value| json!({"event": "append", "file": "session_index.jsonl", "line": line, "ms": 1});
+    let time = "2026-12-30T10:00:00.000Z";
+    let file = &lines(&load("allowed").unwrap())
+        .first()
+        .unwrap()
+        .file
+        .clone();
+    for (number, line) in [
+        index(json!({"thread_name": "Title 1", "type": "mquill"})),
+        index(json!({"payload": {"type": "mquill"}, "thread_name": "Title 1"})),
+        json!({"event": "append", "file": file, "ms": 1, "line": {
+            "payload": {"item": [{"type": "mquill"}], "type": "item_completed/Reasoning"},
+            "timestamp": time, "type": "event_msg"}}),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let found = check_with(&format!("type-{number}"), &line.to_string());
+        assert!(!found.is_empty(), "Case {number} was not found");
+        assert!(!format!("{found:?}").contains("mquill"));
+    }
+}
+
+#[test]
+fn no_line_is_missing_and_none_is_out_of_order() {
+    for name in NAMES {
+        let events = load(name).unwrap();
+        assert!(events.is_sorted_by_key(|event| event.ms), "{name}");
+        let all = lines(&events);
+        for file in all.iter().map(|line| &line.file).collect::<BTreeSet<_>>() {
+            let own: Vec<_> = all.iter().filter(|line| line.file == *file).collect();
+            for (at, line) in own.iter().enumerate() {
+                assert_eq!(line.json["ordinal"], at, "{name}");
+            }
+            assert!(
+                own.is_sorted_by_key(|line| line.json["timestamp"].as_str().unwrap()),
+                "{name}"
+            );
         }
     }
 }
@@ -306,6 +362,27 @@ fn the_cleaner_stops_at_what_it_does_not_know() {
             json!({"type": "task_started", "started_at": 4_155_550_123_u64}),
         ),
         append(json!({"updated_at": "mquill"})),
+        // Text in a `type` that is no part of the kind of a line
+        append(json!({"id": CHAT, "type": "mquill"})),
+        append(json!({"id": CHAT, "payload": {"type": "mquill"}})),
+        json!({"ms": 5, "event": "exit", "how": "closed", "type": "mquill"}),
+        in_chat("session_meta", json!({"type": ["mquill"]})),
+        in_chat("world_state", json!({"type": ["mquill"]})),
+        in_chat("world_state", json!([{"type": "mquill"}])),
+        in_chat("world_state", json!({"item": [{"type": "mquill"}]})),
+        in_chat(
+            "event_msg",
+            json!({"type": "item_completed/Reasoning", "item": [{"type": "mquill"}]}),
+        ),
+        in_chat(
+            "event_msg",
+            json!({"type": "item_completed/Reasoning", "item": {"id": "mquill"}}),
+        ),
+        in_chat(
+            "event_msg",
+            json!({"type": "item_completed", "item": {"type": ["mquill"]}}),
+        ),
+        in_chat("event_msg/token_count", json!({"id": "mquill"})),
         json!({"ms": 5, "event": "mquill"}),
         json!({"ms": 5, "event": "remove", "file": "mquill.json"}),
     ]
@@ -661,9 +738,6 @@ fn a_subagent_can_begin_with_a_copy_of_its_parents_history() {
         let chat = &all.first().unwrap().file;
         for file in all.iter().map(|line| &line.file).collect::<BTreeSet<_>>() {
             let own: Vec<_> = all.iter().filter(|line| line.file == *file).collect();
-            for (at, line) in own.iter().enumerate() {
-                assert_eq!(line.json["ordinal"], at, "{name}");
-            }
             let head = &own.first().unwrap().json["payload"];
             assert!(file.contains(head["id"].as_str().unwrap()), "{name}");
             assert_eq!(head["parent_thread_id"].is_string(), file != chat, "{name}");

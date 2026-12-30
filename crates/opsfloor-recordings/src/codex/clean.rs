@@ -4,7 +4,7 @@
 //! each time within a recording, so that links between files still hold. A kind of line that it does not know stops it.
 
 use super::kinds::Rule;
-use super::{ADDRESS, Allowed, DIGITS, INDEX, PREFIXES, fits, inside, is_kind};
+use super::{ADDRESS, Allowed, DIGITS, INDEX, PREFIXES, fits, inside};
 use crate::schema::{REMOVED, UUID};
 use serde_json::{Map, Value};
 use std::collections::HashMap;
@@ -63,7 +63,7 @@ impl Cleaner {
     ) -> Result<Option<Value>, String> {
         let rule = allowed.rule(place);
         let has_inside = place.is_empty() || allowed.has_inside(place);
-        if rule.is_none() && !has_inside && !is_kind(place) {
+        if rule.is_none() && !has_inside && allowed.word_of_kind(place).is_none() {
             return Ok(None);
         }
         let unknown = || Err(format!("{place} holds something that is not in the list"));
@@ -82,8 +82,8 @@ impl Cleaner {
             }
             Value::String(text) => match rule {
                 Some(rule) => Value::String(self.text(rule, text, place)?),
-                // The list of kinds has it
-                None if is_kind(place) => value.clone(),
+                // It is compared with the list once more, and not trusted for its place
+                None if allowed.word_of_kind(place) == Some(text) => value.clone(),
                 None => return unknown(),
             },
             Value::Bool(_) if rule == Some(Rule::Flag) => value.clone(),
