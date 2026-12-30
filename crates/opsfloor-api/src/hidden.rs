@@ -127,7 +127,7 @@ impl Hidden {
         let session = facts.kind.session()?;
         let id = AgentId::of(&facts.key);
         let is_no_loss = matches!(facts.state, None | Some(State::Ended));
-        if is_no_loss || self.on_floor.contains(&id) || self.told.contains(&id) {
+        if is_no_loss || self.on_floor.contains(&id) {
             return None;
         }
         let missing = Missing {

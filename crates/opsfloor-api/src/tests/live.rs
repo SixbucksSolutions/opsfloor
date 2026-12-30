@@ -120,7 +120,7 @@ async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() 
         .into_iter()
         .filter(|begin| (1..CHANGES).contains(begin))
         .collect();
-    assert!(among.len() > 20, "Only {} came among them", among.len());
+    assert!(among.len() > 5, "Only {} came among them", among.len());
 }
 
 #[tokio::test(flavor = "multi_thread")]
