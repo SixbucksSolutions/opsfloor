@@ -203,6 +203,19 @@ fn steps(chat: &str) -> Option<Vec<Step>> {
             Wait(1000),
             Close,
         ],
+        // The chat writes to its subagent while that one works
+        "subagent-message" => vec![
+            Start(json!({"approvalPolicy": "never"})),
+            Prompt(
+                "Run no command yourself. Spawn one subagent with the task name outer, and give it this task: run exactly this shell \
+                 command once: sleep 12   Then reply done. Right after you have spawned it, send it one message with your tool \
+                 send_message, which says: hello. Then wait for it, and then reply with the one word: done",
+            ),
+            UntilCommands(1),
+            UntilDone,
+            Wait(1000),
+            Close,
+        ],
         "interrupted" => vec![
             Start(json!({"approvalPolicy": "never"})),
             Prompt(

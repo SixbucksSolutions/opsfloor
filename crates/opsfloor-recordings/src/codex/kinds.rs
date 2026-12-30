@@ -447,6 +447,7 @@ pub const KINDS: &[Kind] = &[
                 Rule::Word(&[
                     "followup_task",
                     "request_user_input_async",
+                    "send_message",
                     "spawn_agent",
                     "wait",
                     "wait_agent",

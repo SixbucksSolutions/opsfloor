@@ -649,7 +649,14 @@ fn an_interrupted_turn_says_so_at_once_and_its_command_ends_later() {
 #[test]
 fn a_subagent_can_begin_with_a_copy_of_its_parents_history() {
     let mut copies = 0;
-    for name in ["subagents", "subagent-asks", "killed"] {
+    for name in [
+        "killed",
+        "subagent-asks",
+        "subagent-asks-anyway",
+        "subagent-message",
+        "subagent-reviewed",
+        "subagents",
+    ] {
         let all = lines(&load(name).unwrap());
         let chat = &all.first().unwrap().file;
         for file in all.iter().map(|line| &line.file).collect::<BTreeSet<_>>() {
@@ -677,12 +684,19 @@ fn a_subagent_can_begin_with_a_copy_of_its_parents_history() {
                     .map(turn_of)
                     .collect()
             };
+            // Calls are copied, and finished items are not
+            assert!(copied.iter().any(|line| line.kind.contains("_call")));
+            assert!(
+                !copied
+                    .iter()
+                    .any(|line| line.kind.contains("item_completed"))
+            );
             assert!(!ids(copied).is_empty() && !ids(own).is_empty());
             assert!(ids(copied).is_disjoint(&ids(own)), "{name}");
             assert!(copied.last().unwrap().ms < copied[0].ms + 1000, "{name}");
         }
     }
-    assert_eq!(copies, 3);
+    assert_eq!(copies, 5);
 }
 
 #[test]
@@ -718,9 +732,51 @@ fn a_question_ends_the_turn_or_waits() {
     );
 }
 
+const MESSAGE: &str = "event_msg/item_completed/UserMessage";
+
+#[test]
+fn only_a_message_of_a_person_is_a_user_message() {
+    let mut from_agents = 0;
+    for name in NAMES {
+        let all = lines(&load(name).unwrap());
+        for file in all.iter().map(|line| &line.file).collect::<BTreeSet<_>>() {
+            let own: Vec<_> = all.iter().filter(|line| line.file == *file).collect();
+            let head = &own.first().unwrap().json["payload"];
+            let has_parent = head["parent_thread_id"].is_string();
+            let has_message = own.iter().any(|line| line.kind == MESSAGE);
+            assert_eq!(has_message, !has_parent, "{name}");
+            if head["thread_source"] == "subagent" {
+                from_agents += own
+                    .iter()
+                    .filter(|line| line.kind == "response_item/agent_message")
+                    .count();
+            }
+        }
+    }
+    assert!(from_agents > 0);
+}
+
+#[test]
+fn a_message_to_a_working_subagent_starts_no_turn() {
+    let all = lines(&load("subagent-message").unwrap());
+    let subagent = &of_kind(&all, "session_meta")
+        .into_iter()
+        .find(|line| line.json["payload"]["thread_source"] == "subagent")
+        .unwrap()
+        .file;
+    // Its task and then the message, both in the one turn of its own, which comes after the copied one
+    let count = |kind: &str| {
+        of_kind(&all, kind)
+            .iter()
+            .filter(|line| line.file == *subagent)
+            .count()
+    };
+    assert_eq!(count("response_item/agent_message"), 2);
+    assert_eq!(count(TURN), 2);
+}
+
 #[test]
 fn no_line_that_ends_a_question_names_it() {
-    const MESSAGE: &str = "event_msg/item_completed/UserMessage";
     for (name, end) in [
         ("question", Some(MESSAGE)),
         ("question-ignored", Some(MESSAGE)),

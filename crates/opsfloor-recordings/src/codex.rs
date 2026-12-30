@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 pub const FOLDER: &str = "codex/linux";
 
 /// The chats that there are recordings of.
-pub const NAMES: [&str; 24] = [
+pub const NAMES: [&str; 25] = [
     "allowed",
     "allowed-soon",
     "asks-anyway",
@@ -41,6 +41,7 @@ pub const NAMES: [&str; 24] = [
     "standard",
     "subagent-asks",
     "subagent-asks-anyway",
+    "subagent-message",
     "subagent-reviewed",
     "subagents",
 ];

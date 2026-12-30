@@ -194,7 +194,7 @@ The cleaner keeps all three fields, for whoever records such a chat.
 
 ## Codex
 
-What Codex writes under `~/.codex` while a chat runs: twenty-four throwaway chats, recorded on Linux. All of it was **tried** on 2026-12-30 with Codex 0.180.0,
+What Codex writes under `~/.codex` while a chat runs: twenty-five throwaway chats, recorded on Linux. All of it was **tried** on 2026-12-30 with Codex 0.180.0,
 unless a line says otherwise. The files are not documented, so a new version can change them. `tests/codex.rs` shows most of what is said here on the recordings.
 
 ### In short, for Codex
@@ -279,8 +279,16 @@ With the newer models, a question does not hold up the turn. The turn ends, the 
 | **Stops the turn that asked** | `turn_aborted`, with the `turn_id` of that turn | `question-stopped` |
 | **Closes the program** | **Nothing.** The lock is free. When the chat is opened again, there is still no line | `question-closed` |
 
-The messages were sent through Codex's server, which has no request for an answer to such a question. How the app and the terminal send one is not tried. A
-subagent's work is started by an `agent_message`, and not by a `UserMessage` (`subagents`).
+The messages were sent through Codex's server, which has no request for an answer to such a question. How the app and the terminal send one is not tried.
+
+**Only a person's message is a `UserMessage`.** What an agent writes to another one is a `response_item` with the type `agent_message`, right behind an
+`inter_agent_communication_metadata`: the task of a subagent, a message to it while it works (`subagent-message`), its next task (`subagents`) and its answer. In
+none of the recordings does the file of a subagent or of the reviewer have a `UserMessage`.
+
+**A subagent cannot ask the person anything.** We tried to record it with `gpt-6-luna`: the subagent has no `request_user_input_async`, and the older tool answered
+that it "can only be used by the root thread". It wrote to its parent instead. In all five copied histories, calls are copied and finished items are
+not. So a copy should hold the **call** of a question that its parent has open (concluded, and in no recording), and a reader MUST go by the `AgentMessage` and not
+by the call.
 
 An older model asks with a call that waits inside the turn. Its end is `retained_context/verified_answer`, which does name the call (`question-waits`).
 
@@ -315,6 +323,7 @@ On closing, the lock's file goes, and then the program.
 | `subagents` | 19 the call. 21, 22 a subagent, as a copy of the chat until 36. 42 its own first turn. 56, 57 one under it, as a copy until 81. 91 its own first turn. 97, 101 both run a command. 103, 108 these end. 120 the inner one's turn ends, 128 the outer one's, 140 the chat's. 141 a second prompt. 150, 151 **the outer one works again, in the same thread.** 165, 178 both turns end. 180 the inner one's lock is free | Three threads, one below the other, and all are done |
 | `subagent-asks` | 20, 21 a subagent, as a copy until 35. 41 its own first turn. 57 its call. **59, 60 the server says that the subagent waits,** and not the chat. 61 allowed. 63 the command's end. 71 the subagent's turn ends, 82 the chat's | From 57 to 61 the subagent needs me |
 | `subagent-asks-anyway` | 13, 14 the reviewer is set, with `untrusted`. 21, 26 a subagent, with no copy. 46 its call. 48, 49 the server says that the subagent waits. 50 allowed. 52 the command's end. 66 the subagent's turn ends, 71 the chat's | From 46 to 50 the subagent needs me, though a reviewer is set |
+| `subagent-message` | 21 the call. 22, 23 a subagent, as a copy until 40. 46 its own turn. 55 its task. 56 the chat calls `send_message`. **67, 68 the message, in the subagent's running turn, 1.6 s later.** 69 its command's call. 75 the command's end. 95 its turn ends, 100 the chat's | The chat wrote to its subagent, and nobody needs me |
 | `subagent-reviewed` | 4 the lock of the chat's reviewer, which never gets a file. 22 a command of the chat that needs no permission. 30, 31 a subagent, as a copy until 51. 58 the lock of its own reviewer. 74 its call. **75, 76 the reviewer's thread and turn, with the subagent as parent.** 90 decided. 96 the command's end. 104 the subagent's turn ends, 115 the chat's | It never needed me. Of the four threads, two are agents of mine |
 | `exec` | 1 `codex exec` starts. 4 its `source` is `exec`. 18 the call. 20 the command has `failed` within 0.04 s, with no exit code. 27 the turn ends. 28 the lock goes | It could not ask me, did not run the command, and is done |
 | `compressed` | 24 the turn ends. 29 the file is made 30 days old. 30 another program starts. **31 the thread's `.jsonl` is replaced by a `.jsonl.zst`.** 34, 35 a third one resumes the chat. 37 the `.jsonl` is back | It is an old chat that is done, all the way |
@@ -374,5 +383,5 @@ Whether a model does as it is asked is up to the model: the recorder stops with 
 everything, so whoever records again MUST compare the lines with the table above.
 
 **Not tried:** Windows and macOS, the Codex app and a terminal, a person who types while a turn runs without an open question, memory that is made smaller, a copy
-of a chat (`fork`), an archived chat, `apply_patch`, a search in the web, tools of an MCP server, two open questions at once, and a question of a subagent. Lines of a
+of a chat (`fork`), an archived chat, `apply_patch`, a search in the web, tools of an MCP server, and two open questions at once. Lines of a
 kind that only those write are not in the closed list. A real reader MUST pass over a kind that it does not know, and MUST NOT stop at it.
