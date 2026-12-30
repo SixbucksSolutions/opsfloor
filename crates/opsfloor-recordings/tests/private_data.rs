@@ -293,6 +293,7 @@ fn a_number_out_of_its_range_fails() {
         with("/json/procStart", &json!("2025550143")),
         with("/json/procStart", &json!("0005550143")),
         with("/json/version", &json!("2.1.12025550143")),
+        with("/json/version", &json!("2.1.3580")),
         with("/line/message/model", &json!("claude-opus-55501430")),
         with("/line/timestamp", &json!("2025-55-01T43:00:00.000Z")),
         with("/line/uuid", &json!("00000000-0000-4000-8000-000005550143")),
@@ -337,6 +338,9 @@ fn a_file_that_nobody_knows_in_the_crate_fails() {
         "raw/alone.jsonl",
         "alone.jsonl",
         "src/notes.txt",
+        "target/alone.jsonl",
+        "target/debug/raw/alone.jsonl",
+        "Cargo.lock",
         "tests/raw/alone.jsonl",
     ]
     .iter()
@@ -411,6 +415,37 @@ fn the_cleaner_takes_everything_private_out() {
     assert_eq!(cleaned.matches(made_up).count(), 6);
     assert_eq!(cleaned.matches("Title 1").count(), 2);
     assert_eq!(cleaned, clean::recording(true, "alone", &raw).unwrap());
+}
+
+#[test]
+fn a_chat_of_the_claude_app_can_be_cleaned() {
+    let host = "local_3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b";
+    let raw = [
+        json!({"folder": "/x"}),
+        json!({"ms": 1, "event": "write", "file": "sessions/12.json", "json": {
+            "pid": 12, "hostSessionId": host, "entrypoint": "claude-desktop"}}),
+        json!({"ms": 2, "event": "write", "file": "sessions/12.json", "json": {"effort": "xhigh"}}),
+        json!({"ms": 3, "event": "write", "file": "sessions/12.json", "json": {"effort": "max"}}),
+    ]
+    .map(|line| line.to_string())
+    .join("\n");
+    // The cleaner runs the check on each line, so this passes only when the check knows the made-up ID
+    let cleaned = clean::recording(false, "alone", &raw).unwrap();
+    assert!(cleaned.contains("\"local_00000000-0000-4000-8000-000000000001\""));
+    assert!(!cleaned.contains("3f2b8c1e"));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_place_of_a_file_fails() {
+    let scratch = Scratch::new("link");
+    let recordings = scratch.0.join("recordings");
+    fs::create_dir_all(recordings.join("linux")).unwrap();
+    let real = folder().join("linux/alone.jsonl");
+    std::os::unix::fs::symlink(&real, recordings.join("linux/alone.jsonl")).unwrap();
+    std::os::unix::fs::symlink(folder().join("windows"), recordings.join("windows")).unwrap();
+    std::os::unix::fs::symlink(&real, scratch.0.join("README.md")).unwrap();
+    assert_eq!(schema::check_crate(&scratch.0).unwrap().len(), 3);
 }
 
 #[test]

@@ -5,8 +5,9 @@
 
 use crate::patterns;
 use serde_json::{Number, Value};
+use std::fs::{self, FileType};
+use std::io;
 use std::path::Path;
-use std::{fs, io};
 
 /// Stands for every text of a chat.
 pub const REMOVED: &str = "Text removed";
@@ -18,7 +19,7 @@ pub const NAMES: [&str; 4] = ["alone", "subagents", "ended", "killed"];
 pub const SYSTEMS: [&str; 2] = ["windows", "linux"];
 /// Every file of this crate, apart from the recordings. A new one has to be added here, so that no raw recording lies beside
 /// them unseen.
-const FILES: [&str; 11] = [
+const FILES: [&str; 10] = [
     "Cargo.toml",
     "README.md",
     "src/bin/clean.rs",
@@ -29,8 +30,6 @@ const FILES: [&str; 11] = [
     "src/schema.rs",
     "tests/private_data.rs",
     "tests/replay.rs",
-    // Only until the workspace of #0046 is on main. Cargo writes it beside a crate that stands alone.
-    "Cargo.lock",
 ];
 
 /// The form that the value of a field has to have.
@@ -42,7 +41,7 @@ pub enum Rule {
     Word,
     /// A number from the first to the second. A wider one could hold a phone number, or the number of an account.
     Number(u64, u64),
-    /// The start of a process, as a text of digits: see [`is_process_start`].
+    /// The start of a process, as a text of digits, in the way that Windows or Linux counts.
     ProcessStart,
     /// Yes or no.
     Flag,
@@ -195,6 +194,7 @@ pub const WORDS: &[&str] = &[
     "input needed",
     "interactive",
     "sdk-cli",
+    "claude-desktop",
     "derived",
     "auto",
     "user",
@@ -230,6 +230,8 @@ pub const WORDS: &[&str] = &[
     "low",
     "medium",
     "high",
+    "xhigh",
+    "max",
     "end_turn",
     "general-purpose",
     "foreground",
@@ -276,13 +278,13 @@ pub fn check_crate(root: &Path) -> io::Result<Vec<Finding>> {
         for entry in fs::read_dir(folder)? {
             let entry = entry?;
             let inside = format!("{place}{}", entry.file_name().to_string_lossy());
-            // Cargo's own folder is here only until the workspace of #0046 is on main
-            if matches!(inside.as_str(), "recordings" | "target") {
-                continue;
-            }
-            if entry.file_type()?.is_dir() {
-                folders.push((entry.path(), format!("{inside}/")));
-            } else if !FILES.contains(&inside.as_str()) {
+            // A link counts as unknown, wherever it leads
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                if inside != "recordings" {
+                    folders.push((entry.path(), format!("{inside}/")));
+                }
+            } else if !(is_own(kind) && FILES.contains(&inside.as_str())) {
                 found.push(unknown_entry());
             }
         }
@@ -316,7 +318,9 @@ fn check_system(folder: &Path, system: &str, found: &mut Vec<Finding>) -> io::Re
         let known = NAMES
             .iter()
             .find(|name| file.to_str() == Some(&format!("{name}.jsonl")));
-        let Some(name) = known.filter(|_| entry.path().is_file()) else {
+        // A link is refused: what it leads to is not in the repository
+        let is_file = is_own(entry.file_type()?);
+        let Some(name) = known.filter(|_| is_file) else {
             found.push(unknown_entry());
             continue;
         };
@@ -328,6 +332,11 @@ fn check_system(folder: &Path, system: &str, found: &mut Vec<Finding>) -> io::Re
         }
     }
     Ok(())
+}
+
+/// Whether it is a file that lies here itself, and no link to one.
+fn is_own(kind: FileType) -> bool {
+    !kind.is_symlink() && !kind.is_dir()
 }
 
 /// The name itself is left out, because it may be private.
@@ -441,7 +450,7 @@ pub fn fits(rule: Rule, text: &str) -> bool {
             text.split('.').count() == 3
                 && text
                     .split('.')
-                    .all(|part| (1..=4).contains(&part.len()) && digits(part))
+                    .all(|part| (1..=3).contains(&part.len()) && digits(part))
         }
         Rule::Time => is_time(text),
         Rule::Id => is_made_up_id(text),

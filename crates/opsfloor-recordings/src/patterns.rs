@@ -237,14 +237,10 @@ fn is_token(piece: &str) -> bool {
 }
 
 fn is_real_uuid(piece: &str) -> bool {
-    let groups: Vec<&str> = piece.split('-').collect();
-    // A folder's or a file's name can stand in front, so look at every five groups in a row
+    // A folder's or a file's name can stand around the ID, and a word in front of it, as in `local_`
+    let groups: Vec<&str> = piece.split(['-', '_', '.']).collect();
     groups.windows(5).any(|five| {
         five.iter().zip([8, 4, 4, 4, 12]).all(|(group, length)| {
-            // The last group can have the end of a file's name behind it
-            let group = group.split('.').next().unwrap_or(group);
-            // And the first can have a word in front, as in `local_`
-            let group = group.rsplit('_').next().unwrap_or(group);
             group.len() == length && group.bytes().all(|byte| byte.is_ascii_hexdigit())
         }) && five.first() != Some(&"00000000")
     })

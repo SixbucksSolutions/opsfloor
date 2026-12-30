@@ -1,11 +1,15 @@
-# Stands alone until the workspace of #0046 is on main. Then these fields come from there, and its lints with them.
 [package]
 name = "opsfloor-recordings"
 description = "Recordings of what Claude Code writes while it runs, and the check that keeps private data out of them"
-edition = "2024"
-license = "MIT"
-publish = false
-version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
 
 [dependencies]
-serde_json = "=1.0.157"
+serde_json.workspace = true
+
+[lints]
+workspace = true
