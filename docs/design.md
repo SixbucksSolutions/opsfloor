@@ -75,7 +75,7 @@ Terry, 2026-12-29: "yeah I prefer push based tech to polling".
 - **localswim:** its live events say that something changed on some board, with a heartbeat every 15 seconds. OpsFloor then asks which one ([tried](existing-tools.md#terrys-own-tools)). It needs
   no change. OpsFloor does it since `#0061`: on the laptop, a card that was moved lit the light 0.37 seconds after the command began (measured once, on 2026-12-30).
 - **AWS hosts:** the same collector, built for Linux, writes its changes into one SSH connection that the laptop opens. No host calls in.
-- **Silence is not calm.** Every stream has a heartbeat. After 45 seconds without one, that machine's agents are `unknown` and gray.
+- **Silence is not calm.** Every stream has a heartbeat. After 45 seconds without one, that machine's agents are `unknown`, and the light is caution tape unless a call is known.
 
 ## Talking to agents
 

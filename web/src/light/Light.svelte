@@ -3,7 +3,7 @@
 
   - **On** is a full yellow block with the number of calls.
   - **Calm** is a full green block with a white lamp and no number. It burns, so that nobody takes it for one that is switched off.
-  - **Unknown** is a closed blind: diagonal gray slats over the whole block, since OpsFloor cannot see.
+  - **Unknown** is caution tape: diagonal stripes in yellow and black, and no number. Things are not normal, since OpsFloor cannot see.
 
   The sign is as high in one state as in the others, and nothing comes between it and the list. So no news moves an entry.
 -->
@@ -36,6 +36,12 @@
   const count = $derived(light.calls.size);
   const seesAll = $derived(seesEverything(light));
   const number = $derived(countWords(count, seesAll));
+  /** One word says it all when OpsFloor cannot tell, by Terry's decision. A page that has lost OpsFloor says that too. */
+  const summary = $derived(
+    shown === "unknown" && !isOld
+      ? ""
+      : summaryOf(shown, count, seesAll, isOld),
+  );
   /** What it could not see when the last news came says nothing about now. */
   const gaps = $derived(isOld ? [] : light.gaps);
   const unclear = $derived(isOld ? [] : light.unclear);
@@ -201,12 +207,14 @@
     {/if}
     <div class="words">
       <h2 id="light">{headings[shown]}</h2>
-      <p>
-        {summaryOf(shown, count, seesAll, isOld)}
-        {#if hidden !== undefined && !isOld}
-          <button type="button" onclick={show}>{wayTo(count, hidden)}</button>
-        {/if}
-      </p>
+      {#if summary !== "" || hidden !== undefined}
+        <p>
+          {summary}
+          {#if hidden !== undefined && !isOld}
+            <button type="button" onclick={show}>{wayTo(count, hidden)}</button>
+          {/if}
+        </p>
+      {/if}
     </div>
   </div>
 
@@ -215,7 +223,7 @@
     {#key memory.said.turn}<p>{memory.said.text}</p>{/key}
   </div>
 
-  <div class="list" bind:this={list} onscroll={holdScroll}>
+  <div class={["list", { old: isOld }]} bind:this={list} onscroll={holdScroll}>
     {#if memory.places.length + gaps.length + unclear.length > 0}
       <div>
         {#if memory.places.length > 0}
@@ -355,17 +363,30 @@
   .unknown .sign {
     background: repeating-linear-gradient(
       -45deg,
-      var(--blind) 0 0.75rem,
-      var(--ground) 0.75rem 1.5rem
+      var(--on-call) 0 1.25rem,
+      var(--call) 1.25rem 2.5rem
     );
   }
 
+  /* No stripe runs behind the words, and the plate is black, so that it is no yellow block with black words. */
   .unknown .words {
-    background: var(--ground);
-    color: var(--text);
-    /* So much of the blind stays closed in the narrowest window too. */
-    margin-inline-start: 4.5rem;
+    background: var(--on-call);
+    color: var(--call);
+    margin-inline: auto;
+    /* So much of the tape stays in sight in the narrowest window too. */
+    max-inline-size: calc(100% - 4.5rem);
     padding: 0.5rem 0.75rem;
+  }
+
+  /* A stripe that comes close to a letter looks like a part of it. */
+  .unknown .words:not(:has(p)) {
+    padding: 1.25rem 2.25rem;
+  }
+
+  .unknown h2 {
+    font-size: 2.5rem;
+    font-weight: 800;
+    line-height: 2.75rem;
   }
 
   .unseen {
@@ -466,7 +487,7 @@
     }
 
     .unknown .words {
-      margin-inline-start: 2rem;
+      max-inline-size: calc(100% - 2rem);
     }
   }
 
@@ -520,7 +541,7 @@
     }
   }
 
-  /* Windows takes away the fills, and with them what tells the states apart. Its own color for what is chosen stays, and the slats and the lamp have that of the text. */
+  /* Windows takes away the fills, and with them what tells the states apart. Its own color for what is chosen stays, and the tape and the lamp have that of the text. */
   @media (forced-colors: active) {
     .sign {
       forced-color-adjust: none;
@@ -537,9 +558,8 @@
     }
 
     .unknown .sign {
-      --blind: CanvasText;
-      --ground: Canvas;
-      --text: CanvasText;
+      --call: CanvasText;
+      --on-call: Canvas;
     }
   }
 </style>

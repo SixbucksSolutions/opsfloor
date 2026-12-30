@@ -42,8 +42,8 @@ import {
 const screenshots = process.env["OPSFLOOR_SCREENSHOTS"] ?? "";
 const oneLongWord = "a".repeat(300);
 
-const filterOfMain = async (page: Page): Promise<string> =>
-  page.getByRole("main").evaluate((main) => getComputedStyle(main).filter);
+const filterOfTree = async (page: Page): Promise<string> =>
+  page.locator(".tree").evaluate((tree) => getComputedStyle(tree).filter);
 
 /** A heartbeat shows nothing, so this notes it where the page reads it. It runs in the page. */
 function noteHeartbeats(): void {
@@ -184,10 +184,10 @@ describe("The page in a browser", () => {
     standIn.mute(true);
     await page.clock.runFor(43_000);
     await expect(lost(page).count()).resolves.toBe(0);
-    await expect(filterOfMain(page)).resolves.toBe("none");
+    await expect(filterOfTree(page)).resolves.toBe("none");
     await page.clock.runFor(4000);
     await expect(see(lost(page))).resolves.toBe(true);
-    await expect(filterOfMain(page)).resolves.toBe("grayscale(1)");
+    await expect(filterOfTree(page)).resolves.toBe("grayscale(1)");
   });
 
   it("After a silence the page comes back by itself, with what there is now", async () => {
@@ -210,7 +210,7 @@ describe("The page in a browser", () => {
     await expect(row(page, "leaves").count()).resolves.toBe(0);
     await expect(row(page, "stays").count()).resolves.toBe(1);
     await expect(lost(page).count()).resolves.toBe(0);
-    await expect(filterOfMain(page)).resolves.toBe("none");
+    await expect(filterOfTree(page)).resolves.toBe("none");
   });
 
   it("A heartbeat keeps the page live", async () => {
@@ -225,7 +225,7 @@ describe("The page in a browser", () => {
     });
     await page.clock.runFor(20_000);
     await expect(lost(page).count()).resolves.toBe(0);
-    await expect(filterOfMain(page)).resolves.toBe("none");
+    await expect(filterOfTree(page)).resolves.toBe("none");
   });
 
   it("A refused page shows why, and comes back once it is taken again", async () => {
@@ -366,7 +366,7 @@ describe("The page in a browser", () => {
     });
     standIn.mute(true);
     await lost(page).waitFor({ timeout: 10_000 });
-    await expect(page.title()).resolves.toMatch(/^Cannot tell/u);
+    await expect(page.title()).resolves.toMatch(/^STALE/u);
   });
 
   it("Who waits below the edge of the window is counted in its color at the top", async () => {

@@ -150,7 +150,7 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
 - **The program is started for it with `--drill`.** `--silence <source>` and `--speak <source>` then give the orders from another window ([how](../crates/opsfloor/README.md#a-drill)).
 - **They go to `POST /drill`,** with a list of `{ "source", "silent" }`. It is there only in a drill, and it is no part of the API: it is not under `/api`, not in `openapi.json`, and the page never
   asks for it.
-- **A silenced source MUST send nothing at all,** no heartbeat either. The 45 seconds and the gray light are then the real ones. When it speaks again, it MUST report everything first, since what it
+- **A silenced source MUST send nothing at all,** no heartbeat either. The 45 seconds and the caution tape are then the real ones. When it speaks again, it MUST report everything first, since what it
   held back is lost otherwise.
 - **It works for every kind of source,** since those of cards and those of agents have the same interface.
 

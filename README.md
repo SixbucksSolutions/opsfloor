@@ -61,21 +61,21 @@ On Linux and macOS it is the same, with Git, Node and rustup from wherever you g
 |---|---|---|
 | **Yellow, with a number** | So many calls wait for you. With a plus, there may be more, since OpsFloor cannot see everything | "2 need you" |
 | **Green, with a check** | Nobody needs you, and OpsFloor sees everything that it watches | "Nobody needs you" |
-| **Gray, with diagonal stripes** | OpsFloor cannot tell. Below it stands what it cannot see | "Cannot tell" |
+| **Caution tape:** diagonal stripes in yellow and black, and no number | OpsFloor cannot tell. Below it stands what it cannot see | "STALE" |
 
 - **A call** is an agent that stands at a prompt, or a card in a Needs Terry lane of localswim. One agent can have several. So the light can say 3 while the header counts one agent that waits.
 - **"Answer"** opens the chat of the agent that calls. **"Open card"** is there when nobody signed the card ([how an agent signs](docs/signing-a-card.md)). "Cannot be opened here" is for
   an agent with no chat in the Claude app, such as one of `claude -p`, and the entry says where it runs.
 - **"May still need you"** stands at a call whose source went silent. OpsFloor does not know whether it still waits.
-- **Gray comes up to 45 seconds after the news stopped.** Until then the light shows what it knew last.
-- **Without localswim,** the agents are there and the light is gray, or yellow with a plus. On Windows, OpsFloor finds localswim by itself, also when that starts later. Elsewhere it needs
+- **The tape comes up to 45 seconds after the news stopped.** Until then the light shows what it knew last.
+- **Without localswim,** the agents are there and the light is caution tape, or yellow with a plus. On Windows, OpsFloor finds localswim by itself, also when that starts later. Elsewhere it needs
   `LOCALSWIM_URL` and `LOCALSWIM_TOKEN` in its environment.
 
 **Keep the tab open, and tell Chrome to leave it alone.** Chrome can put a tab that nobody looks at to sleep, to save memory, and the tab then says what it said last. In Chrome:
 Settings, Performance, "Always keep these sites active", "Add", and there `opsfloor.localhost`. That is where Google Chrome 159 on Windows and Chromium 161 have it (seen on 2026-12-30). A tab
 that was put to sleep by hand went on saying "Nobody needs you" (tried in Chromium, 2026-12-30). When Chrome does so by itself was not tried.
 
-**To see for yourself that silence turns the light gray,** run [a drill](crates/opsfloor/README.md#a-drill).
+**To see for yourself that silence turns the light to caution tape,** run [a drill](crates/opsfloor/README.md#a-drill).
 
 ## What it will do
 

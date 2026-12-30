@@ -56,8 +56,8 @@ describe("What the light says", () => {
       "1+ need you | OpsFloor",
       "12 need you | OpsFloor",
       "Nobody needs you | OpsFloor",
-      "Cannot tell | OpsFloor",
-      "Cannot tell | OpsFloor",
+      "STALE | OpsFloor",
+      "STALE | OpsFloor",
     ]);
   });
 

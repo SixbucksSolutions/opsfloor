@@ -80,12 +80,12 @@
     </section>
   {/if}
 
-  <main class={{ old: isOld }}>
+  <main>
     <!-- First, since a person who goes through the page with the keyboard or a screen reader needs it first too. -->
     <div class="light">
       <Light {floor} {link} {isOld} today={live.today} />
     </div>
-    <div class="tree">
+    <div class={["tree", { old: isOld }]}>
       <Tree {floor} {link} {isOld} today={live.today} />
     </div>
   </main>
@@ -108,10 +108,11 @@
 
 <style>
   :global(:root) {
-    /* The stripes of a light that cannot tell. They are gray, and stand out from the ground with 10 to 1. */
-    --blind: #3a404a;
     --busy: #0b6b3a;
-    /* Somebody needs a person. It is yellow, by Terry's decision, and nothing else on the page is. */
+    /*
+      Somebody needs a person. It is a full yellow, by Terry's decision. The one other use of yellow is the caution tape of a light that cannot tell:
+      yellow and black, and always striped. He chose it for "be aware, things are not normal". It is not red, since red would say that something is broken.
+    */
     --call: #ffd60a;
     /* Nobody needs a person. Terry chose white on a green that WCAG calls AAA, so 7 to 1 or more, in the light page and in the dark one. */
     --calm: #00652e;
@@ -152,7 +153,6 @@
 
   @media (prefers-color-scheme: dark) {
     :global(:root) {
-      --blind: #c3c9d2;
       --busy: #6fdc9b;
       --call: #ffe03d;
       --doubt: #ff9d66;
@@ -290,8 +290,11 @@
     z-index: 1;
   }
 
-  /* No color at all, so that nothing here looks as if it were true now. It stays as easy to read. */
-  .old {
+  /*
+    No color at all, so that nothing here looks as if it were true now. It stays as easy to read. The light's list has it too, and its sign has not:
+    that one says that things are not normal, which is true now.
+  */
+  :global(.old) {
     --busy: var(--quiet);
     --call: var(--quiet);
     --doubt: var(--quiet);

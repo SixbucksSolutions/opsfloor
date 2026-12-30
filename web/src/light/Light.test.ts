@@ -128,7 +128,7 @@ describe("The light", () => {
     flushSync();
     expect(document.title).toBe("Nobody needs you | OpsFloor");
     await unmount(part);
-    expect(document.title).toBe("Cannot tell | OpsFloor");
+    expect(document.title).toBe("STALE | OpsFloor");
     const icons = document.querySelectorAll('link[rel="icon"]');
     expect(icons).toHaveLength(1);
     expect(icons[0]?.getAttribute("href")).toContain("/unknown.svg");
@@ -139,7 +139,7 @@ describe("The light", () => {
     const floor = { ...floorWith(light()), light: undefined };
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- The types rule it out, and a mistake of ours would do it.
     expect(() => draw(floor as unknown as Floor)).toThrow(TypeError);
-    expect(document.title).toBe("Cannot tell | OpsFloor");
+    expect(document.title).toBe("STALE | OpsFloor");
   });
 
   it("Leaves the title out of the card's line when it is said above it", () => {
@@ -210,7 +210,7 @@ describe("The light", () => {
       const shown = draw(floorWith(last), lost);
       expect(shown.dataset["light"]).toBe("unknown");
       expect(textOf(shown)).not.toMatch(/Nobody needs you|You are needed/u);
-      expect(document.title).toBe("Cannot tell | OpsFloor");
+      expect(document.title).toBe("STALE | OpsFloor");
       // Who called is still there, as the past.
       expect(shown.querySelectorAll("[data-call]")).toHaveLength(
         last.calls.length,

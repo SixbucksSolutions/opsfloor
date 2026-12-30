@@ -306,7 +306,7 @@ describe("What a screen reader hears", () => {
       "Nobody needs you. OpsFloor sees everything that it watches.",
       "An agent that is not known needs you: Choose the color. 1 call waits for you.",
       "An agent that is not known needs you: Oil the hinges. 1 call waits for you.",
-      "Cannot tell. Somebody may need you.",
+      "STALE. Somebody may need you.",
     ]);
   });
 

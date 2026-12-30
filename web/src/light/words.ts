@@ -14,7 +14,7 @@ import { needWords } from "../words.ts";
 export const headings: Readonly<Record<LightState, string>> = {
   on: "You are needed",
   calm: "Nobody needs you",
-  unknown: "Cannot tell",
+  unknown: "STALE",
 };
 
 /** How many call, for the big number and the tab. */

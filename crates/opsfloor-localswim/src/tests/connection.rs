@@ -36,7 +36,7 @@ async fn a_cold_start_with_another_port_and_token_is_followed() {
 }
 
 #[tokio::test]
-async fn a_localswim_that_is_gone_turns_the_light_gray() {
+async fn a_localswim_that_is_gone_makes_the_light_stale() {
     let info = Localswim::new().info();
     let mut floor = Floor::new();
     floor.add_source(info.clone(), Now::read());

@@ -78,7 +78,7 @@ use opsfloor_core::source::{Reporter, Running, Source, SourceInfo, SourceSite};
 use crate::{list::ListCommand, sessions::Sessions};
 
 /// How long a file may lack a status before its session is `unknown`. On Windows, a new session's status came about 0.02 s after its
-/// file. On Linux it came 0.57 s and 0.48 s after it (seen on 2026-12-29 and 2026-12-30 with 2.1.358). Each `unknown` turns the light gray, so
+/// file. On Linux it came 0.57 s and 0.48 s after it (seen on 2026-12-29 and 2026-12-30 with 2.1.358). Each `unknown` makes the light stale, so
 /// with less time than this it would flicker with every chat that starts. With more, an agent that nobody can tell about would look calm.
 pub const STATES_WITHIN: Duration = Duration::from_secs(1);
 
