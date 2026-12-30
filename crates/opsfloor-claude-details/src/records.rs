@@ -12,8 +12,8 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    io::{self, ErrorKind},
+    fs::{self, Metadata},
+    io::ErrorKind,
     mem,
     path::{Path, PathBuf},
 };
@@ -43,23 +43,29 @@ pub(crate) enum Look {
     News(News),
     /// Some file could not be read the last time.
     Again,
-    /// Time has passed. Nothing tells us that a program was killed, so this finds out.
+    /// Time has passed. This is an exemption from the rule that news is pushed: `opsfloor-claude-sessions` waits for the end of each
+    /// program and says so at once, and the floor drops its subagents then. So this only catches what is left.
     Tick,
 }
+
+/// When a file was last written, and its length.
+type Version = (Option<Timestamp>, u64);
 
 /// A subagent, by its two files.
 #[derive(Debug, Default)]
 struct Subagent {
     note: Note,
-    /// When its note was last written.
-    noted: Option<Timestamp>,
+    /// Which version of its note was read.
+    noted: Option<Version>,
     file: ChatFile,
 }
 
 impl Subagent {
     /// When either of its files was last written.
     fn written(&self) -> Option<Timestamp> {
-        self.noted.max(self.file.written)
+        self.noted
+            .and_then(|(written, _)| written)
+            .max(self.file.written)
     }
 
     /// Whether its files say that it can still run, under a program that has run since then.
@@ -224,14 +230,17 @@ impl Records {
         self.report()
     }
 
-    /// Forgets everything, so that all is read again and reported as a whole.
+    /// Forgets the chats and the watches, so that all is read again and reported as a whole. Something was missed, and that can be the
+    /// end of a watch as well.
     fn start_over(&mut self, paths: &mut BTreeSet<PathBuf>) {
-        self.programs.clear();
+        self.watches.forget_all();
+        self.unread.clear();
+        // First, while the chats are known: a session can have left commands to the next one in its program
+        self.list_programs();
         self.chats.clear();
         self.known_projects.clear();
-        self.unread.clear();
         self.reported = None;
-        paths.extend([self.sessions.clone(), self.projects.clone()]);
+        paths.insert(self.projects.clone());
     }
 
     /// The folders to watch now. A folder that is not there yet is watched for in the one above it.
@@ -419,7 +428,8 @@ impl Records {
                     self.known_projects.remove(folder);
                 }
                 // A chat goes to another project's folder when its session goes to another worktree
-                let before = self.programs.get(file);
+                let before = self.programs.get(file).cloned();
+                let before = before.as_ref();
                 if before.is_some_and(|before| before.folder != program.folder) {
                     self.moved.insert(program.session.clone());
                 }
@@ -450,7 +460,9 @@ impl Records {
     }
 
     /// The commands in the background that a session leaves to the next one in the same program.
-    fn left_running(&self, program: &Path, session: &str) -> BTreeSet<String> {
+    fn left_running(&mut self, program: &Path, session: &str) -> BTreeSet<String> {
+        // Its last lines may not have been noticed yet
+        self.read_chat(session);
         let Some(chat) = self.chats.get(session) else {
             return BTreeSet::new();
         };
@@ -544,8 +556,22 @@ impl Records {
             let id = name
                 .to_str()
                 .and_then(|name| name.strip_prefix("agent-")?.strip_suffix(".meta.json"));
-            if let Some(id) = id {
+            let Some(id) = id else {
+                continue;
+            };
+            // Windows notices a change of the folder with each new note in it, and a long chat has hundreds of them
+            let known = self
+                .chats
+                .get(session)
+                .and_then(|chat| chat.subagents.get(id));
+            let is_same = known.is_some_and(|known| {
+                known.noted.is_some()
+                    && entry.metadata().ok().map(|about| version(&about)) == known.noted
+            });
+            if !is_same {
                 self.read_note(session, id);
+            } else if known.is_some_and(|known| !known.note.finished) {
+                self.read_subagent(session, id);
             }
         }
     }
@@ -563,6 +589,8 @@ impl Records {
         let Some(chat) = self.chats.get_mut(session) else {
             return;
         };
+        // Before the text: when it changes in between, it is read once more
+        let noted = fs::metadata(&path).ok().map(|about| version(&about));
         match fs::read(&path) {
             Ok(text) => {
                 let Some(note) = Note::from_json(&text) else {
@@ -571,7 +599,7 @@ impl Records {
                 };
                 let subagent = chat.subagents.entry(id.to_owned()).or_default();
                 subagent.note = note;
-                subagent.noted = written(&path);
+                subagent.noted = noted;
                 self.read_subagent(session, id);
             }
             Err(why) if why.kind() == ErrorKind::NotFound => {
@@ -744,8 +772,13 @@ fn chat_file(home: &Path, session: &str) -> PathBuf {
 
 /// When a file was last written. `None` when it is not there.
 fn written(path: &Path) -> Option<Timestamp> {
-    let when: io::Result<_> = fs::metadata(path).and_then(|about| about.modified());
-    Timestamp::try_from(when.ok()?).ok()
+    version(&fs::metadata(path).ok()?).0
+}
+
+fn version(about: &Metadata) -> Version {
+    let when = about.modified().ok();
+    let when = when.and_then(|when| Timestamp::try_from(when).ok());
+    (when, about.len())
 }
 
 /// How Claude Code names the folder of a project: each character of the path but letters and digits is a `-`.

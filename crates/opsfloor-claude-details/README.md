@@ -17,14 +17,22 @@ projects only with `--show-texts`.
 
 - **A subagent works** when its note has no `finished`, nobody stopped it, no later notification tells of its end, and its files were written since the
   session came into its present program. The last one keeps the subagents of a killed session from coming back with it.
-- **A program runs** when the system has a process with its number and its start. Nothing tells us of a kill, so this is **polled** every 10 seconds, and
-  again right before a subagent is reported.
+- **A program runs** when the system has a process with its number and its start. This is asked right before a subagent is reported, and every 10 seconds.
+- **Every 10 seconds, it asks for four things that it is not told of.** All else is pushed:
+  - **Which programs still run.** `opsfloor-claude-sessions` waits for the end of each program and says so at once, and the floor drops the subagents with
+    their session. So this look only catches what is left, and is an exemption for that reason.
+  - **Which project each folder belongs to.** Somebody can make a repository of it.
+  - **Where a chat's file is,** while a session has none yet.
+  - **A file that could not be read.** It is tried again after 50 ms, and then after twice as long each time, up to these 10 seconds.
+- **When events were lost or a watch broke,** it lets go of all watches, takes them anew and reads everything again.
+- **A clock that is set back hides new subagents** until it is past the start of their program again, since their files then look older than it. One that
+  works already stays.
 - **A count of commands that is not sure is empty.** That is so while the session waits for permission, and while a call stands behind another open one of
   the same message: the two may run one after the other. A subagent's commands are in its own count, and not in its session's.
 - **What the session before left in the background counts for the next one** in the same program, after `/clear` or `/resume`. We know that only when we saw the
   change: when OpsFloor starts after it, such a command is missing from the count until it ends.
 - **While the system refuses to watch some folder, nothing is reported,** and no heartbeat either, so that the agents turn unknown. The source writes the reason
-  to the log once, asks again every 15 seconds, and then reports everything anew. Linux allows each user so many watchers
+  to the log once, asks again every 10 seconds, and then reports everything anew. Linux allows each user so many watchers
   (`fs.inotify.max_user_instances`, 128 on our development host) and so many watched folders (`fs.inotify.max_user_watches`), and another program can take
   them all. Tried on 2026-12-29, with a library that refused both to this program alone.
 - **On Windows there is one watch on the whole of `projects`,** and on Linux one for each folder that matters. A watched folder on Windows keeps the
@@ -60,9 +68,9 @@ Measured on 2026-12-29 on the development host, a Linux machine with arm64, with
 
 | | Processor time | Memory |
 |---|---|---|
-| 20 chats at rest, for 30 s | Under 10 ms | 71 MiB |
-| 20 chats that write 11 lines a second each, 1.4 MB a second in all, for 20 s | 60 ms | 73 MiB |
-| First read of 20 chats of 20 MB each | 0.23 s, once | 71 MiB |
+| 20 chats at rest, for 30 s | Under 10 ms | 74 MiB |
+| 20 chats that write 11 lines a second each, 1.4 MB a second in all, for 20 s | 70 ms | 72 MiB |
+| First read of 20 chats of 20 MB each | 0.23 s, once | 72 MiB |
 
 The memory is that of the whole example program, and it is the same with no chat at all: about 2 MiB for each of its threads, of which it starts
 one for each core of this machine.

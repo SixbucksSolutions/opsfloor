@@ -110,7 +110,8 @@ impl Watches {
             .map(|(folder, _)| folder.clone())
             .collect();
         for folder in over {
-            self.forget(&folder);
+            self.armed.remove(&folder);
+            self.let_go(&folder);
         }
         let mut trouble = None;
         if self.watcher.is_none() {
@@ -148,11 +149,27 @@ impl Watches {
         new
     }
 
-    /// A folder is gone, or has another name now. One that comes under the old name is another folder.
+    /// A folder is gone, or has another name now, and so has all below it. One that comes under the old name is another folder.
     pub(crate) fn forget(&mut self, folder: &Path) {
-        if self.armed.remove(folder).is_some()
-            && let Some(watcher) = &mut self.watcher
-        {
+        let over: Vec<PathBuf> = self
+            .armed
+            .extract_if(.., |armed, _| armed.starts_with(folder))
+            .map(|(armed, _)| armed)
+            .collect();
+        for armed in over {
+            self.let_go(&armed);
+        }
+    }
+
+    /// Any watch may have died unnoticed, so the next [`Self::set`] begins with none.
+    pub(crate) fn forget_all(&mut self) {
+        for armed in mem::take(&mut self.armed).into_keys() {
+            self.let_go(&armed);
+        }
+    }
+
+    fn let_go(&mut self, folder: &Path) {
+        if let Some(watcher) = &mut self.watcher {
             // It fails when the system has let go of the folder already, and that is what we want
             drop(watcher.unwatch(folder));
         }
@@ -183,5 +200,37 @@ fn in_plain_words(why: &notify::Error) -> String {
             },
         ),
         _ => "The system does not watch a folder, and gives no reason that we know".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use notify::event::{Flag, RemoveKind};
+
+    use super::*;
+
+    #[test]
+    fn lost_events_and_broken_watches_are_not_passed_over() {
+        let rescan = Event::new(EventKind::Other).set_flag(Flag::Rescan);
+        for event in [Ok(rescan), Err(notify::Error::generic("Broken"))] {
+            let inbox = Inbox::default();
+            inbox.put(event);
+            assert!(inbox.take().missed);
+            assert!(!inbox.take().missed);
+        }
+    }
+
+    #[test]
+    fn a_folder_that_is_gone_is_told_as_gone() {
+        for kind in [
+            EventKind::Remove(RemoveKind::Folder),
+            EventKind::Modify(ModifyKind::Name(RenameMode::From)),
+        ] {
+            let inbox = Inbox::default();
+            inbox.put(Ok(Event::new(kind).add_path("chat".into())));
+            let news = inbox.take();
+            assert_eq!(news.gone, BTreeSet::from(["chat".into()]));
+            assert_eq!(news.paths, news.gone);
+        }
     }
 }

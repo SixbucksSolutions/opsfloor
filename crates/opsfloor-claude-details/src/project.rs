@@ -15,6 +15,9 @@ pub fn of_folder(folder: &Path) -> Option<String> {
     if !folder.is_dir() {
         return None;
     }
+    // A link, a short name of Windows or another case would give another name. Windows gives the result a prefix, `\\\\?\\`, that does no
+    // harm here: only names are taken from it, and `join` knows it
+    let folder = fs::canonicalize(folder).unwrap_or_else(|_why| folder.to_owned());
     let main = folder.ancestors().find_map(main_folder)?;
     Some(main.file_name()?.to_string_lossy().into_owned())
 }
@@ -33,11 +36,12 @@ fn main_folder(top: &Path) -> Option<PathBuf> {
         return real.join("HEAD").exists().then(|| top.to_owned());
     };
     let common = fs::canonicalize(real.join(common.trim())).ok()?;
-    if common.file_name()? == ".git" {
+    let name = common.file_name()?.to_str()?;
+    if [".git", ".bare"].contains(&name) {
         common.parent().map(Path::to_owned)
     } else {
         // A bare repository has no main folder, so its own one gives the name: `project.git`
-        Some(common.with_extension(""))
+        Some(common.with_file_name(name.strip_suffix(".git").unwrap_or(name)))
     }
 }
 
@@ -93,15 +97,41 @@ mod tests {
 
     #[test]
     fn a_worktree_of_a_bare_repository_has_its_name() {
+        for (bare, name) in [
+            ("lighthouse.git", "lighthouse"),
+            ("light.house", "light.house"),
+            ("lighthouse/.bare", "lighthouse"),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let real = root.path().join(bare).join("worktrees/lamp");
+            write(&real.join("commondir"), "../..\n");
+            let worktree = root.path().join("lamp");
+            write(
+                &worktree.join(".git"),
+                &format!("gitdir: {}\n", real.display()),
+            );
+            assert_eq!(of_folder(&worktree).as_deref(), Some(name));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_repository_that_is_opened_through_a_link_keeps_its_name() {
         let root = tempfile::tempdir().unwrap();
-        let real = root.path().join("lighthouse.git/worktrees/lamp");
-        write(&real.join("commondir"), "../..\n");
-        let worktree = root.path().join("lamp");
-        write(
-            &worktree.join(".git"),
-            &format!("gitdir: {}\n", real.display()),
-        );
-        assert_eq!(of_folder(&worktree).as_deref(), Some("lighthouse"));
+        let top = root.path().join("lighthouse");
+        repository(&top);
+        let link = root.path().join("link");
+        std::os::unix::fs::symlink(&top, &link).unwrap();
+        assert_eq!(of_folder(&link).as_deref(), Some("lighthouse"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_repository_that_is_opened_in_another_case_keeps_its_name() {
+        let root = tempfile::tempdir().unwrap();
+        repository(&root.path().join("lighthouse"));
+        let folder = root.path().join("LightHouse");
+        assert_eq!(of_folder(&folder).as_deref(), Some("lighthouse"));
     }
 
     #[test]

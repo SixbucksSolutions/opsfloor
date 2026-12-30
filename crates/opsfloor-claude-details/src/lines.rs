@@ -156,9 +156,13 @@ impl Said {
             return;
         };
         // Claude Code writes some answers itself, such as one about an error. They name no real model.
-        if let Some(model) = text(message, "model").filter(|model| !model.starts_with('<')) {
+        if let Some(model) =
+            text(message, "model").filter(|model| !model.is_empty() && !model.starts_with('<'))
+        {
             self.model = Some(model.to_owned());
-            self.effort = text(line, "effort").map(str::to_owned);
+            self.effort = text(line, "effort")
+                .filter(|effort| !effort.is_empty())
+                .map(str::to_owned);
         }
         let id = text(message, "id");
         // The model answers again only when it has the result of each call, so the earlier ones are over

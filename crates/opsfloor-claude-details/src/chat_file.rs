@@ -2,7 +2,7 @@
 
 use std::{
     fs::File,
-    io::{self, BufRead as _, BufReader, Seek as _, SeekFrom},
+    io::{self, BufRead as _, BufReader, Read, Seek as _, SeekFrom},
     path::Path,
 };
 
@@ -58,7 +58,7 @@ impl ChatFile {
     }
 
     /// Reads to the end, and says whether every line could be understood.
-    fn read_lines(&mut self, file: File) -> io::Result<Result<(), Broken>> {
+    fn read_lines(&mut self, file: impl Read) -> io::Result<Result<(), Broken>> {
         let mut file = BufReader::with_capacity(PART, file);
         let mut all = Ok(());
         loop {
@@ -78,5 +78,70 @@ impl ChatFile {
             self.half.clear();
             self.half.shrink_to(LONG);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::*;
+
+    fn line(model: &str) -> String {
+        format!("{{\"type\":\"assistant\",\"message\":{{\"model\":\"{model}\"}}}}\n")
+    }
+
+    /// Fails when it comes to its end, as a disk can.
+    struct Failing<'text>(&'text [u8]);
+
+    impl Read for Failing<'_> {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            if self.0.is_empty() {
+                return Err(io::Error::other("Made by hand"));
+            }
+            self.0.read(into)
+        }
+    }
+
+    #[test]
+    fn after_a_failed_read_it_goes_on_at_the_same_place() {
+        let (first, second) = (line("one"), line("two"));
+        let (start, end) = second.split_at(20);
+        let mut chat = ChatFile::default();
+        // One line and the start of another are read well, and then the next part of it fails
+        assert_eq!(
+            chat.read_lines(format!("{first}{start}").as_bytes())
+                .unwrap(),
+            Ok(())
+        );
+        let (more, rest) = end.split_at(5);
+        chat.read_lines(Failing(more.as_bytes())).unwrap_err();
+        assert_eq!(chat.half, start.as_bytes());
+        assert_eq!(usize::try_from(chat.read).unwrap(), first.len() + 20);
+        assert_eq!(chat.said.model.as_deref(), Some("one"));
+        chat.read_lines(format!("{more}{rest}").as_bytes())
+            .unwrap()
+            .unwrap();
+        assert_eq!(chat.said.model.as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn a_file_that_a_longer_one_replaces_is_read_from_its_start() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("chat.jsonl");
+        fs::write(&path, line("one")).unwrap();
+        let mut chat = ChatFile::default();
+        chat.read(&path).unwrap();
+        let queue =
+            r#"{"type":"queue-operation","operation":"enqueue","timestamp":"2026-01-01T12:00:00Z",
+            "content":"<task-notification><task-id>b1</task-id><status>completed</status></task-notification>"}"#
+                .replace('\n', "");
+        fs::write(&path, format!("{queue}\n{}", line("two"))).unwrap();
+        chat.read(&path).unwrap();
+        let mut fresh = ChatFile::default();
+        fresh.read(&path).unwrap();
+        // Also what stands before the place where the old file ended
+        assert!(fresh.said.ended("b1").is_some());
+        assert_eq!(chat.said, fresh.said);
     }
 }

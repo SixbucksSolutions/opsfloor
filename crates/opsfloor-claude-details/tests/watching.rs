@@ -174,6 +174,33 @@ async fn records_that_are_not_there_yet_are_waited_for() {
         .await;
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_chat_folder_that_is_made_anew_is_watched_again() {
+    let root = tempfile::tempdir().unwrap();
+    status(root.path(), "chat", "Lamp");
+    write(root.path(), "projects/-work/chat.jsonl", "");
+    note(root.path(), "chat", "a1", "{}");
+    let mut watching = Watching::start(ClaudeDetails::new(root.path().to_owned(), laptop()));
+    watching.session_works("chat");
+    let [first, second, third] = ["a1", "a2", "a3"].map(|id| opsfloor_claude::subagent("chat", id));
+    watching
+        .until("The first", |now| now.agent(&first).is_some())
+        .await;
+    let folder = root.path().join("projects/-work/chat");
+    fs::rename(&folder, root.path().join("projects/-work/old")).unwrap();
+    note(root.path(), "chat", "a2", "{}");
+    watching
+        .until("The second", |now| now.agent(&second).is_some())
+        .await;
+    // Only a watch on the new folder can tell of this one
+    sleep(Duration::from_millis(200)).await;
+    note(root.path(), "chat", "a3", "{}");
+    let came = watching
+        .until("The third", |now| now.agent(&third).is_some())
+        .await;
+    assert!(came < PROMISED, "{came:?}");
+}
+
 /// The tree of a recording at one moment: who is there, and under whom.
 fn tree(floor: &Floor) -> BTreeSet<(String, Option<AgentId>, Option<AgentId>)> {
     let agents = floor.agents().into_iter();

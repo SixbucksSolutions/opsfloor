@@ -48,11 +48,12 @@ const SETTLE: Duration = Duration::from_millis(30);
 /// How soon to look again at a file that could not be read. It doubles each time, up to [`TICK`].
 const SOON: Duration = Duration::from_millis(50);
 
-/// How often to look which programs still run, and to say that this source is alive.
+/// How often to say that this source is alive, and to look for what it is not told of: which programs still run, which project a
+/// folder belongs to, a chat that has no file yet, and a file that could not be read.
 const TICK: Duration = Duration::from_secs(10);
 
 /// How soon to ask again when the system refuses to watch. Another program can hold all that it allows a user.
-const ASK_AGAIN: Duration = Duration::from_secs(15);
+const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 const _: () = assert!(TICK.as_secs() < HEARTBEAT_EVERY.as_secs());
 

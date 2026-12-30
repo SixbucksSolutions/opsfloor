@@ -2,7 +2,7 @@
 
 use std::{
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicUsize, Ordering},
     },
     time::{Duration, SystemTime},
@@ -978,4 +978,258 @@ fn it_lets_go_of_old_folders_before_it_takes_new_ones() {
         assert!(!watches.is_blind());
     }
     assert_eq!(asked.load(Ordering::Relaxed), 1);
+}
+
+/// What a stand-in was asked to watch and to let go, in this order.
+type Asked = Arc<Mutex<Vec<(bool, PathBuf)>>>;
+
+struct Noting(Asked);
+
+impl Watcher for Noting {
+    fn new<F>(_: F, _: notify::Config) -> notify::Result<Self>
+    where
+        F: notify::EventHandler,
+    {
+        Err(notify::Error::generic("Made by hand only"))
+    }
+
+    fn watch(&mut self, folder: &Path, _: RecursiveMode) -> notify::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((true, folder.to_owned()));
+        Ok(())
+    }
+
+    fn unwatch(&mut self, folder: &Path) -> notify::Result<()> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((false, folder.to_owned()));
+        Ok(())
+    }
+
+    fn kind() -> WatcherKind {
+        WatcherKind::NullWatcher
+    }
+}
+
+impl Desk {
+    /// From now on, what is asked of the system is noted.
+    fn note_watches(&mut self) -> Asked {
+        let asked = Asked::default();
+        let notes = Arc::clone(&asked);
+        self.records.watches =
+            Watches::by(Box::new(move || Ok(Box::new(Noting(Arc::clone(&notes))))));
+        self.look(Look::Tick);
+        asked
+    }
+}
+
+#[test]
+fn after_lost_events_every_folder_is_watched_anew() {
+    let mut desk = Desk::with_session();
+    desk.note("chat", "a1", &json!({}));
+    let asked = desk.note_watches();
+    let all: Vec<PathBuf> = desk.records.folders().into_keys().collect();
+    asked.lock().unwrap().clear();
+    let missed = News {
+        missed: true,
+        ..News::default()
+    };
+    desk.look(Look::News(missed));
+    // Any of the watches may have died with the lost events
+    let let_go = all.iter().map(|folder| (false, folder.clone()));
+    let taken = all.iter().map(|folder| (true, folder.clone()));
+    assert_eq!(
+        *asked.lock().unwrap(),
+        let_go.chain(taken).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn a_folder_that_is_gone_takes_the_watches_below_it_along() {
+    let root = tempfile::tempdir().unwrap();
+    let below = root.path().join("chat/subagents");
+    let beside = root.path().join("chat-2");
+    fs::create_dir_all(&below).unwrap();
+    fs::create_dir_all(&beside).unwrap();
+    let asked = Asked::default();
+    let notes = Arc::clone(&asked);
+    let mut watches = Watches::by(Box::new(move || Ok(Box::new(Noting(Arc::clone(&notes))))));
+    let wanted = BTreeMap::from(
+        [&below, &beside].map(|folder| (folder.clone(), RecursiveMode::NonRecursive)),
+    );
+    watches.set(&wanted);
+    watches.forget(&root.path().join("chat"));
+    assert_eq!(watches.set(&wanted), BTreeSet::from([below]));
+}
+
+#[test]
+fn a_command_in_the_background_is_not_lost_with_the_events() {
+    let started = moment(-60);
+    let mut desk = Desk::new();
+    desk.open(7, "chat", "busy", started);
+    desk.say("chat", &json!({"type": "mode"}));
+    // Nobody hears of all this: the command, and then `/clear`
+    let lines = [
+        json!({"type": "assistant", "timestamp": moment(0), "message": {"id": "m1", "model": "claude-opus-5-6", "content": [
+            {"type": "tool_use", "id": "t1", "name": "Bash", "input": on_background()}]}}),
+        json!({"type": "user", "timestamp": moment(0), "toolUseResult": {"backgroundTaskId": "b1"}, "message": {
+            "content": [{"type": "tool_result", "tool_use_id": "t1", "content": SECRET}]}}),
+    ];
+    let home = desk.root.path().join(HOME);
+    fs::write(
+        home.join("chat.jsonl"),
+        lines.map(|line| format!("{line}\n")).concat(),
+    )
+    .unwrap();
+    fs::write(home.join("next.jsonl"), "{}\n").unwrap();
+    let status = json!({"pid": 7, "sessionId": "next", "status": "idle", "startedAt": started.as_millisecond()});
+    fs::write(desk.root.path().join("sessions/7.json"), status.to_string()).unwrap();
+    desk.look(Look::News(News {
+        missed: true,
+        ..News::default()
+    }));
+    assert_eq!(desk.agents(), ["next"]);
+    assert_eq!(desk.commands("next"), Some(1));
+}
+
+#[test]
+fn a_session_in_two_programs_is_there_until_both_are_gone() {
+    // The files are read in the order of their names, and the older program can be either
+    for (older, newer) in [(7, 8), (8, 7)] {
+        let mut desk = Desk::new();
+        desk.open(older, "chat", "busy", moment(-60));
+        desk.say("chat", &json!({"type": "mode"}));
+        desk.note("chat", "a1", &json!({}));
+        desk.call("chat", "m1", "t1", "Bash", &plain());
+        // The newer one is idle, and has another title
+        desk.alive.lock().unwrap().insert(newer);
+        desk.write(
+            &format!("sessions/{newer}.json"),
+            &json!({"pid": newer, "sessionId": "chat", "cwd": "/work/buoy", "name": "Buoy", "status": "idle",
+                "startedAt": moment(5).as_millisecond()})
+            .to_string(),
+        );
+        // It gives the title and the folder. What the older one runs still counts
+        assert_eq!(desk.tree()[0], "chat: Buoy, buoy, claude-opus-5-6, high, 1");
+        assert_eq!(desk.agents(), ["chat", "chat/a1"]);
+        desk.alive.lock().unwrap().remove(&older);
+        desk.look(Look::Tick);
+        // The subagent was the older one's, and so was the command
+        assert_eq!(desk.tree(), ["chat: Buoy, buoy, claude-opus-5-6, high, 0"]);
+        desk.alive.lock().unwrap().clear();
+        desk.look(Look::Tick);
+        assert!(desk.agents().is_empty());
+    }
+}
+
+#[test]
+fn a_chat_is_found_in_its_new_folder_by_its_status_alone() {
+    let mut desk = Desk::with_session();
+    desk.call("chat", "m1", "t1", "Read", &json!({}));
+    let moved = "projects/-work-lamp-wick";
+    let root = desk.root.path().to_owned();
+    fs::create_dir_all(root.join(moved).join("chat/subagents")).unwrap();
+    fs::rename(
+        root.join(HOME).join("chat.jsonl"),
+        root.join(moved).join("chat.jsonl"),
+    )
+    .unwrap();
+    fs::write(
+        root.join(moved).join("chat/subagents/agent-a1.meta.json"),
+        "{}",
+    )
+    .unwrap();
+    let status = json!({"pid": 7, "sessionId": "chat", "cwd": "/work/lamp/wick", "name": "Lamp", "status": "busy",
+        "startedAt": moment(-60).as_millisecond()});
+    desk.write("sessions/7.json", &status.to_string());
+    assert_eq!(desk.agents(), ["chat", "chat/a1"]);
+    assert_eq!(
+        desk.records.chats["chat"].home.as_ref(),
+        Some(&root.join(moved))
+    );
+    if !cfg!(windows) {
+        assert!(desk.records.folders().contains_key(&root.join(moved)));
+    }
+}
+
+#[test]
+fn what_was_written_just_before_clear_belongs_to_the_new_session() {
+    for (milliseconds, agents) in [
+        (600, ["next", "next/a1"].as_slice()),
+        (3000, ["next"].as_slice()),
+    ] {
+        let started = moment(-60);
+        let mut desk = Desk::new();
+        desk.open(7, "chat", "busy", started);
+        desk.say("next", &json!({"type": "mode"}));
+        desk.note("next", "a1", &json!({}));
+        let note = format!("{HOME}/next/subagents/agent-a1.meta.json");
+        let note = desk.root.path().join(note);
+        let file = fs::File::options().write(true).open(note).unwrap();
+        file.set_modified(SystemTime::now() - Duration::from_millis(milliseconds))
+            .unwrap();
+        desk.open(7, "next", "idle", started);
+        assert_eq!(desk.agents(), agents);
+    }
+}
+
+#[test]
+fn a_subagent_that_runs_on_after_clear_keeps_its_commands() {
+    let started = moment(-60);
+    let mut desk = Desk::new();
+    desk.open(7, "chat", "busy", started);
+    desk.say("next", &json!({"type": "mode"}));
+    desk.note("next", "a1", &json!({}));
+    // Called 30 seconds before `/clear`
+    desk.say(
+        "next/subagents/agent-a1",
+        &json!({"type": "assistant", "timestamp": moment(-30), "message": {"id": "m1", "model": "claude-haiku-5-5",
+            "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": plain()}]}}),
+    );
+    desk.open(7, "next", "idle", started);
+    assert_eq!(desk.commands("next/a1"), Some(1));
+}
+
+#[test]
+fn a_project_is_looked_up_again_from_time_to_time() {
+    let mut desk = Desk::with_session();
+    let name = Arc::new(Mutex::new("before"));
+    let now = Arc::clone(&name);
+    desk.records.project_of = Arc::new(move |_folder| Some((*now.lock().unwrap()).to_owned()));
+    desk.look(Look::Tick);
+    assert_eq!(desk.tree(), ["chat: Lamp, before, -, -, 0"]);
+    // Somebody makes a repository of the folder, and nothing tells us
+    *name.lock().unwrap() = "after";
+    desk.look(Look::Tick);
+    assert_eq!(desk.tree(), ["chat: Lamp, after, -, -, 0"]);
+}
+
+#[test]
+fn a_note_that_did_not_change_is_not_read_again() {
+    let mut desk = Desk::with_session();
+    desk.note("chat", "a1", &json!({"description": "One"}));
+    let folder = format!("{HOME}/chat/subagents");
+    let path = desk.root.path().join(&folder).join("agent-a1.meta.json");
+    let when = fs::metadata(&path).unwrap().modified().unwrap();
+    // As long as before, and with the same time. Nothing real does that, so it shows whether the file is read
+    fs::write(&path, json!({"description": "Two"}).to_string()).unwrap();
+    let file = fs::File::options().write(true).open(&path).unwrap();
+    file.set_modified(when).unwrap();
+    assert_eq!(desk.notice(&[&folder]), []);
+    file.set_modified(when + Duration::from_secs(1)).unwrap();
+    desk.notice(&[&folder]);
+    assert!(desk.tree()[1].contains("Two"));
+}
+
+#[test]
+fn an_empty_model_is_no_model() {
+    let mut desk = Desk::with_session();
+    desk.say(
+        "chat",
+        &json!({"type": "assistant", "message": {"model": "", "content": []}}),
+    );
+    assert_eq!(desk.tree(), ["chat: Lamp, lamp, -, -, 0"]);
 }
