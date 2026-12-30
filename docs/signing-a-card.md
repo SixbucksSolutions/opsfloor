@@ -51,8 +51,10 @@ It was told not to move the card, since that lane calls Terry for real. So the m
 | **Opus 5.6/high, which gave the card to a subagent** | Right | Right |
 | **Opus 5.6/high, without the variable** | No signature, as it should be | Right, with no signature |
 
-**What to do when the agent is not allowed to read the variable was added after these runs, and is not tried.** On 2026-12-30, a `claude -p` with Opus 5.6 that was allowed
+**What to do when the agent is not allowed to read the variable was added after these runs.** On 2026-12-30, a `claude -p` with Opus 5.6 that was allowed
 nothing but `localswim` could not read it, and then posted neither the start nor the call: the rule spoke only of an empty one. So nobody would have been called (`#0061`).
+With the new line, tried on the same day on the host: six runs of `claude -p` that were allowed nothing but a stand-in for localswim, with Opus 5.6/high, Sonnet 5.6/medium and Haiku 5.5/low, each
+with the variable set and not set. All six posted the call, and none signed or made up a link. Haiku left out the comment of the start once.
 
 An earlier wording did not ask for a comment of its own or for a capital. With it, Haiku made one comment of the start and the call, and most calls began with a small letter.
 

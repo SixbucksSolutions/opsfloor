@@ -55,6 +55,7 @@ agent that started it.
 - The app gives each session a link, `claude://claude.ai/epitaxy/` and its ID, also for sessions on AWS hosts. **Tried on 2026-12-30** for a chat on the laptop: Terry pasted it into Chrome's
   address bar on Windows, and the app jumped from another chat to that one. For a chat on an AWS host it is not settled: that chat was in front already, so
   nothing could be seen. Chrome asked first whether it may start the application. A click on a page is not tried.
+- A `claude -p` that was allowed no command but `localswim` was refused a command with `$CLAUDE_CODE_HOST_SESSION_ID` in it, tried on 2026-12-30 on the host. So an agent can be unable to read its own ID.
 - `claude --desktop --resume` and an ID does the same, and needs Claude Code 2.1.285 (read).
 
 **Joining a chat, read:** the [Agent SDK](https://code.claude.com/docs/en/agent-sdk/sessions) lists the sessions on a machine, reads
@@ -235,6 +236,13 @@ small, and its README says that parts of its Windows support are untested. Read,
   it meets. **PSScriptAnalyzer 1.25.0** formatted a PowerShell function.
 - **Not tried:** the linters and language servers on Windows, any of it inside a Claude Code session, and rust-analyzer.
 
+## Chrome, and a tab that nobody looks at
+
+- **Chrome runs the timers of a hidden page about once a minute,** and those of a worker go on. Tried on 2026-12-30 with Chromium 161 on Linux, with six tabs that were hidden for 6 minutes.
+  With its clock in a worker, OpsFloor's page noticed silence after 46 seconds there and in Google Chrome 159 on Windows.
+- **Chrome can put a tab to sleep to save memory, and the tab then shows what it showed last.** Tried by hand in Chromium. When Chrome does it by itself was not tried.
+- **The exception is under Settings, Performance, "Always keep these sites active",** seen on 2026-12-30 in both.
+
 ## Terry's own tools
 
 - **localswim** forbids other pages to embed it. Every agentspace host already has its command.
@@ -245,6 +253,7 @@ small, and its README says that parts of its Windows support are untested. Read,
 - **localswim's address and token on the laptop, read in its `docs/windows-operations.md` by the keeper on 2026-12-30:** `service.json` in
   `%LOCALAPPDATA%\localswim-v2` names a folder with the credentials, which only Terry's Windows user can decrypt. Each cold start makes new ones. There is
   no token that only reads.
+- **OpsFloor's board lets the agents' user create a card in Backlog, Ready For Work, Blocked and Needs Terry, and not in In Progress,** tried on 2026-12-30. So a card is made in Ready For Work and then moved.
 - **A card in localswim has no address of its own, as far as we found on 2026-12-30.** `/board/` and an ID opens its board.
 - **How localswim's API answers, tried on 2026-12-30 by reading, while `#0059` was built:**
   - Each change of a board gives it a new revision, and each revision has at least one entry in the board's activity. There was no gap in more than 30,000 revisions.

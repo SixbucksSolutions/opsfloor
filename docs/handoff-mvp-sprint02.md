@@ -130,9 +130,11 @@ When `#0061` is merged and `#0031` is in Needs Terry:
 
 - **Sprint 01 is done and passed.** `npm start` shows every Claude agent on the laptop that has a running program, live, with subagents under their session. How the parts fit is in
   [contract.md](contract.md).
-- **T01 and T02 of sprint 02 are built, reviewed and merged,** on 2026-12-30, as pull requests 13 to 22. Their nine cards are in Ready For Review. What each turn took is on `#0030`.
-- **T03 is `#0061` alone:** it joins the parts and walks the demo. Its card has what T02 left for it.
-- **The app starts a session only in a turn that Terry's own message began.** So the dev leads of T01 were sessions, and those of T02 were subagents of the architect in their own worktrees.
+- **T01 and T02 of sprint 02 are built, reviewed and merged,** on 2026-12-30, as pull requests 13 to 22. What each turn took is on `#0030`.
+- **T03 is merged too:** `#0061`, as pull request 23. It joins the parts and walked the demo. All ten stories are in Ready For Review.
+- **The demo `#0031` is next, and it waits for Terry.** What he has to do first, and the commands for steps 6 and 7, are in the card's comments. What was walked, and what only Terry can see, is on `#0061`.
+- **Findings for later are on `#0053`.**
+- **The app starts a session only in a turn that Terry's own message began.** So the dev leads of T01 were sessions, and those of T02 and T03 were subagents of the architect in their own worktrees.
 - **Leftovers of sprint 01:** three worktrees under `.claude/worktrees`, and local branches. All that matters of them is merged. They are in nobody's way.
 
 ## How you work with the board
