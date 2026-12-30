@@ -1,17 +1,45 @@
-//! Reads the file of one thread. `#0085` fills [`open`], and `#0007` uses it through [`Open`].
+//! Reads the file of one thread: [`open`], which `#0007` uses through [`Open`].
+//!
+//! | Part | Does |
+//! |---|---|
+//! | `lines` | Takes the file apart into lines, without holding more than one of them |
+//! | `line` | Says which fields of a line matter, and drops everything else |
+//! | `said` | Knows what each line means, and keeps what all of them say together |
+//! | `calls` | Says whether a prompt was answered |
+//! | `kinds` | Knows which kinds of lines there are, so that the log can say when there is a new one |
 
-use std::{io, path::Path};
+mod calls;
+mod kinds;
+mod line;
+mod lines;
+mod said;
+
+use std::{
+    fs::File,
+    io::{self, BufReader, Read, Seek as _, SeekFrom},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 use jiff::Timestamp;
+use opsfloor_core::project;
+use ruzstd::decoding::StreamingDecoder;
 
+use self::{
+    lines::{Lines, Place},
+    said::{NoThread, Said},
+};
 use crate::thread::Thread;
+
+/// What Codex puts behind the name of a thread's file when it has compressed it.
+const PACKED: &str = "zst";
 
 /// A prompt for permission, as OpsFloor's hook noted it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Prompt {
-    /// The turn in which Codex asked. `None` when the note does not say it.
+    /// The turn that Codex named when it asked, `None` when the note does not say it. A script in the background can ask in a later one than that.
     pub turn_id: Option<String>,
-    /// When the hook ran. That is right before Codex asks.
+    /// Since when a person is asked, by [`asks_a_person_since`](crate::thread::asks_a_person_since): when the hook ran, or when a review failed.
     pub asked_at: Timestamp,
 }
 
@@ -39,8 +67,11 @@ pub trait Reader: Send {
     ///
     /// It knows the lines alone. That a thread was opened again is not among them: ask [`Thread::can_wait_for`] first.
     ///
-    /// While nothing says so, it is `false`. An allowed command may be on file only when it has ended, so a prompt can look open for longer
-    /// than it was. It says nothing about who answers: [`Thread::reviewed`] does, for the reviewer's thread. It MUST NOT say `true` because another command has ended that ran beside the one that Codex asks for.
+    /// While nothing says so, it is `false`. An answer shows with the output of the call in which Codex asked, which can come some time after it, and
+    /// for two prompts side by side only when both are answered. So a prompt can look open for longer than it was, and MUST NOT look answered
+    /// while it waits: the output of another call that ran beside it, or the end of another command, does not end it. It says nothing about who
+    /// answers: [`asks_a_person_since`](crate::thread::asks_a_person_since) does, and MUST be asked first, since it gives the moment that belongs into
+    /// the prompt.
     fn is_over(&self, prompt: &Prompt) -> bool;
 }
 
@@ -48,24 +79,198 @@ pub trait Reader: Send {
 pub type Open = Box<dyn Fn(&Path) -> Box<dyn Reader> + Send + Sync>;
 
 /// A reader of the thread in this file. It reads nothing before it is asked, so a file that is gone shows at the first [`Reader::read`].
+///
+/// The name is that of the thread's file, `.jsonl`, or that of its compressed form with `.zst` behind it. The reader finds either one, also when Codex
+/// puts one in the place of the other.
 #[must_use]
 pub fn open(file: &Path) -> Box<dyn Reader> {
-    // `#0085` puts its own reader here.
-    let _ = file;
-    Box::new(NotYet)
+    let plain = if file.extension().is_some_and(|end| end == PACKED) {
+        file.with_extension("")
+    } else {
+        file.to_owned()
+    };
+    let mut packed = plain.clone().into_os_string();
+    packed.push(".");
+    packed.push(PACKED);
+    Box::new(ThreadFile {
+        plain,
+        packed: packed.into(),
+        place: Place::default(),
+        said: Said::default(),
+        packed_until: None,
+        project_of: None,
+        told: Told::default(),
+    })
 }
 
-/// Stands here until `#0085`. It says that it cannot read, so that nobody takes its silence for a calm thread.
-struct NotYet;
+/// How a compressed file looked when it was read to its end: its length, and when it was written.
+type Look = (u64, Option<SystemTime>);
 
-impl Reader for NotYet {
+/// The file of a thread, and what it said so far.
+struct ThreadFile {
+    plain: PathBuf,
+    packed: PathBuf,
+    /// How far it was read, counted in the bytes of the plain file.
+    place: Place,
+    said: Said,
+    /// The compressed file has nothing new for as long as it looks like this.
+    packed_until: Option<Look>,
+    /// The folder whose project is known.
+    project_of: Option<String>,
+    told: Told,
+}
+
+/// What the log has already.
+#[derive(Clone, Copy, Default)]
+struct Told {
+    unknown: bool,
+    broken: bool,
+}
+
+impl Reader for ThreadFile {
     fn read(&mut self) -> Result<Option<Thread>, Unreadable> {
-        Err(Unreadable(io::ErrorKind::Unsupported))
+        self.read_file().map_err(|why| Unreadable(why.kind()))?;
+        let known = &mut self.project_of;
+        Ok(self.said.thread_mut().map(|thread| {
+            if thread.project.is_none() || *known != thread.folder {
+                thread.project = thread
+                    .folder
+                    .as_deref()
+                    .and_then(|folder| project::of_folder(Path::new(folder)));
+                known.clone_from(&thread.folder);
+            }
+            thread.clone()
+        }))
     }
 
-    fn is_over(&self, _prompt: &Prompt) -> bool {
-        false
+    fn is_over(&self, prompt: &Prompt) -> bool {
+        self.said.is_over(prompt)
     }
+}
+
+impl ThreadFile {
+    fn read_file(&mut self) -> io::Result<()> {
+        // Codex can put one form in the place of the other between two looks. The plain one counts when both are there, as for Codex.
+        for _ in 0..3 {
+            match File::open(&self.plain) {
+                Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+                file => return self.read_plain(file?),
+            }
+            match File::open(&self.packed) {
+                Err(why) if why.kind() == io::ErrorKind::NotFound => {}
+                file => return self.read_packed(&file?),
+            }
+        }
+        Err(io::ErrorKind::NotFound.into())
+    }
+
+    fn read_plain(&mut self, mut file: File) -> io::Result<()> {
+        self.packed_until = None;
+        let mark = self.mark_at();
+        // A file that got shorter has nothing at that place
+        file.seek(SeekFrom::Start(mark))?;
+        if !self.goes_on(&mut file)? {
+            self.forget();
+            file.rewind()?;
+        }
+        self.read_lines(file)
+    }
+
+    fn read_packed(&mut self, mut file: &File) -> io::Result<()> {
+        let about = file.metadata()?;
+        let look = (about.len(), about.modified().ok());
+        if self.packed_until == Some(look) {
+            return Ok(());
+        }
+        self.packed_until = None;
+        let mut plain = unpack(file)?;
+        io::copy(&mut plain.by_ref().take(self.mark_at()), &mut io::sink())?;
+        if !self.goes_on(&mut plain)? {
+            self.forget();
+            file.rewind()?;
+            plain = unpack(file)?;
+        }
+        self.read_lines(plain)?;
+        self.packed_until = Some(look);
+        Ok(())
+    }
+
+    /// Where the bytes begin that say whether this is still the file that was read.
+    fn mark_at(&self) -> u64 {
+        let mark = u64::try_from(self.place.mark.len()).unwrap_or(u64::MAX);
+        self.place.bytes.saturating_sub(mark)
+    }
+
+    /// Whether the file goes on from where it was read to. It does not when it got shorter, or when another one took its place.
+    fn goes_on(&self, from_mark: &mut impl Read) -> io::Result<bool> {
+        let mut mark = vec![0; self.place.mark.len()];
+        match from_mark.read_exact(&mut mark) {
+            Ok(()) => Ok(mark == self.place.mark),
+            Err(why) if why.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Begins anew.
+    fn forget(&mut self) {
+        self.place = Place::default();
+        self.said = Said::default();
+    }
+
+    fn read_lines(&mut self, file: impl Read) -> io::Result<()> {
+        let mut lines = Lines::new(file, std::mem::take(&mut self.place));
+        loop {
+            let line = match lines.next() {
+                Ok(Some(Ok(Some(line)))) => Some(line),
+                Ok(Some(Err(_broken))) => None,
+                Ok(Some(Ok(None))) => continue,
+                end => {
+                    self.place = lines.place().clone();
+                    return end.map(|_| ());
+                }
+            };
+            if self.take(line).is_err() {
+                self.forget();
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+        }
+    }
+
+    /// Takes in one line, or passes over one that is no JSON.
+    fn take(&mut self, line: Option<line::Line>) -> Result<(), NoThread> {
+        let number = self.said.next_line();
+        let id = self.said.thread().map(|thread| thread.id.as_str());
+        let Some(line) = line else {
+            if let Some(id) = id
+                && !std::mem::replace(&mut self.told.broken, true)
+            {
+                tracing::warn!(
+                    thread = id,
+                    line = number,
+                    "A line of a Codex thread cannot be understood. It is passed over, and so is every later one like it"
+                );
+            }
+            return self.said.skip();
+        };
+        if let Some(id) = id
+            && !self.said.is_copied(&line)
+            && !kinds::is_known(&line)
+            && !std::mem::replace(&mut self.told.unknown, true)
+        {
+            tracing::warn!(
+                thread = id,
+                line = number,
+                "A line of a Codex thread is of a kind that OpsFloor does not know. It is passed over, and so is every later one like it"
+            );
+        }
+        self.said.take(line)
+    }
+}
+
+/// What a compressed file holds.
+fn unpack(file: &File) -> io::Result<impl Read> {
+    // Its error can name what is in the file, so only its kind goes on
+    StreamingDecoder::new(BufReader::new(file)).map_err(|_why| io::ErrorKind::InvalidData.into())
 }
 
 #[cfg(test)]
@@ -153,12 +358,5 @@ mod tests {
             Some("codex://threads/lead")
         );
         assert_eq!(light.prompts_unseen, [AgentId::of(&agent("lead"))]);
-    }
-
-    #[test]
-    fn until_it_is_filled_it_says_that_it_cannot_read() {
-        let open: Open = Box::new(open);
-        let mut reader = open(Path::new("made-up.jsonl"));
-        assert_eq!(reader.read(), Err(Unreadable(io::ErrorKind::Unsupported)));
     }
 }
