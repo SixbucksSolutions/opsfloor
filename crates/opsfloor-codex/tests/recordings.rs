@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use opsfloor_codex::{
     opening::Opening,
     read::{self, Prompt, Reader},
-    thread::{Sort, Thread},
+    thread::{Sort, Thread, asks_a_person_since},
 };
 use opsfloor_core::{
     agent::WaitingFor,
@@ -145,14 +145,12 @@ impl Replay {
             .iter()
             .filter(|(of, _)| of == id)
             .map(|(_, prompt)| {
-                let reviewed = self
-                    .threads
-                    .values()
-                    .filter_map(|other| other.now.as_ref())
-                    .any(|other| other.reviewed(id, prompt.asked_at));
-                thread.can_wait_for(prompt.asked_at)
-                    && !self.threads[id].reader.is_over(prompt)
-                    && !reviewed
+                let threads = self.threads.values().filter_map(|one| one.now.as_ref());
+                asks_a_person_since(id, prompt.asked_at, threads).is_some_and(|asked_at| {
+                    let turn_id = prompt.turn_id.clone();
+                    let prompt = Prompt { turn_id, asked_at };
+                    thread.can_wait_for(asked_at) && !self.threads[id].reader.is_over(&prompt)
+                })
             });
         let mut needs = false;
         while let (Some(with_turn), Some(without)) = (open.next(), open.next()) {

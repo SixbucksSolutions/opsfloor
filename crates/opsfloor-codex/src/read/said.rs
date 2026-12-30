@@ -105,8 +105,8 @@ impl Said {
             }
             (Some("event_msg"), Some("task_complete" | "turn_complete")) => {
                 if let Some(id) = said.turn_id {
-                    if said.error.0 {
-                        thread.fail_turn(&id, at);
+                    if let Some(failure) = said.error.0 {
+                        thread.fail_turn(&id, at, failure);
                     } else {
                         thread.end_turn(&id, at);
                     }
@@ -141,28 +141,24 @@ impl Said {
         let Some(thread) = &self.thread else {
             return false;
         };
-        let open = thread.open_turn();
-        let turn = match &prompt.turn_id {
-            Some(id) => thread.turns.iter().rfind(|turn| turn.id == *id),
-            // The last one that had begun by then
-            None => thread
-                .turns
-                .iter()
-                .rfind(|turn| turn.began_at <= prompt.asked_at),
-        };
-        match (turn, open) {
-            (Some(turn), Some(open)) if turn.id == open.id => {
-                self.calls.show_an_answer(prompt.asked_at)
-            }
-            (Some(turn), _) => turn.ended_at.is_some_and(|ended_at| {
-                // Without its ID, a note from after the end is one of a turn that is not on file yet
-                prompt.turn_id.is_some() || ended_at >= prompt.asked_at
-            }),
-            // Its turn is not on file yet, or was so long ago that the thread does not hold it anymore
-            (None, _) => thread
-                .turns
-                .last()
-                .is_some_and(|last| prompt.asked_at < last.began_at),
+        let turns = &thread.turns;
+        // The turn that it names has to have run at that moment. A script goes on when its turn is over, and asks in a later one under the name of
+        // the first.
+        let named = turns.iter().rfind(|turn| {
+            Some(&turn.id) == prompt.turn_id.as_ref()
+                && turn
+                    .ended_at
+                    .is_none_or(|ended_at| ended_at >= prompt.asked_at)
+        });
+        let by_time = || turns.iter().rfind(|turn| turn.began_at <= prompt.asked_at);
+        match named.or_else(by_time) {
+            // One that ended before the note was written is not its turn. That one is not on file yet.
+            Some(turn) => turn.ended_at.map_or_else(
+                || self.calls.show_an_answer(prompt.asked_at),
+                |ended_at| ended_at >= prompt.asked_at,
+            ),
+            // It was so long ago that the thread does not hold its turn anymore, or there is none yet
+            None => !turns.is_empty(),
         }
     }
 

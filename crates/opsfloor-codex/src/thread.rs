@@ -12,7 +12,7 @@ use crate::{agent, link};
 pub const LAST_TURNS: usize = 16;
 
 /// How long after the hook's note a turn of the reviewer can begin and still be about that prompt. It came 0.01 to 0.02 seconds after the note
-/// (`#0084`, tried on 2026-12-30). Whoever asks [`Thread::reviewed`] MUST wait this long after the note before a `false` counts.
+/// (`#0084`, tried on 2026-12-30). Whoever asks [`asks_a_person_since`] MUST wait this long after the note before a person counts as asked.
 pub const REVIEW_BEGINS_WITHIN: SignedDuration = SignedDuration::from_secs(1);
 
 /// How long after a turn's first line the hook's note can come. In five turns of a chat it came 0.01 to 0.16 seconds after it, and 2.36 seconds
@@ -55,8 +55,18 @@ pub struct Turn {
     pub ended_at: Option<Timestamp>,
     /// Whether a person's message started it. The answer of a subagent starts one too, and `UserPromptSubmit` does not run then.
     pub started_by_a_person: bool,
-    /// Whether it ended with an error. A turn of the reviewer that failed has answered nothing, and Codex then asks a person.
-    pub failed: bool,
+    /// How it failed, when it ended with an error. A turn of the reviewer that failed has answered nothing.
+    pub failed: Option<Failure>,
+}
+
+/// What Codex does after a turn of its reviewer that ended with an error.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Failure {
+    /// It reviews once more, up to three times in all, and asks nobody: the server was overloaded, or the connection was lost.
+    TriedAgain,
+    /// It is over with that. When the prompt was too large for the reviewer, a person is asked now. After other errors Codex refuses by itself, and
+    /// they are not told apart here: one call too many is better than a prompt that nobody sees.
+    ForGood,
 }
 
 /// A question to a person that has no answer yet. That is a fixed kind of line, and no reading of the chat (docs/adr/0004).
@@ -92,7 +102,7 @@ pub struct Thread {
     pub speed: Option<Speed>,
     /// Whether Codex answers its prompts by itself, as under `codex exec`. Then it never waits for permission, and nobody can miss a prompt.
     ///
-    /// Who answers otherwise is not in here: `approvals_reviewer` in the file can be wrong. [`Thread::reviewed`] tells it.
+    /// Who answers otherwise is not in here: `approvals_reviewer` in the file can be wrong. [`asks_a_person_since`] tells it.
     pub answers_itself: bool,
     /// Its last turns, the oldest first. [`Thread::begin_turn`] and [`Thread::end_turn`] MUST be what fills it, since they know which ones to keep:
     ///
@@ -132,7 +142,7 @@ impl Thread {
             began_at,
             ended_at: None,
             started_by_a_person,
-            failed: false,
+            failed: None,
         });
         if matches!(self.sort, Sort::Reviewer { .. }) {
             return;
@@ -154,13 +164,13 @@ impl Thread {
     }
 
     /// The turn with this ID ended with an error. One that is over already stays as it is.
-    pub fn fail_turn(&mut self, id: &str, ended_at: Timestamp) {
+    pub fn fail_turn(&mut self, id: &str, ended_at: Timestamp, failure: Failure) {
         if let Some(turn) = self.turns.last_mut()
             && turn.ended_at.is_none()
             && turn.id == id
         {
             turn.ended_at = Some(ended_at);
-            turn.failed = true;
+            turn.failed = Some(failure);
         }
     }
 
@@ -182,7 +192,7 @@ impl Thread {
     }
 
     /// Whether this thread can still wait for the permission that it asked for at this moment: it is in the turn in which it asked, and does not
-    /// answer by itself. Then [`Reader::is_over`](crate::read::Reader::is_over) and [`Thread::reviewed`] decide.
+    /// answer by itself. Then [`asks_a_person_since`] and [`Reader::is_over`](crate::read::Reader::is_over) decide.
     #[must_use]
     pub fn can_wait_for(&self, asked_at: Timestamp) -> bool {
         !self.answers_itself
@@ -215,25 +225,6 @@ impl Thread {
     #[must_use]
     pub fn last_turn_of_a_person(&self) -> Option<&Turn> {
         self.turns.iter().rfind(|turn| turn.started_by_a_person)
-    }
-
-    /// Whether this thread is the reviewer of the thread `asking`, and answers what that one asked at this moment, by the rule of `#0084`: it was in
-    /// a turn then, or began one within [`REVIEW_BEGINS_WITHIN`]. Such a prompt is nobody's to answer, and any other one is a person's.
-    ///
-    /// A turn that failed does not count: when a prompt is too large for the reviewer, its turn ends with an error, and Codex then asks a person. So
-    /// the answer can change from `true` to `false` until that turn has ended, 6 to 10 seconds after it began (tried twice on 2026-12-30 with
-    /// Codex 0.180.0 on Linux).
-    ///
-    /// It looks at the time alone, since the reviewer's file does not name the prompt. While it is busy, Codex reviews a second prompt in a copy of
-    /// it that leaves no file, so a turn that was open counts for that one too.
-    #[must_use]
-    pub fn reviewed(&self, asking: &str, asked_at: Timestamp) -> bool {
-        matches!(&self.sort, Sort::Reviewer { of } if of == asking)
-            && self.turns.iter().any(|turn| {
-                !turn.failed
-                    && turn.began_at.duration_since(asked_at) <= REVIEW_BEGINS_WITHIN
-                    && turn.ended_at.is_none_or(|ended_at| ended_at >= asked_at)
-            })
     }
 
     /// The agent that this open thread is, by the rules in `docs/contract.md`. `name` is the one that somebody gave it, and beats the title.
@@ -284,6 +275,58 @@ impl Thread {
     }
 }
 
+/// Since when a person has to answer what the thread `asking` asked at this moment. `None` while Codex's reviewer does. `threads` MUST be all that are
+/// known: the reviewers of `asking` are picked from them.
+///
+/// The moment MUST go on as the `asked_at` of the [`Prompt`](crate::read::Prompt), since it can be later than the note, and an answer from before it
+/// says nothing. While `None` stands here, [`Reader::is_over`](crate::read::Reader::is_over) MUST NOT be asked.
+///
+/// By the rule of `#0084`, a reviewer answers when it was in a turn at that moment, or began one within [`REVIEW_BEGINS_WITHIN`]. When that turn
+/// [failed for good](Failure::ForGood), the person is asked when it ended, 6 to 10 seconds after it began (tried twice on 2026-12-30 with Codex 0.180.0
+/// on Linux). When it is [tried again](Failure::TriedAgain), the reviewer's next turn decides, which can be in another thread. So the answer
+/// can change until the last of these turns has ended.
+///
+/// It looks at the time alone, since the reviewer's file does not name the prompt. While it is busy, Codex reviews a second prompt in a copy of it
+/// that leaves no file, so a turn that was open counts for that one too.
+#[must_use]
+pub fn asks_a_person_since<'threads>(
+    asking: &str,
+    asked_at: Timestamp,
+    threads: impl IntoIterator<Item = &'threads Thread>,
+) -> Option<Timestamp> {
+    let turns: Vec<&Turn> = threads
+        .into_iter()
+        .filter(|thread| matches!(&thread.sort, Sort::Reviewer { of } if of == asking))
+        .flat_map(|thread| &thread.turns)
+        .collect();
+    let mut since = asked_at;
+    for turn in turns.iter().filter(|turn| {
+        turn.began_at.duration_since(asked_at) <= REVIEW_BEGINS_WITHIN
+            && turn.ended_at.is_none_or(|ended_at| ended_at >= asked_at)
+    }) {
+        since = since.max(failed_for_good_at(turn, &turns)?);
+    }
+    Some(since)
+}
+
+/// When the review that began with this turn failed for good. `None` while it did not.
+fn failed_for_good_at(first: &Turn, turns: &[&Turn]) -> Option<Timestamp> {
+    let mut turn = first;
+    loop {
+        let ended_at = turn.ended_at?;
+        match turn.failed? {
+            Failure::ForGood => return Some(ended_at),
+            Failure::TriedAgain => {
+                turn = turns
+                    .iter()
+                    // Each one is later than the one before, so this comes to an end
+                    .filter(|next| next.began_at >= ended_at && next.began_at > turn.began_at)
+                    .min_by_key(|next| next.began_at)?;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,7 +341,7 @@ mod tests {
             began_at: at(began),
             ended_at: ended.map(at),
             started_by_a_person: true,
-            failed: false,
+            failed: None,
         }
     }
 
@@ -328,6 +371,18 @@ mod tests {
         Thread {
             turns,
             ..Thread::new("reviewer".to_owned(), sort)
+        }
+    }
+
+    /// Whether this reviewer answers what `asking` asked at that moment.
+    fn reviewed(thread: &Thread, asking: &str, asked_at: Timestamp) -> bool {
+        asks_a_person_since(asking, asked_at, [thread]).is_none()
+    }
+
+    fn failed(began: i64, ended: i64, failure: Failure) -> Turn {
+        Turn {
+            failed: Some(failure),
+            ..turn(began, Some(ended))
         }
     }
 
@@ -397,7 +452,7 @@ mod tests {
     #[test]
     fn the_reviewer_answers_what_was_asked_during_its_turn_or_right_before_it() {
         let busy = reviewer(vec![turn(0, Some(100)), turn(10_000, Some(12_000))]);
-        for (asked, reviewed) in [
+        for (asked, answers) in [
             (-1001, false),
             (-1000, true),
             (-10, true),
@@ -411,16 +466,16 @@ mod tests {
             (11_000, true),
             (12_001, false),
         ] {
-            assert_eq!(busy.reviewed("lead", at(asked)), reviewed, "{asked} ms");
+            assert_eq!(reviewed(&busy, "lead", at(asked)), answers, "{asked} ms");
         }
-        assert!(!busy.reviewed("reader", at(50)), "It is another one's");
-        assert!(reviewer(vec![turn(0, None)]).reviewed("lead", at(60_000)));
-        assert!(!reviewer(vec![]).reviewed("lead", at(0)));
+        assert!(!reviewed(&busy, "reader", at(50)), "It is another one's");
+        assert!(reviewed(&reviewer(vec![turn(0, None)]), "lead", at(60_000)));
+        assert!(!reviewed(&reviewer(vec![]), "lead", at(0)));
         let chat = Thread {
             turns: vec![turn(0, None)],
             ..chat()
         };
-        assert!(!chat.reviewed("lead", at(0)), "It is no reviewer");
+        assert!(!reviewed(&chat, "lead", at(0)), "It is no reviewer");
     }
 
     /// As when the prompt is too large for the reviewer.
@@ -429,33 +484,70 @@ mod tests {
         let mut thread = reviewer(vec![]);
         thread.begin_turn("large".to_owned(), at(0), false);
         assert!(
-            thread.reviewed("lead", at(-10)),
+            reviewed(&thread, "lead", at(-10)),
             "Nobody knows yet that it fails"
         );
-        thread.fail_turn("another", at(5000));
+        thread.fail_turn("another", at(5000), Failure::ForGood);
         assert!(thread.open_turn().is_some());
-        thread.fail_turn("large", at(6000));
+        thread.fail_turn("large", at(6000), Failure::ForGood);
         assert_eq!(thread.open_turn(), None);
-        assert!(!thread.reviewed("lead", at(-10)));
+        assert!(!reviewed(&thread, "lead", at(-10)));
 
         // The next one goes well, and takes nothing back.
         thread.begin_turn("small".to_owned(), at(20_000), false);
         thread.end_turn("small", at(22_000));
-        thread.fail_turn("small", at(23_000));
-        assert!(thread.reviewed("lead", at(19_990)));
-        assert!(!thread.reviewed("lead", at(-10)));
+        thread.fail_turn("small", at(23_000), Failure::ForGood);
+        assert!(reviewed(&thread, "lead", at(19_990)));
+        assert!(!reviewed(&thread, "lead", at(-10)));
+    }
+
+    #[test]
+    fn a_person_is_asked_when_the_review_has_failed_and_not_before() {
+        let since = |turns, asked| asks_a_person_since("lead", at(asked), &[reviewer(turns)]);
+        assert_eq!(since(vec![], 0), Some(at(0)));
+        let large = failed(40, 6000, Failure::ForGood);
+        assert_eq!(since(vec![large.clone()], 0), Some(at(6000)));
+        // Two reviews failed that can both be the one
+        let later = failed(6100, 9000, Failure::ForGood);
+        assert_eq!(
+            since(vec![large.clone(), later.clone()], 5500),
+            Some(at(9000))
+        );
+        assert_eq!(since(vec![large, later], 7000), Some(at(9000)));
+    }
+
+    #[test]
+    fn a_review_that_codex_tries_again_asks_nobody_yet() {
+        let overloaded = |began| failed(began, began + 1000, Failure::TriedAgain);
+        let since = |threads: &[Thread]| asks_a_person_since("lead", at(0), threads);
+        let one = |turns| since(&[reviewer(turns)]);
+        assert_eq!(one(vec![overloaded(40)]), None);
+        assert_eq!(one(vec![overloaded(40), turn(1300, None)]), None);
+        assert_eq!(one(vec![overloaded(40), turn(1300, Some(5000))]), None);
+        let thrice = vec![overloaded(40), overloaded(1300), overloaded(2700)];
+        assert_eq!(one(thrice), None);
+
+        // The next attempt says that the prompt is too large, in the same thread or in another one
+        let large = failed(2700, 8000, Failure::ForGood);
+        let turns = vec![overloaded(40), overloaded(1300), large.clone()];
+        assert_eq!(one(turns), Some(at(8000)));
+        let first = reviewer(vec![overloaded(40)]);
+        assert_eq!(since(&[reviewer(vec![large]), first]), Some(at(8000)));
+        // Turns without any length lead nowhere in a circle
+        let at_once = failed(0, 0, Failure::TriedAgain);
+        assert_eq!(one(vec![at_once.clone(), at_once]), None);
     }
 
     #[test]
     fn another_review_that_was_open_then_and_did_not_fail_still_counts() {
         let failed = Turn {
-            failed: true,
+            failed: Some(Failure::ForGood),
             ..turn(1000, Some(7000))
         };
         let both = reviewer(vec![turn(0, Some(1000)), failed]);
         // The first one was open when it was asked. The one that failed began within a second after it.
-        assert!(both.reviewed("lead", at(990)));
-        assert!(!both.reviewed("lead", at(1001)));
+        assert!(reviewed(&both, "lead", at(990)));
+        assert!(!reviewed(&both, "lead", at(1001)));
     }
 
     #[test]
@@ -495,9 +587,9 @@ mod tests {
     #[test]
     fn a_turn_of_the_reviewer_from_before_a_new_start_answers_no_prompt() {
         let mut old = reviewer(vec![turn(0, None)]);
-        assert!(old.reviewed("lead", at(90_000)));
+        assert!(reviewed(&old, "lead", at(90_000)));
         old.end_turns_from_before(at(60_000));
-        assert!(!old.reviewed("lead", at(90_000)));
+        assert!(!reviewed(&old, "lead", at(90_000)));
     }
 
     #[test]
@@ -515,7 +607,7 @@ mod tests {
         let busy = filled(reviewer(vec![]), 40);
         assert_eq!(busy.turns.len(), 40);
         assert!(
-            busy.reviewed("lead", at(50)),
+            reviewed(&busy, "lead", at(50)),
             "A command from then still runs"
         );
 

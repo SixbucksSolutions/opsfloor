@@ -14,7 +14,7 @@ use std::{fs::OpenOptions, io::Write as _, path::PathBuf};
 use jiff::Timestamp;
 use opsfloor_codex::{
     read::{self, Prompt, Reader},
-    thread::{Sort, Thread},
+    thread::{Failure, Sort, Thread, asks_a_person_since},
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -289,25 +289,153 @@ fn a_prompt_of_a_turn_that_is_not_on_file_yet_is_open() {
     assert!(!nothing_read.is_over(&prompt));
 }
 
-#[test]
-fn a_review_that_failed_leaves_the_prompt_to_the_person() {
-    let mut reviewer = Written::new(json!({
+/// Codex's reviewer of the thread `lead`.
+fn reviewer() -> Written {
+    Written::new(json!({
         "id": "judge", "thread_source": "guardian_review", "parent_thread_id": "lead",
         "source": { "subagent": { "other": "guardian" } },
-    }));
-    let asked_at = at(1000);
-    assert!(reviewer.begin(1040, "r1").reviewed("lead", asked_at));
-    let error = json!({ "message": "Private", "codex_error_info": "context_window_exceeded" });
-    let failed = json!({ "type": "task_complete", "turn_id": "r1", "error": error });
-    let failed = reviewer.add(4000, "event_msg", failed);
-    assert!(failed.turns[0].failed);
-    assert!(!failed.reviewed("lead", asked_at));
+    }))
+}
+
+/// A turn's end with an error of this kind.
+fn failed(turn: &str, kind: Value) -> Value {
+    let error = json!({ "message": "Private", "codex_error_info": kind });
+    json!({ "type": "task_complete", "turn_id": turn, "error": error })
+}
+
+/// Since when a person has to answer what `lead` asked, in milliseconds.
+fn since(reviewer: &Thread, asked_at: i64) -> Option<i64> {
+    asks_a_person_since("lead", at(asked_at), [reviewer])
+        .map(|since| since.duration_since(at(0)).as_millis().try_into().unwrap())
+}
+
+#[test]
+fn a_review_that_failed_leaves_the_prompt_to_the_person() {
+    let mut reviewer = reviewer();
+    assert_eq!(since(&reviewer.begin(1040, "r1"), 1000), None);
+    let large = failed("r1", json!("context_window_exceeded"));
+    let large = reviewer.add(4000, "event_msg", large);
+    assert_eq!(since(&large, 1000), Some(4000));
 
     // One without an error did its work
     reviewer.begin(9040, "r2");
     let done = json!({ "type": "task_complete", "turn_id": "r2", "error": null });
     let done = reviewer.add(9500, "event_msg", done);
-    assert!(done.reviewed("lead", at(9000)));
+    assert_eq!(since(&done, 9000), None);
+}
+
+#[test]
+fn only_the_errors_that_codex_tries_again_leave_the_prompt_to_the_reviewer() {
+    let status = |kind: &str, status: Value| json!({ kind: { "http_status_code": status } });
+    let again = [
+        json!("flex_unavailable"),
+        json!("internal_server_error"),
+        json!("policy_capacity_unavailable"),
+        json!("rate_limit_exceeded"),
+        json!("server_overloaded"),
+        status("http_connection_failed", json!(null)),
+        status("http_connection_failed", json!(503)),
+        status("response_stream_connection_failed", json!(429)),
+        status("response_stream_disconnected", json!(408)),
+        status("response_too_many_failed_attempts", json!(599)),
+    ];
+    let for_good = [
+        json!("context_window_exceeded"),
+        json!("usage_limit_exceeded"),
+        json!("unauthorized"),
+        json!("other"),
+        json!("a_new_one"),
+        json!(null),
+        json!(5),
+        json!([]),
+        json!({}),
+        json!("http_connection_failed"),
+        status("http_connection_failed", json!(401)),
+        status("response_stream_disconnected", json!(600)),
+        status("a_new_one", json!(503)),
+        json!({ "server_overloaded": null }),
+    ];
+    let how = |kind: Value| {
+        let mut reviewer = reviewer();
+        reviewer.begin(1040, "r1");
+        let end = reviewer.add(4000, "event_msg", failed("r1", kind));
+        end.turns[0].failed.unwrap()
+    };
+    for kind in again {
+        assert_eq!(how(kind.clone()), Failure::TriedAgain, "{kind}");
+    }
+    for kind in for_good {
+        assert_eq!(how(kind.clone()), Failure::ForGood, "{kind}");
+    }
+    // An error without its kind, and one that is only a text
+    for error in [json!({}), json!("Private"), json!(1), json!([])] {
+        let mut reviewer = reviewer();
+        reviewer.begin(1040, "r1");
+        let end = json!({ "type": "task_complete", "turn_id": "r1", "error": error });
+        let end = reviewer.add(4000, "event_msg", end);
+        assert_eq!(end.turns[0].failed, Some(Failure::ForGood));
+    }
+}
+
+/// Codex holds no output back while its reviewer looks at the prompt, only while a person is asked.
+#[test]
+fn an_output_from_during_a_review_that_failed_ends_no_prompt() {
+    let large = |began: i64, ended: i64| {
+        let mut reviewer = reviewer();
+        reviewer.begin(began, "r1");
+        reviewer.add(
+            ended,
+            "event_msg",
+            failed("r1", json!("context_window_exceeded")),
+        )
+    };
+    // A script in the background asks at 38 s, and a `wait` gives back at 43.1 s
+    let mut chat = at_work();
+    chat.exec(1000, "a");
+    chat.output(31_000, "a");
+    chat.call(33_100, "wait", "b");
+    chat.output(43_100, "b");
+    let asked_at = since(&large(38_040, 46_000), 38_000).unwrap();
+    assert_eq!(asked_at, 46_000);
+    assert!(!chat.is_over(asked_at));
+    chat.call(45_000, "wait", "c");
+    assert!(!chat.is_over(asked_at));
+    chat.output(60_000, "c");
+    assert!(chat.is_over(asked_at));
+
+    // The call that asked gives back by itself after 5 s
+    let mut chat = at_work();
+    chat.exec(1000, "a");
+    chat.output(6000, "a");
+    let asked_at = since(&large(1090, 8000), 1050).unwrap();
+    assert!(!chat.is_over(asked_at));
+    chat.call(9000, "wait", "b");
+    assert!(!chat.is_over(asked_at));
+    chat.output(20_000, "b");
+    assert!(chat.is_over(asked_at));
+}
+
+/// Seen by the reviewer of this code on 2026-12-30: Codex named the first turn all the time.
+#[test]
+fn a_script_that_asks_in_a_later_turn_names_the_turn_in_which_it_began() {
+    let mut chat = at_work();
+    chat.exec(1000, "a");
+    chat.output(2000, "a");
+    chat.end(3000, "t1");
+    // `is_over` names `t1`. Its second turn is not on file yet.
+    assert!(!chat.is_over(20_000));
+    chat.begin(19_000, "t2");
+    assert!(!chat.is_over(20_000));
+    chat.exec(21_000, "b");
+    assert!(!chat.is_over(20_000));
+    chat.output(35_000, "b");
+    assert!(chat.is_over(20_000));
+    // Another one, which ends with that second turn
+    assert!(!chat.is_over(40_000));
+    chat.end(50_000, "t2");
+    assert!(chat.is_over(40_000));
+    chat.begin(60_000, "t3");
+    assert!(chat.is_over(40_000));
 }
 
 #[test]

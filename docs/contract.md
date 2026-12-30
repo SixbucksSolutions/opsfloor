@@ -165,18 +165,26 @@ Codex writes nothing when it opens a thread. So a chat that was killed in a turn
 The floor needs two things of `opsfloor-codex-live` and `opsfloor-codex-hook`, whose interfaces are their own:
 
 - **Of the first:** which threads a running program has open, each change of that, and whether it can see it at all.
-- **Of the second, for each prompt and each turn's start:** the thread that waits, a subagent's own when it is one, and the moment. The turn's ID is in what Codex gives the hook (tried on 2026-12-30), and SHOULD be noted: it settles which turn a note belongs to.
+- **Of the second, for each prompt and each turn's start:** the thread that waits, a subagent's own when it is one, and the moment. The turn's ID is in what Codex gives the hook (tried on 2026-12-30), and SHOULD be noted. **It does not settle alone which turn a note belongs to:** a script that a call left in the background goes on when its turn is over. When it asks during a later turn, Codex names the turn in which the script began (seen live on 2026-12-30). `Reader::is_over` knows that: a named turn that ended before the note counts for nothing, and then the turn that was open at that moment does.
 
-A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `false`) is Terry's, unless Codex's reviewer answers it. `Thread::reviewed` holds that rule, as `#0084` tried it on 2026-12-30:
+A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `false`) is Terry's, unless Codex's reviewer answers it. `asks_a_person_since` in `thread` holds that rule, as `#0084` tried it on 2026-12-30:
 
 | Codex's reviewer for that very thread | The agent is |
 |---|---|
 | **Was in a turn at the note's time,** or began one within 1 second after it | Not `waiting` for `permission`, also when the prompt stays open for long: an allowed command does |
 | **Neither, or there is none** | `waiting` for `permission` |
 
-- **A turn of the reviewer that failed does not count,** since Codex then asks the person. That happens when a prompt is too large for the reviewer. Its turn begins as any other and ends 6 to 10 seconds
+- **A turn of the reviewer that failed for good does not count,** since Codex then asks the person. That happens when a prompt is too large for the reviewer. Its turn begins as any other and ends 6 to 10 seconds
   later, and its `task_complete` has an `error` that is not `null` (`context_window_exceeded`). Tried twice on 2026-12-30 with 0.180.0 on Linux, and 19 other turns of reviewers ended without that field. `Turn::failed` says it.
-- **So the answer for a note can change until the reviewer's turn has ended:** first the reviewer answers it, and then the person has to. A source MUST ask `Thread::reviewed` again after each read of the reviewer's file.
+- **An error after which Codex reviews once more, up to three times in all, leaves the prompt to the reviewer** (`Failure::TriedAgain`), and the reviewer's next turn decides, also when that is in another thread. Read in Codex's source at 0.180.0 on
+  2026-12-30, not tried. These are `rate_limit_exceeded`, `flex_unavailable`, `server_overloaded`, `policy_capacity_unavailable` and `internal_server_error`. And there are four with the status that the server gave, when that is none, 408, 429 or 500 to 599:
+  `http_connection_failed`, `response_stream_connection_failed`, `response_stream_disconnected` and `response_too_many_failed_attempts`.
+- **Every other error counts as failed for good, an unknown one too.** After most of them Codex refuses by itself and asks nobody, so the light can then be yellow for nothing, until the next output or the turn's end. A prompt that nobody sees would be worse.
+- **Once a review has failed for good, `Reader::is_over` MUST be asked with the end of that turn as `asked_at`,** and not with the note's time. While the reviewer is at work, Codex does not hold outputs back, so one that came then says nothing. So a source MUST go by these steps for each note, and MUST NOT ask
+  `is_over` before the first one gave a moment:
+  1. `asks_a_person_since(asking, note, threads)`, with all threads that are known. `None` means that the reviewer answers it.
+  2. `can_wait_for` and `is_over` with the moment that it gave.
+- **So the answer for a note can change until the reviewer's turn has ended:** first the reviewer answers it, and then the person has to. A source MUST go through the steps again after each read of the reviewer's file, and MUST NOT drop a note while the reviewer answers it.
 - **Another review of the same thread that was open at the note's time and did not fail still counts.** Nothing on file says which of the two the note belongs to.
 - **The reviewer has a thread and a file of its own,** with the source `guardian` and the waiting thread as its parent. That is the subagent's own thread when a subagent asks. So the source MUST read those threads too, and MUST NOT report them.
 - **A source SHOULD wait that second before it reports a call,** so that the light does not flicker at each prompt that the reviewer answers.
