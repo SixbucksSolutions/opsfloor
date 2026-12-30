@@ -1,13 +1,18 @@
 //! Hears from the system when a status file changes.
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use notify::{
     Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _,
     event::ModifyKind,
 };
-use tokio::sync::mpsc;
+use tokio::{sync::mpsc, time::timeout};
 use tracing::debug;
+
+use crate::error::CannotWatch;
 
 /// What the system said.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -23,44 +28,65 @@ pub(crate) enum Notice {
 pub(crate) struct Watch {
     notices: mpsc::UnboundedReceiver<Notice>,
     /// It watches until it is dropped.
-    _watcher: RecommendedWatcher,
+    watcher: RecommendedWatcher,
 }
+
+/// How long letting go of a watch may take. It takes some milliseconds.
+const STOPS_WITHIN: Duration = Duration::from_secs(1);
 
 impl Watch {
     /// Watches `folder`. When it is not there, the closest folder above it is watched, until it comes.
-    pub(crate) fn start(folder: &Path) -> notify::Result<Self> {
+    pub(crate) fn start(folder: &Path) -> Result<Self, CannotWatch> {
+        Self::start_at(|| Places::now(folder))
+    }
+
+    /// `now` says what there is to watch. It is asked again after the watch has begun: what changed before that is not reported.
+    fn start_at(mut now: impl FnMut() -> Places) -> Result<Self, CannotWatch> {
+        let mut places = now();
         loop {
-            let places = Places::now(folder);
-            let (tell, notices) = mpsc::unbounded_channel();
-            let judge = places.clone();
-            let config = Config::default().with_event_kinds(
-                EventKindMask::CREATE
-                    | EventKindMask::REMOVE
-                    | EventKindMask::MODIFY_DATA
-                    | EventKindMask::MODIFY_NAME
-                    | EventKindMask::ACCESS_CLOSE,
-            );
-            let mut watcher = RecommendedWatcher::new(
-                move |event| {
-                    for notice in judge.notices(event) {
-                        if tell.send(notice).is_err() {
-                            // A newer watch took over.
-                            return;
-                        }
+            let watch = Self::on(&places)?;
+            let after = now();
+            if after == places {
+                return Ok(watch);
+            }
+            places = after;
+        }
+    }
+
+    fn on(places: &Places) -> Result<Self, CannotWatch> {
+        let (tell, notices) = mpsc::unbounded_channel();
+        let judge = places.clone();
+        let config = Config::default().with_event_kinds(
+            EventKindMask::CREATE
+                | EventKindMask::REMOVE
+                | EventKindMask::MODIFY_DATA
+                | EventKindMask::MODIFY_NAME
+                | EventKindMask::ACCESS_CLOSE,
+        );
+        let mut watcher = RecommendedWatcher::new(
+            move |event| {
+                for notice in judge.notices(event) {
+                    if tell.send(notice).is_err() {
+                        // A newer watch took over.
+                        return;
                     }
-                },
-                config,
-            )?;
-            for place in &places.watched {
-                watcher.watch(place, RecursiveMode::NonRecursive)?;
-            }
-            // What came before the watch did is not reported.
-            if Places::now(folder) == places {
-                return Ok(Self {
-                    notices,
-                    _watcher: watcher,
-                });
-            }
+                }
+            },
+            config,
+        )?;
+        for place in &places.watched {
+            watcher.watch(&place.path, RecursiveMode::NonRecursive)?;
+        }
+        Ok(Self { notices, watcher })
+    }
+
+    /// Ends the watch, and waits until the system has back what it took. A new one may need just that.
+    pub(crate) async fn stop(mut self) {
+        drop(self.watcher);
+        // The thread of the watch lets go of its end of the channel last.
+        let ends = async { while self.notices.recv().await.is_some() {} };
+        if timeout(STOPS_WITHIN, ends).await.is_err() {
+            debug!("The old watch on Claude's sessions takes long to end");
         }
     }
 
@@ -79,9 +105,36 @@ impl Watch {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Places {
     folder: PathBuf,
-    watched: Vec<PathBuf>,
+    watched: Vec<Place>,
     /// The folder with the status files, or the one on the way to it that is not there.
     next: PathBuf,
+}
+
+/// A folder that is watched.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Place {
+    path: PathBuf,
+    /// Its device and its number there, which another folder at the same path does not share. `None` where Rust's library does not
+    /// know them, as on Windows.
+    identity: Option<(u64, u64)>,
+}
+
+impl Place {
+    fn now(path: &Path) -> Self {
+        #[cfg(unix)]
+        let identity = {
+            use std::os::unix::fs::MetadataExt as _;
+
+            let metadata = path.metadata().ok();
+            metadata.map(|metadata| (metadata.dev(), metadata.ino()))
+        };
+        #[cfg(not(unix))]
+        let identity = None;
+        Self {
+            path: path.to_path_buf(),
+            identity,
+        }
+    }
 }
 
 impl Places {
@@ -89,9 +142,9 @@ impl Places {
         let mut next = folder.to_path_buf();
         for above in folder.ancestors().skip(1) {
             if above.is_dir() {
-                let mut watched = vec![above.to_path_buf()];
+                let mut watched = vec![Place::now(above)];
                 if next == folder && folder.is_dir() {
-                    watched.push(folder.to_path_buf());
+                    watched.push(Place::now(folder));
                 }
                 return Self {
                     folder: folder.to_path_buf(),
@@ -104,7 +157,7 @@ impl Places {
         // Not even the root is there. Watching the folder then says why.
         Self {
             folder: folder.to_path_buf(),
-            watched: vec![folder.to_path_buf()],
+            watched: vec![Place::now(folder)],
             next,
         }
     }
@@ -114,7 +167,7 @@ impl Places {
             Ok(event) if event.need_rescan() => return vec![Notice::Everything],
             Ok(event) => event,
             Err(why) => {
-                debug!(%why, "The watch on Claude's sessions broke");
+                debug!(why = %CannotWatch::from(why), "The watch on Claude's sessions broke");
                 return vec![Notice::Everything];
             }
         };
@@ -126,7 +179,9 @@ impl Places {
             .paths
             .iter()
             .filter_map(|path| {
-                if comes_or_goes && (*path == self.next || self.watched.contains(path)) {
+                if comes_or_goes
+                    && (*path == self.next || self.watched.iter().any(|place| place.path == *path))
+                {
                     Some(Notice::Everything)
                 } else if path.parent() == Some(&self.folder) {
                     process_of(path).map(Notice::File)
@@ -161,7 +216,10 @@ mod tests {
     fn places() -> Places {
         Places {
             folder: "/home/.claude/sessions".into(),
-            watched: vec!["/home/.claude".into(), "/home/.claude/sessions".into()],
+            watched: vec![
+                Place::now(Path::new("/home/.claude")),
+                Place::now(Path::new("/home/.claude/sessions")),
+            ],
             next: "/home/.claude/sessions".into(),
         }
     }
@@ -218,5 +276,30 @@ mod tests {
         assert_eq!(told(went, "/home/.claude/projects"), []);
         // Windows says this of a folder whenever a file in it changes.
         assert_eq!(told(EventKind::Modify(ModifyKind::Any), folder), []);
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_came_while_the_watch_began_is_watched() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("sessions");
+        let mut views = vec![Places::now(&folder)];
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut watch =
+            Watch::start_at(|| views.pop().unwrap_or_else(|| Places::now(&folder))).unwrap();
+        std::fs::write(folder.join("42.json"), "{}").unwrap();
+        assert_eq!(watch.next().await, Notice::File(42));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_folder_at_the_same_path_is_another_place() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = home.path().join("sessions");
+        std::fs::create_dir_all(&folder).unwrap();
+        let before = Places::now(&folder);
+        assert_eq!(before, Places::now(&folder));
+        std::fs::rename(&folder, home.path().join("old")).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        assert_ne!(before, Places::now(&folder));
     }
 }

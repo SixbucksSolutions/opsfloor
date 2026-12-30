@@ -13,8 +13,13 @@
 //! | A session ends | The system reports that its process ended. After a kill, the file stays as it was |
 //! | What a file means, when it cannot be understood or its process did not start when it says | `claude agents --json`, asked once. It is documented, and the files are not |
 //!
-//! The list is also asked once at the start. Nothing is asked on a timer, with one exception: a process that the system does not
-//! let us wait for is looked at with each heartbeat. Nobody has seen one yet, and the log says when there is one.
+//! The list is also asked once at the start. Nothing is asked on a timer, with two exceptions, where the system tells us nothing:
+//!
+//! - A process that it does not let us wait for is looked at every 15 seconds. Nobody has seen one yet, and the log says when there
+//!   is one.
+//! - A file that cannot be read is read again, soon at first and then every 15 seconds.
+//!
+//! When the system has no file watch left, the source keeps trying, and sends nothing until it has one.
 //!
 //! # When a file says nothing
 //!
@@ -28,6 +33,7 @@
 //! A session in the background without a process has no status file. `claude agents --json` lists it (read, and not tried), and
 //! nothing would say when it changes. So it is not reported.
 
+mod error;
 mod folder;
 mod list;
 mod process;
@@ -37,14 +43,15 @@ mod work;
 
 use std::{
     ffi::OsString,
-    io,
     path::{self, PathBuf},
     time::Duration,
 };
 
 use opsfloor_core::source::{Reporter, Running, Source, SourceInfo, SourceSite};
 
-use crate::list::ListCommand;
+use crate::{list::ListCommand, sessions::Sessions};
+
+pub use crate::error::CannotWatch;
 
 /// How long a file may say nothing before its session is `unknown`. On Windows, a new session's status came about 0.02 s after its
 /// file. On Linux it once came 0.57 s after it (seen on 2026-12-29 with 2.1.358), and such a session is `unknown` meanwhile.
@@ -52,17 +59,6 @@ pub const SETTLES_WITHIN: Duration = Duration::from_millis(100);
 
 /// How long a session keeps its state after its file is gone. When a chat is closed, its process ends 0.2 to 0.8 s after its file.
 pub const CLOSES_WITHIN: Duration = Duration::from_secs(1);
-
-/// Why this source cannot go on.
-#[derive(Debug, thiserror::Error)]
-pub enum CannotWatch {
-    /// The system does not report changes of the folder.
-    #[error("The system does not report changes of the folder with Claude Code's sessions")]
-    Watch(#[from] notify::Error),
-    /// The folder is there, and cannot be read.
-    #[error("The folder with Claude Code's sessions cannot be read")]
-    Read(#[from] io::Error),
-}
 
 /// Watches the Claude Code sessions of this machine.
 #[derive(Debug)]
@@ -113,7 +109,7 @@ impl Source for ClaudeSessions {
         Box::pin(async move {
             tokio::select! {
                 () = reporter.closed() => Ok(()),
-                why = work::watch(self.folder, self.list, &reporter) => match why {
+                why = work::watch(Sessions::new(self.folder), self.list, &reporter) => match why {
                     work::End::FloorClosed => Ok(()),
                     work::End::CannotWatch(why) => Err(why.into()),
                 },

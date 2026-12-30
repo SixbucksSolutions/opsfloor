@@ -478,6 +478,44 @@ async fn a_folder_that_goes_and_comes_back_is_read_again() {
     assert!(watching.snapshots > 1, "A new watch begins with a snapshot");
 }
 
+/// The folder that is watched is still there under another name, and says nothing on Windows. The one above it does.
+#[tokio::test]
+async fn another_folder_in_its_place_is_watched() {
+    let claude = Claude::new();
+    let program = Program::start();
+    claude.write(&program, &program.status("one", "idle").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    fs::rename(claude.sessions(), claude.0.path().join("old")).unwrap();
+    fs::create_dir_all(claude.sessions()).unwrap();
+    for (status, does) in [("busy", WORKING), ("idle", IDLE)] {
+        claude.write(&program, &program.status("one", status).to_string());
+        watching.until(&[("one", does)]).await;
+    }
+}
+
+/// Windows refuses to rename a folder while something in it is watched.
+#[cfg(unix)]
+#[tokio::test]
+async fn another_folder_of_claude_in_its_place_is_watched() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join(".claude");
+    let program = Program::start();
+    let file = folder
+        .join("sessions")
+        .join(format!("{}.json", program.child.id()));
+    fs::create_dir_all(folder.join("sessions")).unwrap();
+    fs::write(&file, program.status("one", "idle").to_string()).unwrap();
+    let source = ClaudeSessions::new(laptop(), &folder).without_list();
+    let mut watching = Watching::start(source).await;
+    watching.until(&[("one", IDLE)]).await;
+    fs::rename(&folder, home.path().join("old")).unwrap();
+    fs::create_dir_all(folder.join("sessions")).unwrap();
+    for (status, does) in [("busy", WORKING), ("idle", IDLE)] {
+        fs::write(&file, program.status("one", status).to_string()).unwrap();
+        watching.until(&[("one", does)]).await;
+    }
+}
+
 #[tokio::test]
 async fn a_folder_that_is_not_there_yet_is_waited_for() {
     let home = tempfile::tempdir().unwrap();

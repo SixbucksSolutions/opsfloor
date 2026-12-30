@@ -3,7 +3,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     convert::Infallible,
-    path::{Path, PathBuf},
     time::Duration,
 };
 
@@ -12,7 +11,7 @@ use tokio::{
     task::JoinSet,
     time::{Instant, MissedTickBehavior, interval, sleep, sleep_until},
 };
-use tracing::warn;
+use tracing::{info, warn};
 
 use crate::{
     CannotWatch,
@@ -24,8 +23,11 @@ use crate::{
 /// How long the first pause is when the folder cannot be watched. Each next one is twice as long.
 const FIRST_PAUSE: Duration = Duration::from_millis(100);
 
-/// The longest pause. After it there is one more try. All of them take 25.5 s, and the floor waits for 45 s.
-const LAST_PAUSE: Duration = Duration::from_millis(12_800);
+/// The longest pause.
+const LONGEST_PAUSE: Duration = Duration::from_millis(12_800);
+
+/// How often in a row it tries, unless the system has only run out of something. That takes 25.5 s, and the floor waits for 45 s.
+const TRIES: u32 = 9;
 
 /// How far apart two new watches are at least, so that one that breaks again and again does not take a whole core.
 const BETWEEN_WATCHES: Duration = Duration::from_millis(250);
@@ -48,23 +50,30 @@ impl From<CannotWatch> for End {
     }
 }
 
-/// Watches the status files in `folder` until that cannot go on, or nobody reads the reports.
-pub(crate) async fn watch(folder: PathBuf, list: Option<ListCommand>, reporter: &Reporter) -> End {
-    match go(folder, list, reporter).await {
+/// Watches the status files until that cannot go on, or nobody reads the reports.
+pub(crate) async fn watch(
+    sessions: Sessions,
+    list: Option<ListCommand>,
+    reporter: &Reporter,
+) -> End {
+    match go(sessions, list, reporter).await {
         Err(end) => end,
     }
 }
 
 async fn go(
-    folder: PathBuf,
+    mut sessions: Sessions,
     list: Option<ListCommand>,
     reporter: &Reporter,
 ) -> Result<Infallible, End> {
-    let mut sessions = Sessions::new(folder.clone());
     let mut heartbeat = interval(HEARTBEAT_EVERY);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
-    let mut watch = start(&folder, &mut sessions).await?;
+    // It has a clock of its own, since every report puts the heartbeat off.
+    let mut looks = interval(HEARTBEAT_EVERY);
+    looks.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+    let mut watch = start(&mut sessions).await?;
     let mut watched_since = Instant::now();
     let mut told = sessions.facts();
     reporter
@@ -96,7 +105,9 @@ async fn go(
                     if watched_since.elapsed() < BETWEEN_WATCHES {
                         sleep(BETWEEN_WATCHES).await;
                     }
-                    watch = start(&folder, &mut sessions).await?;
+                    // The old one goes first. It may hold the last thing of its kind that the system has.
+                    watch.stop().await;
+                    watch = start(&mut sessions).await?;
                     watched_since = Instant::now();
                 } else {
                     for pid in files {
@@ -106,15 +117,14 @@ async fn go(
             }
             end = sessions.next_end() => sessions.end(end),
             Some(answer) = answers.join_next(), if !answers.is_empty() => {
-                if let Ok(Some(listed)) = answer {
-                    sessions.hear(listed);
+                match answer {
+                    Ok(Some(listed)) => sessions.hear(listed),
+                    Ok(None) | Err(_) => sessions.hear_nothing(),
                 }
             }
             () = sleep_until(next_doubt.unwrap_or_else(Instant::now)), if next_doubt.is_some() => {}
-            _ = heartbeat.tick() => {
-                is_time = true;
-                sessions.look_at_unwaited();
-            }
+            _ = looks.tick(), if sessions.has_unwaited() => sessions.look_at_unwaited(),
+            _ = heartbeat.tick() => is_time = true,
         }
         sessions.settle_doubts(Instant::now());
         // One question at a time. What comes up meanwhile is asked after it.
@@ -140,25 +150,37 @@ async fn go(
     }
 }
 
-/// Starts a watch, and then reads everything, so that nothing falls between the two. It tries again for a while, since nobody
-/// starts this source a second time. It is silent meanwhile, and that is right: it does not see anything.
-async fn start(folder: &Path, sessions: &mut Sessions) -> Result<Watch, CannotWatch> {
+/// Starts a watch, and then reads everything, so that nothing falls between the two. It tries again, since nobody starts this source
+/// a second time. It is silent meanwhile, and that is right: it does not see anything.
+async fn start(sessions: &mut Sessions) -> Result<Watch, CannotWatch> {
     let mut pause = FIRST_PAUSE;
+    let mut tries = 0;
+    let mut told = None;
     loop {
-        let started = Watch::start(folder)
-            .map_err(CannotWatch::from)
-            .and_then(|watch| {
-                sessions.look_at_all()?;
-                Ok(watch)
-            });
-        match started {
-            Err(why) if pause <= LAST_PAUSE => {
-                warn!(%why, "Trying again to watch Claude's sessions");
-                sleep(pause).await;
-                pause *= 2;
+        let started = Watch::start(sessions.folder()).and_then(|watch| {
+            sessions.look_at_all()?;
+            Ok(watch)
+        });
+        let why = match started {
+            Ok(watch) => {
+                if told.is_some() {
+                    info!("Claude's sessions are watched again");
+                }
+                return Ok(watch);
             }
-            ended => return ended,
+            Err(why) => why,
+        };
+        // What the system lacks comes back when another program ends, and that can take long.
+        tries = if why.is_lack() { 0 } else { tries + 1 };
+        if tries == TRIES {
+            return Err(why);
         }
+        if told.as_ref() != Some(&why) {
+            warn!(%why, "Claude's sessions cannot be watched, and this is tried again");
+            told = Some(why);
+        }
+        sleep(pause).await;
+        pause = (pause * 2).min(LONGEST_PAUSE);
     }
 }
 
@@ -170,6 +192,8 @@ fn ask(
     sessions.ask();
     if let Some(list) = list {
         answers.spawn(list.clone().ask());
+    } else {
+        sessions.hear_nothing();
     }
 }
 
@@ -184,4 +208,76 @@ fn changes(old: &BTreeMap<String, Facts>, new: &BTreeMap<String, Facts>) -> Vec<
         .filter(|(session, facts)| old.get(*session) != Some(facts))
         .map(|(_, facts)| Report::Changed(Box::new(facts.clone())));
     left.chain(changed).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            mpsc,
+        },
+    };
+
+    use opsfloor_core::{
+        fake::laptop,
+        source::{SourceInfo, reports},
+    };
+    use tokio::{task::spawn_blocking, time::advance};
+
+    use super::*;
+    use crate::process::Found;
+
+    /// The system tells nothing about process 1, and it ends. Process 2 goes on, and something changes there every 5 seconds.
+    #[tokio::test(start_paused = true)]
+    async fn an_unseen_end_is_found_while_others_keep_reporting() {
+        static HAS_ENDED: AtomicBool = AtomicBool::new(false);
+        fn find(pid: u32, _started: Option<u64>) -> Found {
+            if pid == 1 && HAS_ENDED.load(Ordering::Relaxed) {
+                Found::Ended
+            } else {
+                Found::Runs(None)
+            }
+        }
+
+        // While this runs, the clock stands still unless the test moves it. The files are real, and their news takes real time.
+        let (let_go, held) = mpsc::channel::<()>();
+        let holds_the_clock = spawn_blocking(move || held.recv().is_err());
+
+        let folder = tempfile::tempdir().unwrap();
+        let write = |pid: u32, status: &str| {
+            let text = format!(r#"{{"sessionId": "{pid}", "status": "{status}"}}"#);
+            fs::write(folder.path().join(format!("{pid}.json")), text).unwrap();
+        };
+        write(1, "waiting");
+        write(2, "idle");
+        let sessions = Sessions::with_find(folder.path().to_path_buf(), find);
+        let (sender, mut incoming) = reports();
+        let reporter = Reporter::new(SourceInfo::new("made-up", laptop()).id, sender);
+        let source = tokio::spawn(async move { watch(sessions, None, &reporter).await });
+        assert!(matches!(
+            incoming.recv().await.unwrap().report,
+            Report::Snapshot(all) if all.len() == 2
+        ));
+
+        HAS_ENDED.store(true, Ordering::Relaxed);
+        let mut gone = Vec::new();
+        for status in ["busy", "idle", "busy", "idle", "busy"] {
+            write(2, status);
+            loop {
+                match incoming.recv().await.unwrap().report {
+                    Report::Changed(facts) if facts.key.lab_id == "2" => break,
+                    Report::Gone(key) => gone.push(key.lab_id),
+                    other => panic!("Not {other:?}"),
+                }
+            }
+            advance(Duration::from_secs(5)).await;
+        }
+        assert_eq!(gone, ["1"]);
+
+        source.abort();
+        drop(let_go);
+        assert!(holds_the_clock.await.unwrap());
+    }
 }

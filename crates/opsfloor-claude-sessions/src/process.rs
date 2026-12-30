@@ -27,12 +27,17 @@ pub(crate) enum Waited {
     Failed,
 }
 
+/// A thread that only waits needs little. With the usual 2 MiB, Linux gave each one a whole huge page of memory (measured on
+/// 2026-12-29: 100 MB for 50 sessions).
+const STACK: usize = 128 * 1024;
+
 /// Waits until a process ends. The system tells that to a thread, which stays until then, also when nobody waits for this anymore.
 /// It keeps no program from ending.
 pub(crate) async fn ended(handle: Handle) -> Waited {
     let (tell, told) = oneshot::channel();
     let thread = thread::Builder::new()
         .name("claude-session-end".to_owned())
+        .stack_size(STACK)
         .spawn(move || {
             if tell.send(handle.wait()).is_err() {
                 trace!("A process ended after its source did");
@@ -120,6 +125,21 @@ mod system {
             assert!(fits(STAT, Some(298_443)));
             assert!(fits(STAT, None));
             assert!(!fits(STAT, Some(298_444)));
+        }
+
+        #[test]
+        fn a_killed_process_has_ended_before_its_parent_looks_at_it() {
+            let mut child = std::process::Command::new("sleep")
+                .arg("60")
+                .spawn()
+                .unwrap();
+            let Found::Runs(Some(handle)) = find(child.id(), None) else {
+                panic!("It runs");
+            };
+            child.kill().unwrap();
+            assert_eq!(handle.wait(), Waited::Ended);
+            assert!(matches!(find(child.id(), None), Found::Ended));
+            child.wait().unwrap();
         }
 
         #[test]
