@@ -1,0 +1,846 @@
+//! What the records say, change by change, with no waiting: each test says itself what the system would have noticed.
+
+use std::sync::{Arc, Mutex};
+
+use opsfloor_recordings::{Change, Event, load};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use super::*;
+use crate::watches::Inbox;
+
+/// The one session of a recording.
+const CHAT: &str = "00000000-0000-4000-8000-000000000001";
+
+/// A made-up `~/.claude`, and what is known of it.
+struct Desk {
+    root: TempDir,
+    alive: Arc<Mutex<BTreeSet<u32>>>,
+    records: Records,
+    /// What a floor would hold after all reports.
+    floor: BTreeMap<AgentKey, Facts>,
+}
+
+impl Desk {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let alive = Arc::new(Mutex::new(BTreeSet::new()));
+        let records = Self::records(root.path(), &alive);
+        let mut desk = Self {
+            root,
+            alive,
+            records,
+            floor: BTreeMap::new(),
+        };
+        desk.look(Look::All);
+        desk
+    }
+
+    fn records(root: &Path, alive: &Arc<Mutex<BTreeSet<u32>>>) -> Records {
+        let alive = Arc::clone(alive);
+        Records::new(
+            root,
+            // The folders of a recording do not exist, so their last name has to do
+            Arc::new(|folder| {
+                let folder = folder.to_string_lossy();
+                folder.rsplit(['/', '\\']).next().map(str::to_owned)
+            }),
+            Arc::new(move |_programs| Some(alive.lock().unwrap().clone())),
+            Watches::new(Arc::new(Inbox::default())).unwrap(),
+        )
+    }
+
+    /// OpsFloor starts anew, with the same files.
+    fn restart(&mut self) {
+        self.records = Self::records(self.root.path(), &self.alive);
+        self.look(Look::All);
+    }
+
+    fn look(&mut self, why: Look) -> Vec<Report> {
+        let reports = self.records.look(why);
+        for report in reports.clone() {
+            match report {
+                Report::Snapshot(all) => {
+                    self.floor = all
+                        .into_iter()
+                        .map(|facts| (facts.key.clone(), facts))
+                        .collect();
+                }
+                Report::Changed(facts) => {
+                    self.floor.insert(facts.key.clone(), *facts);
+                }
+                Report::Gone(key) => {
+                    self.floor.remove(&key).unwrap();
+                }
+                Report::Heartbeat => {}
+            }
+        }
+        reports
+    }
+
+    /// The system noticed these files, by their names under the root.
+    fn notice(&mut self, files: &[&str]) -> Vec<Report> {
+        let paths: BTreeSet<PathBuf> = files
+            .iter()
+            .map(|file| self.root.path().join(file))
+            .collect();
+        let gone = paths
+            .iter()
+            .filter(|path| !path.exists())
+            .cloned()
+            .collect();
+        self.look(Look::News(News {
+            paths,
+            gone,
+            missed: false,
+        }))
+    }
+
+    fn write(&mut self, file: &str, text: &str) -> Vec<Report> {
+        let path = self.root.path().join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        self.notice(&[file])
+    }
+
+    fn append(&mut self, file: &str, line: &Value) -> Vec<Report> {
+        let before = fs::read_to_string(self.root.path().join(file)).unwrap_or_default();
+        self.write(file, &format!("{before}{line}\n"))
+    }
+
+    fn happen(&mut self, event: &Event) {
+        event.apply(self.root.path()).unwrap();
+        match &event.change {
+            Change::Start { pid } => {
+                self.alive
+                    .lock()
+                    .unwrap()
+                    .insert(u32::try_from(*pid).unwrap());
+            }
+            Change::Exit { .. } => {
+                self.alive.lock().unwrap().clear();
+                self.look(Look::Tick);
+            }
+            Change::Write { file, .. }
+            | Change::Append { file, .. }
+            | Change::Remove { file }
+            | Change::Unreadable { file } => {
+                self.notice(&[file]);
+            }
+            Change::Step { .. } | Change::List { .. } => {}
+        }
+    }
+
+    /// Every agent in one line each: who it is and under whom, its title, model, effort and commands.
+    fn tree(&self) -> Vec<String> {
+        self.floor
+            .values()
+            .map(|facts| {
+                let short = |key: &AgentKey| {
+                    let id = key.lab_id.replace(CHAT, "chat");
+                    id.replace("a000000000000000", "")
+                };
+                let or = |text: &Option<String>| text.clone().unwrap_or_else(|| "-".to_owned());
+                let under = facts.parent.as_ref().map_or_else(String::new, |parent| {
+                    let AgentKind::Subagent { session } = &facts.kind else {
+                        panic!("Only a subagent has a parent here");
+                    };
+                    assert_eq!(session.lab_id, facts.key.lab_id.split('/').next().unwrap());
+                    assert_eq!(facts.state, Some(State::Working));
+                    format!(" < {}", short(&parent.key))
+                });
+                format!(
+                    "{}{under}: {}, {}, {}, {}, {}",
+                    short(&facts.key),
+                    or(&facts.title),
+                    or(&facts.project),
+                    or(&facts.model),
+                    or(&facts.effort),
+                    facts
+                        .commands
+                        .map_or_else(|| "-".to_owned(), |count| count.to_string()),
+                )
+            })
+            .collect()
+    }
+}
+
+/// The tree after each event that changed it.
+fn trees(system: &str, name: &str) -> Vec<String> {
+    let mut desk = Desk::new();
+    let mut trees = Vec::new();
+    for event in load(system, name).unwrap() {
+        desk.happen(&event);
+        trees.push(desk.tree().join(" | "));
+    }
+    trees.dedup();
+    trees
+}
+
+/// What happens in a recording, on both systems the same.
+fn assert_trees(name: &str, expected: &[&str]) {
+    for system in ["linux", "windows"] {
+        assert_eq!(trees(system, name), expected, "{system} {name}");
+    }
+}
+
+#[test]
+fn alone_changes_its_title_model_and_effort() {
+    assert_trees(
+        "alone",
+        &[
+            "",
+            "chat: Title 1, alone, -, -, -",
+            "chat: Title 1, alone, -, -, 0",
+            // It waits for permission to run a command. Nobody can tell whether that runs yet
+            "chat: Title 1, alone, claude-sonnet-5-6, low, -",
+            "chat: Title 1, alone, claude-sonnet-5-6, low, 1",
+            "chat: Title 1, alone, claude-sonnet-5-6, low, 0",
+            "chat: Title 2, alone, claude-sonnet-5-6, low, 0",
+            "chat: Title 3, alone, claude-sonnet-5-6, low, 0",
+            "chat: Title 3, alone, claude-haiku-5-5, high, 0",
+            "",
+        ],
+    );
+}
+
+#[test]
+fn ended_runs_two_commands_one_after_the_other() {
+    assert_trees(
+        "ended",
+        &[
+            "",
+            "chat: Title 1, ended, -, -, -",
+            "chat: Title 1, ended, -, -, 0",
+            "chat: Title 1, ended, claude-sonnet-5-6, low, 1",
+            "chat: Title 1, ended, claude-sonnet-5-6, low, 0",
+            "chat: Title 1, ended, claude-sonnet-5-6, low, 1",
+            "chat: Title 1, ended, claude-sonnet-5-6, low, 0",
+            "",
+        ],
+    );
+}
+
+#[test]
+fn killed_takes_its_subagent_along() {
+    let mut linux = trees("linux", "killed");
+    let mut windows = trees("windows", "killed");
+    // On Windows, the subagent thought first and called its command in a second line
+    let thinks = "chat: Title 1, killed, claude-sonnet-5-6, low, 1 \
+                  | chat/1 < chat: Title 2, killed, claude-haiku-5-5, medium, 0";
+    assert_eq!(windows.remove(windows.len() - 3), thinks);
+    assert_eq!(linux, windows);
+    assert_eq!(linux.pop().unwrap(), "");
+    assert_eq!(
+        linux.pop().unwrap(),
+        "chat: Title 1, killed, claude-sonnet-5-6, low, 1 \
+         | chat/1 < chat: Title 2, killed, claude-haiku-5-5, medium, 1"
+    );
+}
+
+#[test]
+fn subagents_make_the_right_tree() {
+    // Each step without the title of the agents, which the two systems number differently
+    let shape = |system: &str| {
+        let mut shapes: Vec<String> = trees(system, "subagents")
+            .iter()
+            .map(|tree| {
+                let agents = tree.split(" | ").map(|agent| {
+                    let (who, _) = agent.split_once(": ").unwrap_or_default();
+                    who
+                });
+                agents.collect::<Vec<_>>().join(" | ")
+            })
+            .collect();
+        shapes.dedup();
+        shapes
+    };
+    for system in ["linux", "windows"] {
+        assert_eq!(
+            shape(system),
+            [
+                "",
+                "chat",
+                "chat | chat/1 < chat",
+                "chat | chat/1 < chat | chat/2 < chat",
+                // The third one was started by the second one, and its session is the same
+                "chat | chat/1 < chat | chat/2 < chat | chat/3 < chat/2",
+                "chat | chat/2 < chat | chat/3 < chat/2",
+                "chat | chat/2 < chat",
+                "chat",
+                "",
+            ],
+            "{system}"
+        );
+        let trees = trees(system, "subagents");
+        let fullest: Vec<&str> = trees
+            .iter()
+            .rfind(|tree| tree.matches(" | ").count() == 3)
+            .unwrap()
+            .split(" | ")
+            .collect();
+        let after = |agent: &str| agent.split_once(", ").unwrap().1.to_owned();
+        assert_eq!(
+            fullest.into_iter().map(after).collect::<Vec<_>>(),
+            [
+                // Its command in the background runs on while the session itself is done
+                "subagents, claude-sonnet-5-6, low, 1",
+                "subagents, claude-haiku-5-5, medium, 0",
+                "subagents, claude-sonnet-5-6, low, 0",
+                "subagents, claude-haiku-5-5, medium, 1",
+            ],
+            "{system}"
+        );
+        let [.., last_command, done, gone] = trees.as_slice() else {
+            panic!("There are more steps than that");
+        };
+        assert!(last_command.ends_with(", low, 1"), "{system}");
+        assert!(done.ends_with(", low, 0"), "{system}");
+        assert_eq!(gone, "", "{system}");
+    }
+}
+
+#[test]
+fn each_recording_gives_the_same_tree_when_opsfloor_starts_in_the_middle() {
+    for system in ["linux", "windows"] {
+        for name in ["alone", "subagents", "ended", "killed"] {
+            let mut desk = Desk::new();
+            for (at, event) in load(system, name).unwrap().iter().enumerate() {
+                desk.happen(event);
+                let seen = desk.tree();
+                desk.restart();
+                assert_eq!(desk.tree(), seen, "{system} {name}, event {at}");
+            }
+        }
+    }
+}
+
+// What the recordings do not have. The lines are as Claude Code 2.1.358 wrote them in throwaway chats on 2026-12-29, unless it
+// says otherwise.
+
+const HOME: &str = "projects/-work-lamp";
+
+/// Text that stands wherever a chat can have some.
+const SECRET: &str = "SECRET-TEXT";
+
+/// A time after now, or before it.
+fn moment(seconds: i64) -> Timestamp {
+    Timestamp::from_second(Timestamp::now().as_second() + seconds).unwrap()
+}
+
+impl Desk {
+    /// The program `pid` runs this session, and has since `started`.
+    fn open(&mut self, pid: u32, session: &str, status: &str, started: Timestamp) -> Vec<Report> {
+        self.alive.lock().unwrap().insert(pid);
+        self.write(
+            &format!("sessions/{pid}.json"),
+            &json!({"pid": pid, "sessionId": session, "cwd": "/work/lamp", "name": "Lamp", "status": status,
+                "startedAt": started.as_millisecond()})
+            .to_string(),
+        )
+    }
+
+    /// A session that has run for a minute, with an empty chat.
+    fn with_session() -> Self {
+        let mut desk = Self::new();
+        desk.open(7, "chat", "busy", moment(-60));
+        desk.say("chat", &json!({"type": "mode"}));
+        desk
+    }
+
+    fn say(&mut self, file: &str, line: &Value) -> Vec<Report> {
+        self.append(&format!("{HOME}/{file}.jsonl"), line)
+    }
+
+    fn note(&mut self, session: &str, id: &str, note: &Value) -> Vec<Report> {
+        self.write(
+            &format!("{HOME}/{session}/subagents/agent-{id}.meta.json"),
+            &note.to_string(),
+        )
+    }
+
+    fn commands(&self, id: &str) -> Option<u32> {
+        let facts = self.floor.values().find(|facts| facts.key.lab_id == id);
+        facts.and_then(|facts| facts.commands)
+    }
+
+    fn agents(&self) -> Vec<&str> {
+        self.floor.keys().map(|key| key.lab_id.as_str()).collect()
+    }
+
+    /// The model calls a tool.
+    fn call(&mut self, file: &str, message: &str, id: &str, name: &str, input: &Value) {
+        self.say(
+            file,
+            &json!({"type": "assistant", "timestamp": moment(0), "effort": "high", "message": {
+                "id": message, "model": "claude-opus-5-6",
+                "content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}),
+        );
+    }
+
+    fn result(&mut self, file: &str, id: &str, content: &str, more: &Value) {
+        let mut line = json!({"type": "user", "timestamp": moment(0), "message": {
+            "content": [{"type": "tool_result", "tool_use_id": id, "content": content, "is_error": false}]}});
+        if !more.is_null() {
+            line["toolUseResult"] = more.clone();
+        }
+        self.say(file, &line);
+    }
+
+    /// Claude Code notes in the session's file that a task is over.
+    fn notify(&mut self, session: &str, task: &str, status: &str) {
+        self.say(
+            session,
+            &json!({"type": "queue-operation", "operation": "enqueue", "timestamp": moment(0), "content": format!(
+                "<task-notification>\n<task-id>{task}</task-id>\n{status}<summary>{SECRET} <status>x</status></summary>\n\
+                 </task-notification>")}),
+        );
+    }
+}
+
+fn on_background() -> Value {
+    json!({"command": SECRET, "run_in_background": true})
+}
+
+fn plain() -> Value {
+    json!({"command": SECRET})
+}
+
+#[test]
+fn a_subagent_names_its_own_session_also_when_another_one_started_it() {
+    let mut desk = Desk::with_session();
+    desk.open(8, "other", "busy", moment(-60));
+    desk.say("other", &json!({"type": "mode"}));
+    // The same IDs in two sessions of one project
+    for session in ["chat", "other"] {
+        desk.note(session, "a1", &json!({"description": session}));
+        desk.note(
+            session,
+            "a2",
+            &json!({"parentAgentId": "a1", "description": session}),
+        );
+    }
+    assert_eq!(
+        desk.agents(),
+        [
+            "chat", "chat/a1", "chat/a2", "other", "other/a1", "other/a2"
+        ]
+    );
+    for facts in desk.floor.values() {
+        let Some(session) = facts.kind.session() else {
+            continue;
+        };
+        assert_eq!(facts.title.as_ref(), Some(&session.lab_id));
+        let parent = match facts.key.lab_id.split_once('/').unwrap() {
+            (_, "a1") => session.clone(),
+            _ => opsfloor_claude::subagent(&session.lab_id, "a1"),
+        };
+        assert_eq!(facts.parent.as_ref().unwrap().key, parent);
+    }
+    // The parent can end first
+    desk.note("chat", "a1", &json!({"finished": true}));
+    assert_eq!(
+        desk.agents(),
+        ["chat", "chat/a2", "other", "other/a1", "other/a2"]
+    );
+}
+
+#[test]
+fn a_subagent_of_a_killed_session_does_not_come_back_with_it() {
+    let mut desk = Desk::with_session();
+    desk.note("chat", "a1", &json!({"description": "Old"}));
+    assert_eq!(desk.agents(), ["chat", "chat/a1"]);
+
+    desk.alive.lock().unwrap().clear();
+    assert_eq!(
+        desk.look(Look::Tick),
+        [
+            Report::Gone(opsfloor_claude::subagent("chat", "a1")),
+            Report::Gone(opsfloor_claude::session("chat")),
+        ]
+    );
+    // Neither when OpsFloor starts anew, nor when the session comes back in another program
+    desk.restart();
+    assert!(desk.agents().is_empty());
+    desk.open(9, "chat", "idle", moment(5));
+    assert_eq!(desk.agents(), ["chat"]);
+    desk.restart();
+    assert_eq!(desk.agents(), ["chat"]);
+}
+
+#[test]
+fn a_subagent_is_never_reported_when_its_program_is_gone() {
+    let mut desk = Desk::with_session();
+    // Killed, and nobody has noticed yet
+    desk.alive.lock().unwrap().clear();
+    let reports = desk.note("chat", "a1", &json!({"description": "Late"}));
+    assert_eq!(reports, [Report::Gone(opsfloor_claude::session("chat"))]);
+}
+
+#[test]
+fn a_session_opened_again_in_the_same_program_leaves_its_old_subagents_behind() {
+    // Claude Code notes such an end when a killed session comes back. Seen with `--resume`, where the program is a new one
+    let mut desk = Desk::with_session();
+    desk.note("chat", "a1", &json!({"description": "Old"}));
+    let end = json!({"type": "queue-operation", "operation": "enqueue", "timestamp": moment(5),
+        "content": "<task-notification>\n<task-id>a1</task-id>\n<status>stopped</status>\n</task-notification>"});
+    desk.say("chat", &end);
+    assert_eq!(desk.agents(), ["chat"]);
+}
+
+#[test]
+fn a_subagent_that_somebody_stopped_leaves_and_can_go_on() {
+    for text in [
+        "[Request interrupted by user]",
+        "[Request interrupted by user for tool use]",
+    ] {
+        let mut desk = Desk::with_session();
+        desk.note("chat", "a1", &json!({"description": "Reader"}));
+        let line = |content: Value| json!({"type": "user", "timestamp": moment(0), "message": {"content": content}});
+        let file = "chat/subagents/agent-a1";
+        desk.say(file, &line(json!(SECRET)));
+        assert_eq!(desk.agents(), ["chat", "chat/a1"]);
+        // Its note never says `finished`
+        desk.say(file, &line(json!([{"type": "text", "text": text}])));
+        assert_eq!(desk.agents(), ["chat"]);
+        desk.restart();
+        assert_eq!(desk.agents(), ["chat"]);
+        // Another agent can write to it, and then it works again
+        desk.say(file, &line(json!(SECRET)));
+        assert_eq!(desk.agents(), ["chat", "chat/a1"]);
+    }
+}
+
+#[test]
+fn a_subagent_that_finished_can_go_on() {
+    let mut desk = Desk::with_session();
+    for (finished, agents) in [(false, 2), (true, 1), (false, 2), (true, 1)] {
+        let note = if finished {
+            json!({"finished": true})
+        } else {
+            json!({})
+        };
+        desk.note("chat", "a1", &note);
+        assert_eq!(desk.agents().len(), agents);
+    }
+}
+
+#[test]
+fn a_subagent_says_at_once_what_its_note_knows() {
+    let mut desk = Desk::with_session();
+    desk.note(
+        "chat",
+        "a1",
+        &json!({"description": "Reader", "model": "claude-opus-5-6", "modelNotNamed": true, "effort": "high",
+            "worktreePath": "/work/lamp/.claude/worktrees/reader"}),
+    );
+    assert_eq!(
+        desk.tree()[1],
+        "chat/a1 < chat: Reader, reader, claude-opus-5-6, high, -"
+    );
+    // Its answers know better
+    desk.say(
+        "chat/subagents/agent-a1",
+        &json!({"type": "assistant", "cwd": "/work/other", "message": {"model": "claude-haiku-5-5", "content": []}}),
+    );
+    assert_eq!(
+        desk.tree()[1],
+        "chat/a1 < chat: Reader, other, claude-haiku-5-5, -, 0"
+    );
+}
+
+#[test]
+fn an_answer_that_claude_code_wrote_itself_changes_no_model() {
+    let mut desk = Desk::with_session();
+    desk.call("chat", "m1", "t1", "Read", &json!({}));
+    let before = desk.tree();
+    assert_eq!(before, ["chat: Lamp, lamp, claude-opus-5-6, high, 0"]);
+    desk.say(
+        "chat",
+        &json!({"type": "assistant", "message": {"model": "<synthetic>", "content": []}}),
+    );
+    assert_eq!(desk.tree(), before);
+}
+
+#[test]
+fn a_command_in_the_background_counts_until_it_ends() {
+    let mut desk = Desk::with_session();
+    desk.call("chat", "m1", "t1", "Bash", &on_background());
+    desk.result("chat", "t1", SECRET, &json!({"backgroundTaskId": "b1"}));
+    // One that takes too long goes to the background by itself
+    desk.call("chat", "m2", "t2", "Bash", &plain());
+    desk.result("chat", "t2", SECRET, &json!({"backgroundTaskId": "b2"}));
+    assert_eq!(desk.commands("chat"), Some(2));
+    // It runs on when the session has finished its turn
+    desk.open(7, "chat", "idle", moment(-60));
+    assert_eq!(desk.commands("chat"), Some(2));
+    // Without a status, it says something else than an end
+    desk.notify("chat", "b1", "");
+    assert_eq!(desk.commands("chat"), Some(2));
+    desk.notify("chat", "b1", "<status>completed</status>\n");
+    assert_eq!(desk.commands("chat"), Some(1));
+    // No notification comes for one that the model stops
+    desk.call("chat", "m3", "t3", "TaskStop", &json!({"task_id": "b2"}));
+    desk.result("chat", "t3", SECRET, &Value::Null);
+    assert_eq!(desk.commands("chat"), Some(0));
+}
+
+#[test]
+fn the_end_of_a_subagents_command_stands_in_the_sessions_file() {
+    let mut desk = Desk::with_session();
+    desk.note("chat", "a1", &json!({}));
+    let file = "chat/subagents/agent-a1";
+    // A subagent's file has no `toolUseResult`, so only the sentence tells the number
+    desk.call(file, "m1", "t1", "Bash", &on_background());
+    desk.result(
+        file,
+        "t1",
+        "Command running in background with ID: b1. Output is being written to: x",
+        &Value::Null,
+    );
+    desk.call(file, "m2", "t2", "Bash", &plain());
+    desk.result(
+        file,
+        "t2",
+        "Command did not complete within its 2s timeout and was moved to the background (ID: b2). Output",
+        &Value::Null,
+    );
+    // An ordinary result
+    desk.call(file, "m3", "t3", "Bash", &plain());
+    desk.result(file, "t3", "Command not found, ID: 7", &Value::Null);
+    assert_eq!(desk.commands("chat/a1"), Some(2));
+    assert_eq!(desk.commands("chat"), Some(0));
+    desk.notify("chat", "b1", "<status>completed</status>\n");
+    assert_eq!(desk.commands("chat/a1"), Some(1));
+    desk.notify("chat", "b2", "<status>failed</status>\n");
+    assert_eq!(desk.commands("chat/a1"), Some(0));
+}
+
+#[test]
+fn a_count_that_is_not_sure_is_empty() {
+    let mut desk = Desk::with_session();
+    desk.call("chat", "m1", "t1", "Bash", &plain());
+    assert_eq!(desk.commands("chat"), Some(1));
+    // The second one of the same message may wait for the first one
+    desk.call("chat", "m1", "t2", "Bash", &plain());
+    assert_eq!(desk.commands("chat"), None);
+    desk.say("chat", &json!({"type": "call-started", "toolUseId": "t2"}));
+    assert_eq!(desk.commands("chat"), Some(2));
+    desk.result("chat", "t1", SECRET, &Value::Null);
+    assert_eq!(desk.commands("chat"), Some(1));
+    // The next answer shows that all calls before it are over
+    desk.call("chat", "m2", "t3", "Read", &json!({}));
+    assert_eq!(desk.commands("chat"), Some(0));
+
+    // The line that a call runs can come before the call itself
+    desk.open(7, "chat", "waiting", moment(-60));
+    desk.call("chat", "m3", "t4", "Bash", &plain());
+    assert_eq!(desk.commands("chat"), None);
+    desk.say("chat", &json!({"type": "call-started", "toolUseId": "t5"}));
+    desk.call("chat", "m4", "t5", "Bash", &plain());
+    assert_eq!(desk.commands("chat"), Some(1));
+}
+
+#[test]
+fn a_command_of_an_earlier_program_does_not_count() {
+    let mut desk = Desk::with_session();
+    desk.call("chat", "m1", "t1", "Bash", &on_background());
+    desk.result("chat", "t1", SECRET, &json!({"backgroundTaskId": "b1"}));
+    assert_eq!(desk.commands("chat"), Some(1));
+    desk.alive.lock().unwrap().clear();
+    desk.open(9, "chat", "idle", moment(5));
+    assert_eq!(desk.commands("chat"), Some(0));
+}
+
+#[test]
+fn a_half_written_line_waits_for_its_end() {
+    let mut desk = Desk::with_session();
+    let file = format!("{HOME}/chat.jsonl");
+    let line = json!({"type": "assistant", "timestamp": moment(0), "effort": "low", "message": {
+        "id": "m1", "model": "claude-haiku-5-5", "content": []}})
+    .to_string();
+    let before = fs::read_to_string(desk.root.path().join(&file)).unwrap();
+    let old = desk.tree();
+    for end in (0..=line.len()).step_by(20) {
+        desk.write(&file, &format!("{before}{}", line.get(..end).unwrap()));
+        assert_eq!(desk.tree(), old);
+    }
+    desk.write(&file, &format!("{before}{line}\n"));
+    assert_eq!(desk.tree(), ["chat: Lamp, lamp, claude-haiku-5-5, low, 0"]);
+}
+
+#[test]
+fn a_line_that_cannot_be_read_leaves_only_the_count_empty() {
+    let mut desk = Desk::with_session();
+    desk.call("chat", "m1", "t1", "Read", &json!({}));
+    let file = format!("{HOME}/chat.jsonl");
+    let before = fs::read_to_string(desk.root.path().join(&file)).unwrap();
+    desk.write(&file, &format!("{before}{{\"type\": broken\n"));
+    assert_eq!(desk.tree(), ["chat: Lamp, lamp, claude-opus-5-6, high, -"]);
+    // A file that is written anew is read anew
+    desk.write(&file, &before);
+    assert_eq!(desk.tree(), ["chat: Lamp, lamp, claude-opus-5-6, high, 0"]);
+}
+
+#[test]
+fn a_small_file_that_is_half_written_is_read_again() {
+    let mut desk = Desk::with_session();
+    desk.note("chat", "a1", &json!({"description": "Reader"}));
+    let before = desk.tree();
+    for file in [
+        "sessions/7.json".to_owned(),
+        format!("{HOME}/chat/subagents/agent-a1.meta.json"),
+    ] {
+        let whole = fs::read_to_string(desk.root.path().join(&file)).unwrap();
+        for broken in ["", "{"] {
+            assert_eq!(desk.write(&file, broken), []);
+            assert!(desk.records.has_unread());
+        }
+        // The system need not notice it again
+        fs::write(desk.root.path().join(&file), whole).unwrap();
+        desk.look(Look::Again);
+        assert!(!desk.records.has_unread());
+        assert_eq!(desk.tree(), before);
+    }
+}
+
+#[test]
+fn a_chat_that_goes_to_another_folder_keeps_its_agents() {
+    let mut desk = Desk::with_session();
+    desk.call("chat", "m1", "t1", "Read", &json!({}));
+    desk.note("chat", "a1", &json!({"description": "Reader"}));
+    let before = desk.agents().join(" ");
+    let moved = "projects/-work-lamp--claude-worktrees-wick";
+    let root = desk.root.path().to_owned();
+    fs::create_dir_all(root.join(moved)).unwrap();
+    for name in ["chat.jsonl", "chat"] {
+        fs::rename(root.join(HOME).join(name), root.join(moved).join(name)).unwrap();
+    }
+    desk.notice(&[&format!("{HOME}/chat.jsonl"), &format!("{HOME}/chat")]);
+    assert_eq!(desk.agents().join(" "), before);
+    // What is new there is seen
+    desk.write(
+        &format!("{moved}/chat/subagents/agent-a1.meta.json"),
+        r#"{"finished": true}"#,
+    );
+    assert_eq!(desk.tree(), ["chat: Lamp, lamp, claude-opus-5-6, high, 0"]);
+}
+
+#[test]
+fn another_session_in_the_same_program_takes_the_place_of_the_first() {
+    let mut desk = Desk::with_session();
+    desk.note("chat", "a1", &json!({}));
+    desk.open(7, "next", "idle", moment(-60));
+    assert_eq!(desk.agents(), ["next"]);
+}
+
+#[test]
+fn chats_that_do_not_run_are_neither_read_nor_watched() {
+    let mut desk = Desk::with_session();
+    for home in [HOME, "projects/-work-other"] {
+        let old = json!({"type": "assistant", "message": {"model": "old"}});
+        desk.append(&format!("{home}/old.jsonl"), &old);
+        desk.write(
+            &format!("{home}/old/subagents/agent-a9.meta.json"),
+            &json!({}).to_string(),
+        );
+    }
+    desk.look(Look::All);
+    assert_eq!(desk.agents(), ["chat"]);
+    assert_eq!(desk.records.chats.keys().collect::<Vec<_>>(), ["chat"]);
+    if !cfg!(windows) {
+        let watched: Vec<PathBuf> = desk.records.folders().into_keys().collect();
+        assert_eq!(
+            watched,
+            [HOME, "sessions"].map(|folder| desk.root.path().join(folder))
+        );
+    }
+}
+
+#[test]
+fn old_subagents_are_not_read() {
+    let mut desk = Desk::with_session();
+    desk.note("chat", "a1", &json!({"finished": true}));
+    desk.say(
+        "chat/subagents/agent-a1",
+        &json!({"type": "user", "cwd": "/work"}),
+    );
+    desk.look(Look::All);
+    let subagent = &desk.records.chats["chat"].subagents["a1"];
+    assert_eq!(subagent.file.said, crate::lines::Said::default());
+}
+
+#[test]
+fn a_lost_event_makes_everything_new() {
+    let mut desk = Desk::with_session();
+    let note = desk.root.path().join(HOME).join("chat/subagents");
+    fs::create_dir_all(&note).unwrap();
+    fs::write(note.join("agent-a1.meta.json"), "{}").unwrap();
+    let missed = News {
+        missed: true,
+        ..News::default()
+    };
+    let reports = desk.look(Look::News(missed));
+    assert!(matches!(reports.as_slice(), [Report::Snapshot(all)] if all.len() == 2));
+}
+
+#[test]
+fn a_session_states_only_what_is_for_this_source_to_say() {
+    let mut desk = Desk::with_session();
+    desk.call("chat", "m1", "t1", "Read", &json!({}));
+    let facts = desk.floor.values().next().unwrap();
+    assert_eq!(
+        *facts,
+        Facts {
+            project: Some("lamp".to_owned()),
+            title: Some("Lamp".to_owned()),
+            model: Some("claude-opus-5-6".to_owned()),
+            effort: Some("high".to_owned()),
+            commands: Some(0),
+            ..Facts::new(opsfloor_claude::session("chat"), AgentKind::Session)
+        }
+    );
+}
+
+#[test]
+fn no_text_of_a_chat_gets_out() {
+    let mut desk = Desk::with_session();
+    desk.note(
+        "chat",
+        "a1",
+        &json!({"prompt": SECRET, "agentType": SECRET}),
+    );
+    let mut said = Vec::new();
+    for file in ["chat", "chat/subagents/agent-a1"] {
+        desk.call(file, "m1", "t1", "Bash", &on_background());
+        desk.result(file, "t1", SECRET, &json!({"stdout": SECRET}));
+        for line in [
+            json!({"type": "user", "timestamp": moment(0), "message": {"content": SECRET}, "gitBranch": SECRET}),
+            json!({"type": "assistant", "timestamp": moment(0), "message": {"id": "m2", "model": "claude-opus-5-6",
+                "content": [{"type": "text", "text": SECRET}, {"type": "thinking", "thinking": SECRET}]}}),
+            json!({"type": "queue-operation", "operation": "enqueue", "content": SECRET}),
+            json!({"type": "last-prompt", "lastPrompt": SECRET}),
+            json!({"type": SECRET}),
+        ] {
+            said.push(format!("{:?}", desk.say(file, &line)));
+        }
+    }
+    desk.notify("chat", "b1", "<status>completed</status>\n");
+    said.push(format!("{:?}", desk.look(Look::All)));
+    // What is kept, too, so that no later change can let it out by accident
+    said.push(format!("{:?}", desk.records.chats));
+    let said = said.concat();
+    assert!(said.contains("claude-opus-5-6"));
+    assert!(!said.contains(SECRET));
+}
+
+#[test]
+fn a_folder_is_named_as_claude_code_does() {
+    for (folder, name) in [
+        ("/work/alone", "-work-alone"),
+        (r"C:\work\alone", "C--work-alone"),
+        ("/work/.claude/a_b", "-work--claude-a-b"),
+    ] {
+        assert_eq!(folder_name(Path::new(folder)), name);
+    }
+}

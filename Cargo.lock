@@ -872,14 +872,15 @@ dependencies = [
 name = "opsfloor-claude-details"
 version = "0.1.0"
 dependencies = [
+ "jiff",
  "notify",
  "opsfloor-claude",
  "opsfloor-core",
+ "opsfloor-recordings",
  "serde",
  "serde_json",
  "sysinfo",
  "tempfile",
- "thiserror",
  "tokio",
  "tracing",
 ]
