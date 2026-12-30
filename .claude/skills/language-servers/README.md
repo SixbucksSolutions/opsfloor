@@ -66,5 +66,6 @@ tests MUST pass with it, and each computer needs `install.py` again.
 uv run .claude/skills/language-servers/test_router.py
 ```
 
-They take about two minutes. A class's name as an argument runs that class alone, and classes MAY run side by side, which takes 30 seconds. The
+**They MUST be run, and pass, before a push that changes anything in this folder or the version in `rust-toolchain.toml`.** The repository's check
+command does not run them, since they take about two minutes. A class's name as an argument runs that class alone, and classes MAY run side by side, which takes 30 seconds. The
 class `Real` plants mistakes in small projects of its own, in a temporary folder, with the real servers. It is skipped while one is missing.
