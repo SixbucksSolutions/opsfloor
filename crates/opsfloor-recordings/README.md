@@ -59,7 +59,10 @@ Files are named from `~/.claude`. "The chat's file" is `projects/<folder>/<sessi
 - **When it is there:** it is among the first lines, and comes with the file.
   - In the app on Linux, the file came 0.08 to 0.19 s after the start for the five dev leads of sprint 02, and 0.34 s for a session that was cleared.
   - With `claude -p`, the file comes with the first question, 0.01 s after it. A chat without a question has none.
-  - After `/clear` in a running program, it comes with the new file, up to 0.01 s after the status file names the new session.
+  - After `/clear` in a running program, it comes with the new file, within 0.02 s of the moment when the status file names the new session. On Linux it came with
+    that or just after, and on Windows also before.
+  - On Windows, a chat that an agent started with `claude -p` had it 1.1 and 2.8 s after the command was allowed. That is with the start of the shell and of the
+    program. For the app on Windows, the time is not measured.
 - **After `/clear` in the app,** the new list still says who started the session. It names every earlier self with `launch`, and the last one with `clear` too.
 - **After `/clear` outside of the app,** the new list has the last self alone. Who started it is only in the file of the first self.
 - **Opened again by another session,** with `--resume`: that one stands in the list too, after the first starter.
@@ -124,6 +127,8 @@ All else was alike: the files, their fields and the order of the statuses.
 | `killed` | Killed while a command and a subagent run |
 | `cleared` | Starts another chat with a shell command, and is cleared twice while that one runs on. Then it starts one more. Made on 2026-12-30 |
 | `launched` | **No recording of a program,** but the lines `derived-from` of real sessions of the Claude app, in the order of their files. `ms` only counts the lines. Taken on 2026-12-30 |
+
+`cleared` and `launched` of Windows were made on a laptop, and those of Linux on our development host.
 
 **In `launched` on Linux,** chat 1 is OpsFloor's architect, 2 to 4 are the dev leads that it started, 5 and 6 are what it became with each `/clear`, and 7 to 11
 are the dev leads that it started after that. **On Windows,** chat 1 is the keeper, 2 is what it became, and 3 and 4 are the dev leads that it started then.

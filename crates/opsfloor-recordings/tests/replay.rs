@@ -66,9 +66,6 @@ fn a_killed_chat_finishes_nothing() {
 #[test]
 fn a_chat_that_an_agent_starts_names_the_session_that_ran_the_command() {
     for system in SYSTEMS {
-        if system == "windows" {
-            continue;
-        }
         // Who ran a `claude` in the background, and whom each new chat names, both in the order of time
         let (mut ran, mut named, mut cleared) = (Vec::new(), Vec::new(), Vec::new());
         for event in load(system, "cleared").unwrap() {
@@ -111,9 +108,6 @@ fn a_chat_that_an_agent_starts_names_the_session_that_ran_the_command() {
 fn a_replay_ends_with_the_files_that_claude_left() {
     for system in SYSTEMS {
         for name in schema::all_names() {
-            if system == "windows" && name == "cleared" {
-                continue;
-            }
             let root = std::env::temp_dir().join(format!(
                 "opsfloor-replay-{system}-{name}-{}",
                 std::process::id()

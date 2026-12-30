@@ -1393,9 +1393,7 @@ fn cleared(system: &str, anew: bool) -> Vec<String> {
 
 #[test]
 fn a_chat_stays_under_its_starter_while_that_one_is_cleared_twice() {
-    // The one of Windows comes with the next commit
-    let system = "linux";
-    {
+    for system in ["linux", "windows"] {
         // The starter is 1, then 3, then 4. It starts 2 at first, and 5 when it is 4. Once it is closed, only its old names are known
         let seen = cleared(system, false);
         assert_eq!(

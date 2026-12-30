@@ -163,10 +163,6 @@ fn check_with(name: &str, line: &str) -> Vec<Finding> {
 fn recordings_hold_nothing_private() {
     for system in schema::SYSTEMS {
         for name in schema::all_names() {
-            // This one is made on Windows with this very commit, and comes with the next one
-            if system == "windows" && name == "cleared" {
-                continue;
-            }
             assert!(
                 folder()
                     .join(system)
