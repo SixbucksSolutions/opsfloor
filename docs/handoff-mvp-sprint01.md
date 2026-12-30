@@ -26,9 +26,8 @@ Every story of a turn starts at the same moment, and every story of a turn block
 
 ## Where it stands
 
-On 2026-12-29 at 11:12pm Eastern, T01, T02 and T03 were merged and in Ready For Review. `#0029`, Terry's demo, is in Needs Terry, with its steps in a comment.
-Terry asked for all leases to end that night, so both hosts are stopped. The Windows test host and its disk are deleted, and the Linux host's disk stays. The keeper
-takes the Linux lease again for the demo, with the line in [AGENTS.md](../AGENTS.md). Small findings for later are on `#0053`.
+**Sprint 01 is done.** Terry walked the demo `#0029` on 2026-12-30. All five steps passed, and he moved all twelve cards of the sprint to Completed. Sprint 02 is
+`#0030`, and is not split into stories yet. Small findings for later are on `#0053`.
 
 ## Who does what
 
