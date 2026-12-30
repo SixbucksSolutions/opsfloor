@@ -33,6 +33,14 @@ OpsFloor writes these names in plain text, to say which lab made an agent and wh
 | Two machines in a rack | Another machine |
 | A dashed frame with a question mark | A machine that the page does not know |
 
+The marks of the two speeds are in [`web/src/speed/`](web/src/speed), and were drawn for OpsFloor too:
+
+| Mark | Stands for |
+|---|---|
+| One bolt | An agent in Fast |
+| Two bolts beside each other | An agent in Ultrafast |
+
+- **A bolt for speed is a common sign, and Codex has one of its own.** Ours has the idea alone: each was drawn from nothing, and no file of Codex was opened, copied or traced for it. An owner's icon MUST NOT come in here either.
 - **A mark of ours MUST NOT look like the owner's.** So the A has no slash, the O is no circle, the cloud has no smile, and none has an owner's colors.
 - **An owner's logo MUST NOT come in** without that owner's permission, written down here with its date. The license of a collection of icons is none: it
   does not cover the trademark.
