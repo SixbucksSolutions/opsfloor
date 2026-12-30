@@ -10,6 +10,7 @@ use serde::{
     de::{Error, IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
 
+use super::script;
 use crate::thread::Failure;
 
 /// How many characters of a title are kept.
@@ -69,6 +70,8 @@ pub(super) struct Payload {
     pub(super) effort: Option<String>,
     #[serde(deserialize_with = "loose")]
     pub(super) thread_settings: Option<Settings>,
+    #[serde(deserialize_with = "loose")]
+    pub(super) approval_policy: Policy,
 
     // Of a turn
     #[serde(deserialize_with = "loose")]
@@ -85,6 +88,9 @@ pub(super) struct Payload {
     pub(super) name: Option<String>,
     #[serde(deserialize_with = "loose")]
     pub(super) namespace: Option<String>,
+    /// The script of an `exec`, or what another tool was given.
+    #[serde(deserialize_with = "loose")]
+    pub(super) input: Script,
 
     /// What is finished, in a thread of today.
     #[serde(deserialize_with = "loose")]
@@ -186,6 +192,35 @@ pub(super) struct Spawn {
     pub(super) agent_path: Option<String>,
 }
 
+/// What the script of a call does. Its text is not kept.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Script {
+    pub(super) asks_for_access: bool,
+    pub(super) asks_a_question: bool,
+}
+
+/// When Codex asks for permission.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Policy {
+    /// Codex refuses more access by itself, and asks neither its reviewer nor a person. `false` for a policy that is not known.
+    pub(super) refuses_access: bool,
+}
+
+/// A policy that says for each sort of prompt whether Codex asks.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EachSort {
+    #[serde(deserialize_with = "loose")]
+    granular: Granular,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Granular {
+    #[serde(deserialize_with = "loose")]
+    request_permissions: Option<bool>,
+}
+
 /// What the error of a turn means. Its text is not kept.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Failed(pub(super) Option<Failure>);
@@ -281,6 +316,10 @@ trait Loose: Default {
         Self::default()
     }
 
+    fn truth(_truth: bool) -> Self {
+        Self::other()
+    }
+
     /// Any other value that is no list, no object and not `null`.
     fn other() -> Self {
         Self::default()
@@ -320,11 +359,11 @@ impl<'de, T: Loose> Visitor<'de> for AnyForm<T> {
         formatter.write_str("any value")
     }
 
-    fn visit_bool<E>(self, _value: bool) -> Result<T, E>
+    fn visit_bool<E>(self, value: bool) -> Result<T, E>
     where
         E: Error,
     {
-        Ok(T::other())
+        Ok(T::truth(value))
     }
 
     fn visit_i64<E>(self, _value: i64) -> Result<T, E>
@@ -387,6 +426,39 @@ impl Loose for Option<String> {
 impl Loose for Option<u64> {
     fn number(number: u64) -> Self {
         Some(number)
+    }
+}
+
+impl Loose for Option<bool> {
+    fn truth(truth: bool) -> Self {
+        Some(truth)
+    }
+}
+
+impl Loose for Script {
+    fn text(text: &str) -> Self {
+        Self {
+            asks_for_access: script::calls(text, script::ACCESS),
+            asks_a_question: script::calls(text, script::QUESTION),
+        }
+    }
+}
+
+impl Loose for Policy {
+    fn text(text: &str) -> Self {
+        Self {
+            refuses_access: text == "never",
+        }
+    }
+
+    fn object<'de, A>(object: A) -> Result<Self, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let policy: EachSort = fields(object)?;
+        Ok(Self {
+            refuses_access: policy.granular.request_permissions == Some(false),
+        })
     }
 }
 
@@ -558,5 +630,6 @@ object!(
     Item,
     Spawn,
     Piece,
+    Granular,
     Connection
 );

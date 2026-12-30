@@ -11,7 +11,7 @@ use super::{
     calls::Calls,
     line::{Item, Line, Made, Payload, Settings, Source, Title},
 };
-use crate::thread::{Question, Sort, Thread};
+use crate::thread::{Asking, Asks, Question, Sort, Thread};
 
 /// The first line does not say which thread this is, so nothing that comes after it can be understood.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,6 +34,8 @@ pub(super) struct Said {
     begun_by: BegunBy,
     /// The calls of the last turn.
     calls: Calls,
+    /// Whether Codex refuses more access by itself in the turn that is open. It can change with each turn.
+    refuses_access: bool,
     /// In which turn each open question was asked, in the order of the thread's questions.
     asked_in: Vec<Option<String>>,
 }
@@ -100,6 +102,7 @@ impl Said {
                 keep(&mut thread.folder, said.cwd);
                 keep(&mut thread.model, said.model);
                 thread.effort = said.effort;
+                self.refuses_access = said.approval_policy.refuses_access;
             }
             (Some("token_usage_record"), _) => self.calls.answered(at),
             (Some("event_msg"), Some("thread_settings_applied")) => {
@@ -131,10 +134,20 @@ impl Said {
             }
             (Some("response_item"), Some("agent_message")) => self.begun_by = BegunBy::Known,
             (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
+                if let Some(id) = &said.call_id {
+                    let asks = asks(&said).into_iter();
+                    let asks = asks.filter(|what| *what != Asks::Access || !self.refuses_access);
+                    thread.asking.extend(asks.map(|what| Asking {
+                        id: id.clone(),
+                        asked_at: at,
+                        what,
+                    }));
+                }
                 self.calls.begin(said, at);
             }
             (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
                 if let Some(id) = said.call_id {
+                    thread.asking.retain(|asking| asking.id != id);
                     self.calls.end(&id, at);
                 }
             }
@@ -206,6 +219,7 @@ impl Said {
             return;
         };
         self.calls.new_turn();
+        self.refuses_access = false;
         self.begun_by = BegunBy::NotSaid;
         if let Some(begun) = said.turn_attribution {
             // The first line of the file stays as it is when somebody opens a chat of `codex exec` in the app. This one says who runs it now.
@@ -269,6 +283,20 @@ impl Said {
             .push(turn.or_else(|| thread.open_turn().map(|turn| turn.id.clone())));
         thread.questions.push(Question { id, asked_at });
     }
+}
+
+/// What this call, or the script that it runs, asks a person for by its name.
+fn asks(call: &Payload) -> Vec<Asks> {
+    let (access, question) = match (call.namespace.as_deref(), call.name.as_deref()) {
+        (None, Some("exec")) => (call.input.asks_for_access, call.input.asks_a_question),
+        // A model that has no scripts calls the tool itself (read at 0.180.0 on 2026-12-30, not tried)
+        (Some("permissions"), Some("request_permissions")) => (true, false),
+        (Some("message_user"), Some("request_user_input")) => (false, true),
+        _ => (false, false),
+    };
+    let access = access.then_some(Asks::Access);
+    let question = question.then_some(Asks::Question);
+    access.into_iter().chain(question).collect()
 }
 
 /// What sort of thread it is, and the name of its task where another agent gave it one.

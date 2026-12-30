@@ -1141,3 +1141,213 @@ fn a_subagent_goes_on_calling_while_its_chat_is_opened() {
     let seen = &world.seen[&id(SUBAGENT).to_string()];
     assert_eq!(seen.len(), before, "It called all the time: {seen:?}");
 }
+
+/// The lead's or the subagent's thread with an open call for more access from this moment.
+fn asking(thread: Thread, called_at: i64) -> Thread {
+    asking_for(AsksFor::Access, thread, called_at)
+}
+
+fn asking_for(what: AsksFor, thread: Thread, called_at: i64) -> Thread {
+    Thread {
+        asking: vec![Asking {
+            id: format!("call-{called_at}"),
+            asked_at: at(called_at),
+            what,
+        }],
+        ..thread
+    }
+}
+
+#[test]
+fn an_open_call_for_more_access_is_a_call_without_any_hook() {
+    let news: [News<'_>; 2] = [&|world| world.open(LEAD, Some(7)), &|world| {
+        world.write(&asking(chat(vec![turn(100, None)]), 1000));
+    }];
+    for is_hook_heard in [true, false] {
+        for apart in [0, 40, 700] {
+            in_every_order(1010, apart, &news, |mut world| {
+                world.is_hook_heard = is_hook_heard;
+                world.until(60_000);
+                assert_eq!(world.does(LEAD), Some(CALLS));
+                let seen = &world.seen[&id(LEAD).to_string()];
+                let (since, _) = seen.last().unwrap();
+                assert_eq!(*since, 2000, "{seen:?}");
+                // Another note takes nothing from it
+                world.note(note(Kind::Turn, 150));
+                assert_eq!(world.does(LEAD), Some(CALLS));
+                // Its output is there, and the script or the turn goes on
+                world.write(&chat(vec![turn(100, None)]));
+                assert_eq!(world.does(LEAD), Some(WORKS));
+            });
+        }
+    }
+}
+
+#[test]
+fn a_call_for_more_access_that_nobody_is_asked_about_never_flashes() {
+    let mut world = World::new(1000);
+    world.open(LEAD, Some(7));
+    world.write(&asking(chat(vec![turn(100, None)]), 1000));
+    world.until(1900);
+    // Its output came, and nobody reported that
+    world.put(&chat(vec![turn(100, None)]));
+    world.until(20_000);
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+}
+
+#[test]
+fn a_subagent_that_asks_for_more_access_calls_by_itself() {
+    let mut world = World::new(1000);
+    world.open(LEAD, Some(7));
+    world.open(SUBAGENT, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    world.write(&asking(subagent(vec![turn(200, None)]), 1000));
+    world.until(3000);
+    assert_eq!(world.does(SUBAGENT), Some(CALLS));
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+}
+
+#[test]
+fn the_hook_and_the_file_tell_of_one_wait() {
+    let news: [News<'_>; 3] = [
+        &|world| world.open(LEAD, Some(7)),
+        &|world| world.write(&asking(chat(vec![turn(100, None)]), 1000)),
+        &|world| world.note(note(Kind::Asks, 1005)),
+    ];
+    in_every_order(1010, 40, &news, |mut world| {
+        world.until(9000);
+        assert_eq!(world.does(LEAD), Some(CALLS));
+        // The answer ends both at once
+        world.outputs.insert(at(9000));
+        world.write(&chat(vec![turn(100, None)]));
+        world.until(20_000);
+        assert_eq!(world.does(LEAD), Some(WORKS));
+        let calls = &world.seen[&id(LEAD).to_string()];
+        let calls = calls.iter().filter(|(_, state)| *state == Some(CALLS));
+        assert_eq!(calls.count(), 1, "{:?}", world.seen);
+    });
+}
+
+#[test]
+fn more_access_that_the_reviewer_answers_is_nobodys_call() {
+    let news: [News<'_>; 4] = [
+        &|world| world.open(LEAD, Some(7)),
+        &|world| world.write(&asking(chat(vec![turn(100, None)]), 1000)),
+        &|world| world.open(REVIEWER, Some(7)),
+        &|world| world.write(&reviewer(LEAD, vec![turn(1006, None)])),
+    ];
+    in_every_order(1010, 40, &news, |mut world| {
+        world.until(4000);
+        world.write(&reviewer(LEAD, vec![turn(1006, Some(4000))]));
+        // The script goes on for long
+        world.until(90_000);
+        assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+    });
+}
+
+#[test]
+fn more_access_goes_to_the_person_when_the_review_fails() {
+    let mut world = World::new(1000);
+    world.open(LEAD, Some(7));
+    world.open(REVIEWER, Some(7));
+    world.write(&asking(chat(vec![turn(100, None)]), 1000));
+    world.write(&reviewer(LEAD, vec![turn(1006, None)]));
+    world.until(5000);
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+    world.write(&reviewer(LEAD, vec![failed(1006, 5000)]));
+    world.until(5010);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+}
+
+#[test]
+fn a_script_that_works_before_it_asks_the_reviewer_calls_only_until_then() {
+    let mut world = World::new(1000);
+    world.open(LEAD, Some(7));
+    world.open(REVIEWER, Some(7));
+    world.write(&asking(chat(vec![turn(100, None)]), 1000));
+    world.write(&reviewer(LEAD, vec![turn(200, Some(300))]));
+    world.until(8000);
+    // Nothing on file says that nobody is asked yet
+    assert_eq!(world.does(LEAD), Some(CALLS));
+    for ended_at in [None, Some(9000)] {
+        let turns = vec![turn(200, Some(300)), turn(8000, ended_at)];
+        world.write(&reviewer(LEAD, turns));
+        assert_eq!(world.does(LEAD), Some(WORKS));
+    }
+    world.until(60_000);
+    assert_eq!(world.does(LEAD), Some(WORKS));
+}
+
+#[test]
+fn a_chat_that_was_killed_while_it_asked_for_more_access_is_calm_when_it_is_opened_again() {
+    let mut world = World::new(1000);
+    world.open(LEAD, Some(7));
+    // The output never comes
+    let killed = asking(chat(vec![turn(100, None)]), 1000);
+    world.write(&killed);
+    world.until(5000);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+    world.close(LEAD);
+    assert_eq!(world.does(LEAD), None);
+    world.until(9000);
+    world.open(LEAD, Some(8));
+    world.until(20_000);
+    assert_eq!(world.does(LEAD), Some(State::Idle));
+    let again = chat(vec![turn(100, Some(20_000)), turn(20_000, None)]);
+    world.write(&asking(again, 21_000));
+    world.until(23_000);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+}
+
+#[test]
+fn a_question_on_which_the_turn_waits_calls_for_an_answer() {
+    let answer = Some(State::Waiting(Some(WaitingFor::Answer)));
+    let news: [News<'_>; 3] = [
+        &|world| world.open(LEAD, Some(7)),
+        &|world| {
+            let chat = chat(vec![turn(100, None)]);
+            world.write(&asking_for(AsksFor::Question, chat, 1000));
+        },
+        // It answers prompts, and never a question
+        &|world| {
+            world.open(REVIEWER, Some(7));
+            world.write(&reviewer(LEAD, vec![turn(900, None)]));
+        },
+    ];
+    in_every_order(1010, 40, &news, |mut world| {
+        world.until(60_000);
+        assert_eq!(world.does(LEAD), answer);
+        let (since, _) = *world.seen[&id(LEAD).to_string()].last().unwrap();
+        assert_eq!(since, 2000, "{:?}", world.seen);
+        world.write(&reviewer(LEAD, vec![turn(900, Some(60_000))]));
+        world.until(61_000);
+        assert_eq!(world.does(LEAD), answer);
+        world.write(&chat(vec![turn(100, None)]));
+        assert_eq!(world.does(LEAD), Some(WORKS));
+        assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+    });
+}
+
+#[test]
+fn a_question_and_a_prompt_are_one_call_for_permission() {
+    let mut world = World::new(1000);
+    world.open(LEAD, Some(7));
+    let mut both = asking_for(AsksFor::Question, chat(vec![turn(100, None)]), 1000);
+    both.asking.extend(asking(chat(vec![]), 1000).asking);
+    world.write(&both);
+    world.until(3000);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+}
+
+#[test]
+fn a_question_that_codex_refuses_never_flashes() {
+    let mut world = World::new(1000);
+    world.open(LEAD, Some(7));
+    let refused = chat(vec![turn(100, None)]);
+    world.write(&asking_for(AsksFor::Question, refused, 1000));
+    world.until(1010);
+    world.write(&chat(vec![turn(100, None)]));
+    world.until(20_000);
+    let seen = &world.seen[&id(LEAD).to_string()];
+    assert_eq!(seen.as_slice(), [(1000, Some(WORKS))]);
+}

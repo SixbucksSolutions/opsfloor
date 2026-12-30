@@ -78,9 +78,32 @@ pub struct Question {
     pub asked_at: Timestamp,
 }
 
+/// A call that asks a person by its name and has no output yet. While a person is asked, Codex holds that output back (tried on 2026-12-30 with 0.180.0
+/// on Linux), so the thread waits. No hook runs for it.
+///
+/// That is a fixed name in the code of the call, and no reading of the chat (docs/adr/0004).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Asking {
+    /// Codex's own ID of the call that asks.
+    pub id: String,
+    /// When the call was made, by the time of the line. The script around it can ask later than that.
+    pub asked_at: Timestamp,
+    /// What it asks for.
+    pub what: Asks,
+}
+
+/// What a call can ask for by its name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Asks {
+    /// More access than the sandbox gives. That is a wait for permission, and Codex's reviewer can answer it too.
+    Access,
+    /// An answer to a question on which the turn waits, as in Plan mode. Only a person gives that.
+    Question,
+}
+
 /// What all lines of one thread's file say together. What they do not say is `None`, and never a guess.
 ///
-/// It says nothing about a wait for permission, since the file does not.
+/// Of the waits for permission it says only those of a call that asks by its name ([`asking`](Thread::asking)), since the file has no others.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Thread {
     /// Codex's own ID.
@@ -113,6 +136,11 @@ pub struct Thread {
     /// Every question that is still open, the oldest first. A thread can be idle with one, since newer models ask and end their turn. The
     /// reader takes a question out when it is over, by the rule in `docs/contract.md`. Whether it was answered or dropped is not known.
     pub questions: Vec<Question>,
+    /// Every open call that asks by its name, the oldest first. It ends with its output or its turn. One for more access is not here when Codex refuses
+    /// that by itself in this turn. Whether a person has to answer it, [`asks_a_person_since`] tells, as for a prompt that the hook noted.
+    ///
+    /// [`Thread::facts`] says nothing of these, since a call that Codex refuses is here for a moment too.
+    pub asking: Vec<Asking>,
 }
 
 impl Thread {
@@ -131,6 +159,7 @@ impl Thread {
             answers_itself: false,
             turns: Vec::new(),
             questions: Vec::new(),
+            asking: Vec::new(),
         }
     }
 
@@ -171,6 +200,7 @@ impl Thread {
         {
             turn.ended_at = Some(ended_at);
             turn.failed = Some(failure);
+            self.asking.clear();
         }
     }
 
@@ -186,6 +216,8 @@ impl Thread {
     }
 
     fn end_open_turn(&mut self, ended_at: Timestamp) {
+        // Codex refuses what is still open then
+        self.asking.clear();
         if let Some(turn) = self.turns.last_mut() {
             turn.ended_at.get_or_insert(ended_at);
         }
@@ -300,6 +332,21 @@ pub fn asks_a_person_since<'threads>(
         since = since.max(failed_for_good_at(turn, &turns)?);
     }
     Some(since)
+}
+
+/// When a call for more access asked, one of [`Thread::asking`], for [`asks_a_person_since`] and [`was_reviewed`]. The script around it can do other things first, so when a
+/// review began later than the call, it is when the first of those did. `called_at` is the time of the call.
+#[must_use]
+pub fn access_asked_at<'threads>(
+    asking: &str,
+    called_at: Timestamp,
+    threads: impl IntoIterator<Item = &'threads Thread>,
+) -> Timestamp {
+    reviews(asking, threads)
+        .map(|turn| turn.began_at)
+        .filter(|began_at| *began_at >= called_at)
+        .min()
+        .unwrap_or(called_at)
 }
 
 /// Whether the reviewer has answered what the thread `asking` asked at this moment. Then [`asks_a_person_since`] stays `None`, whatever comes later,

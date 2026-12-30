@@ -1,6 +1,6 @@
 # The hook for Codex
 
-RFC 2119 keywords; the capitals are load-bearing. For Terry, on Windows with PowerShell. **With it, OpsFloor sees when a Codex chat asks you for permission.** Without it, nothing on the computer says so, and OpsFloor
+RFC 2119 keywords; the capitals are load-bearing. For Terry, on Windows with PowerShell. **With it, OpsFloor sees when a Codex chat asks you for permission.** Without it, nothing on the computer says so for most prompts, and OpsFloor
 names the chats whose prompts it cannot see.
 
 **Only you set it up.** OpsFloor MUST NOT write Codex's `hooks.json` by itself, and no agent MAY.
@@ -150,7 +150,19 @@ In the other order nothing breaks, and Codex reports a failed hook each time.
 
 ## What it does not see
 
-- **A question from a connected tool,** such as an MCP server that asks you to fill something in. Codex runs no hook for it.
+Codex runs no hook for these, and OpsFloor does not see them, so the light stays calm. [The whole list](existing-tools.md#every-way-in-which-codex-waits-for-a-person) says how we know each.
+
+- **A question from a connected tool,** such as an MCP server that asks you to fill something in, or an app that you have to sign in to again.
+- **A plugin that Codex suggests to install,** and an MCP server that a skill needs and that is missing.
+- **A script that asks for something after it went into the background.**
+
+**These run no hook either, and OpsFloor sees them all the same,** since the chat's own file names them (tried on Linux on 2026-12-30):
+
+- **Codex asks for more access than its sandbox gives,** such as for a file outside of its folder.
+- **The model asks you a question,** in Plan mode too.
+
+What the hook cannot say:
+
 - **Who answers.** With "Approve for me", Codex's own reviewer answers most prompts, and the hook runs for those too. OpsFloor tells them apart by the reviewer's own record, so the light stays calm for them. When a prompt is too large for the reviewer, Codex asks
   you after all, at once or up to 15 seconds later (tried on Linux on 2026-12-30). OpsFloor sees that too, and the light comes on then.
 
