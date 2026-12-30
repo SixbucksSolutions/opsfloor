@@ -212,6 +212,7 @@
           "parent_from",
           "model",
           "effort",
+          "speed",
           "site",
           "project",
           "folder",
@@ -320,6 +321,17 @@
           "site": {
             "$ref": "#/components/schemas/SiteId",
             "description": "Where it runs."
+          },
+          "speed": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Speed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How fast the model answers. `null` when nobody knows, which a client MUST NOT show as `standard`."
           },
           "status": {
             "$ref": "#/components/schemas/Status",
@@ -623,7 +635,7 @@
       "Light": {
         "type": "object",
         "description": "The light, with everybody who needs a person and all that OpsFloor cannot see.",
-        "required": ["state", "calls", "gaps", "unclear"],
+        "required": ["state", "calls", "gaps", "unclear", "prompts_unseen"],
         "properties": {
           "calls": {
             "type": "array",
@@ -638,6 +650,13 @@
               "$ref": "#/components/schemas/Gap"
             },
             "description": "Why the light is not known, or why there may be more calls."
+          },
+          "prompts_unseen": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentId"
+            },
+            "description": "Agents that OpsFloor sees, and whose prompts it would not notice: one of them may wait and look as if it worked. They do not change\n`state`, so a client MUST say in words which they are, also when the light is calm. Each is in the list of agents, and none is in\n`unclear`."
           },
           "state": {
             "$ref": "#/components/schemas/LightState",
@@ -732,6 +751,11 @@
         "type": "string",
         "description": "What sort of machine it is, for its logo.",
         "enum": ["laptop", "aws", "other"]
+      },
+      "Speed": {
+        "type": "string",
+        "description": "How fast its model answers, by what its lab was asked for. Each source puts the word of its lab into one of these, and what it does\nnot know into none: never into `standard`.",
+        "enum": ["standard", "fast", "ultrafast"]
       },
       "Status": {
         "type": "string",

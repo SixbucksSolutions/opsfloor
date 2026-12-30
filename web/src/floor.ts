@@ -10,6 +10,7 @@ import type {
   LightState,
   Site,
   SiteId,
+  Speed,
   Status,
   WaitingFor,
   Watched,
@@ -26,7 +27,10 @@ export interface PageLight extends Omit<Light, "calls" | "gaps"> {
   readonly gaps: readonly PageGap[];
 }
 
-/** Whether OpsFloor sees everybody. If not, somebody may call whom it does not know, and the page MUST say so. */
+/**
+ * Whether OpsFloor sees everybody. If not, somebody may call whom it does not know, and the page MUST say so. An agent in `prompts_unseen` is seen,
+ * and only a prompt of it would not be. It does not count here, since it does not change the light, and the light names it all the same.
+ */
 export function seesEverything({
   gaps,
   unclear,
@@ -53,6 +57,7 @@ const unlit: PageLight = {
   calls: new Map(),
   gaps: [],
   unclear: [],
+  prompts_unseen: [],
 };
 
 /** What the page has before the first news. Nobody knows yet whether anybody calls, so the light is not calm. */
@@ -106,6 +111,7 @@ const statuses: readonly Status[] = [
   "ended",
   "unknown",
 ];
+const speeds: readonly Speed[] = ["standard", "fast", "ultrafast"];
 const needs: readonly WaitingFor[] = ["permission", "answer", "other"];
 const lights: readonly LightState[] = ["on", "calm", "unknown"];
 const watchable: readonly Watched[] = ["agents", "cards"];
@@ -117,10 +123,12 @@ function understoodNeed(need: WaitingFor | null): WaitingFor | null {
 
 /**
  * An agent in words that this page knows. A page that stays open while OpsFloor is updated can get new ones, and a new status is unknown to it.
+ * So is a new speed, which has no word at all then.
  */
 function understood(agent: Agent): Agent {
   return {
     ...agent,
+    speed: speeds.find((one) => one === agent.speed) ?? null,
     status: statuses.find((one) => one === agent.status) ?? "unknown",
     waiting_for: understoodNeed(agent.waiting_for),
   };
@@ -144,6 +152,7 @@ function understoodLight(before: PageLight, light: Light): PageLight {
     })),
     // An ID that is there twice would be drawn twice, and Svelte refuses that.
     unclear: [...new Set(light.unclear)],
+    prompts_unseen: [...new Set(light.prompts_unseen)],
   };
 }
 
@@ -183,6 +192,10 @@ function lightFor({ agents, said }: Pick<Floor, "agents" | "said">): PageLight {
         ...said,
         state: said.state === "on" ? "on" : "unknown",
         unclear: unclear.map(({ id }) => id),
+        // Each agent is named once.
+        prompts_unseen: said.prompts_unseen.filter(
+          (id) => agents.get(id)?.status !== "unknown",
+        ),
       };
 }
 

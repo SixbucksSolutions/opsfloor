@@ -189,7 +189,8 @@ fn it_is_calm_only_when_every_source_reports_and_nobody_calls() {
             state: LightState::Calm,
             calls: Vec::new(),
             gaps: Vec::new(),
-            unclear: Vec::new()
+            unclear: Vec::new(),
+            prompts_unseen: Vec::new(),
         }
     );
 
@@ -316,6 +317,56 @@ fn an_agent_that_nobody_can_tell_about_never_leaves_it_calm() {
 
     test.say_agents(changed(does(State::Idle)));
     assert_eq!(test.state(), LightState::Calm);
+}
+
+#[test]
+fn an_agent_whose_prompts_nobody_would_see_is_named_and_the_light_keeps_its_state() {
+    let unseen = |state| Facts {
+        prompts_unseen: true,
+        ..does(state)
+    };
+    let id = AgentId::of(&chat());
+    let mut test = Test::with(vec![does(State::Working)], Vec::new());
+    assert_eq!(test.floor.light().prompts_unseen, []);
+
+    let events = test.say_agents(changed(unseen(State::Working)));
+    let light = test.floor.light();
+    assert_eq!(
+        (light.state, &*light.prompts_unseen, light.unclear.len()),
+        (LightState::Calm, &[id][..], 0)
+    );
+    assert_eq!(events, [Event::Light { light }], "And nothing else changed");
+
+    // Another call does not take it out, and neither does one of its own, such as for a question.
+    test.say_cards(Report::Cards(vec![calls(7, None)]));
+    let light = test.floor.light();
+    assert_eq!(
+        (light.state, light.prompts_unseen),
+        (LightState::On, vec![id])
+    );
+    test.say_cards(Report::Cards(Vec::new()));
+    test.say_agents(changed(unseen(ASKS)));
+    let light = test.floor.light();
+    assert_eq!(
+        (light.state, light.prompts_unseen),
+        (LightState::On, vec![id])
+    );
+
+    // Nobody can tell what this one does at all, which says more. It is named once.
+    test.say_agents(changed(unseen(State::Unknown)));
+    let light = test.floor.light();
+    assert_eq!((light.unclear, light.prompts_unseen), (vec![id], vec![]));
+
+    test.say_agents(changed(unseen(State::Ended)));
+    assert_eq!(test.floor.light().prompts_unseen, []);
+
+    // A silent source is a gap, which stands for its agents.
+    test.say_agents(changed(unseen(State::Working)));
+    test.at(30).say_cards(Report::Heartbeat);
+    test.at(45);
+    test.floor.notice_silence(test.now);
+    let light = test.floor.light();
+    assert_eq!((light.gaps.len(), light.prompts_unseen), (1, vec![]));
 }
 
 #[test]
@@ -513,6 +564,24 @@ fn a_subagent_that_waits_is_answered_in_its_session() {
         Some(AgentId::of(&key("anthropic", "chat/helper")))
     );
     assert_eq!(call.answer_url.as_deref(), Some(LINK));
+}
+
+#[test]
+fn a_link_that_a_subagent_shares_with_its_session_is_that_of_the_session() {
+    let helper = Facts {
+        state: Some(State::Working),
+        open_url: Some(LINK.to_owned()),
+        ..Facts::new(
+            key("openai", "helper"),
+            AgentKind::Subagent { session: chat() },
+        )
+    };
+    let agents = vec![does(State::Working), helper];
+    let cards = vec![worked_on(8, &[(LINK, 1)]), calls(7, Some(LINK))];
+    let test = Test::with(agents, cards);
+    assert_eq!(test.only_call().agent, Some(AgentId::of(&chat())));
+    assert!(test.agent(&chat()).ticket.is_some());
+    assert_eq!(test.agent(&key("openai", "helper")).ticket, None);
 }
 
 #[test]

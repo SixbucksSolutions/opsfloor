@@ -104,7 +104,8 @@ pub struct Gap {
 pub enum LightState {
     /// Somebody does. When `gaps` or `unclear` holds anything, there may be more than `calls` says, and a client MUST say so.
     On,
-    /// Nobody does, every source reports, and OpsFloor can tell what each agent does.
+    /// Nobody does, every source reports, and OpsFloor can tell what each agent does. When `prompts_unseen` holds anything, a client MUST
+    /// say so beside it.
     Calm,
     /// No call is known, and `gaps` and `unclear` say what OpsFloor cannot see. A client MUST NOT show this as calm.
     #[default]
@@ -124,11 +125,20 @@ pub struct Light {
     /// Agents that are `unknown` although their source reports: it cannot tell what they do, so one of them may wait. Those of a source
     /// that is silent are not in here, since a gap stands for them. Each is in the list of agents.
     pub unclear: Vec<AgentId>,
+    /// Agents that OpsFloor sees, and whose prompts it would not notice: one of them may wait and look as if it worked. They do not change
+    /// `state`, so a client MUST say in words which they are, also when the light is calm. Each is in the list of agents, and none is in
+    /// `unclear`.
+    pub prompts_unseen: Vec<AgentId>,
 }
 
 impl Light {
-    /// The light for these. A known call wins over all that OpsFloor cannot see.
-    pub(crate) const fn of(calls: Vec<Call>, gaps: Vec<Gap>, unclear: Vec<AgentId>) -> Self {
+    /// The light for these. A known call wins over all that OpsFloor cannot see, and `prompts_unseen` does not count for the state.
+    pub(crate) const fn of(
+        calls: Vec<Call>,
+        gaps: Vec<Gap>,
+        unclear: Vec<AgentId>,
+        prompts_unseen: Vec<AgentId>,
+    ) -> Self {
         let state = if !calls.is_empty() {
             LightState::On
         } else if gaps.is_empty() && unclear.is_empty() {
@@ -141,6 +151,7 @@ impl Light {
             calls,
             gaps,
             unclear,
+            prompts_unseen,
         }
     }
 }

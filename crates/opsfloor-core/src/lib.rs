@@ -27,6 +27,7 @@
 //!   It never guesses. When no agent has that link, or more than one, the call has no agent.
 //! - The [light](light::Light) is on while a call is known, also when a source is silent. It is calm only when every source reports, those
 //!   of the cards and those of the agents, when no agent is `unknown`, and nobody calls. Otherwise it is not known.
+//! - An agent whose prompts nobody would notice ([`source::Facts::prompts_unseen`]) is named in the light, and does not change its state.
 //!
 //! # Silence
 //!

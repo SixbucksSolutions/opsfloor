@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use crate::{
-    agent::{AgentKey, Lab, ParentFrom, WaitingFor},
+    agent::{AgentKey, Lab, ParentFrom, Speed, WaitingFor},
     card::{Board, Card, CardCall, CardFacts, CardNumber, Signature},
     event::Event,
     floor::{Floor, Now},
@@ -187,6 +187,12 @@ const STRANGER_CHAT: &str = "claude://claude.ai/epitaxy/made-up-stranger";
 /// | 111 s | Nobody can tell what the keeper does, although its source reports | Not known, for the keeper |
 /// | 113 s | The keeper is idle again | Calm |
 ///
+/// Prompts of the reader, a subagent of the dev lead, would not be noticed from 0.5 s to 5 s and from 54 s to 60 s. The light keeps its state
+/// then. So the story has each state of the light with such an agent and without one.
+///
+/// There is an agent at each speed: the keeper and the helper are at the standard one, the architect and the reader in Fast, the dev lead is
+/// in Ultrafast, and nobody knows that of the visitor.
+///
 /// `start` is when the story begins, for the times that the cards have.
 #[must_use]
 pub fn story(start: Timestamp) -> Vec<FakeSource> {
@@ -297,7 +303,8 @@ fn story_of_the_sessions() -> Vec<(u64, Step)> {
 
 /// What each session runs on, who started it, and the subagents.
 fn story_of_the_details() -> Vec<(u64, Step)> {
-    let about = |key: AgentKey, title: &str, model: &str, effort: &str| Facts {
+    let about = |key: AgentKey, title: &str, model: &str, effort: &str, speed| Facts {
+        speed,
         title: Some(title.to_owned()),
         model: Some(model.to_owned()),
         effort: Some(effort.to_owned()),
@@ -317,26 +324,60 @@ fn story_of_the_details() -> Vec<(u64, Step)> {
     };
     let the_architect = Facts {
         parent: started_by(keeper(), ParentFrom::Lab),
-        ..about(architect(), "Lighthouse architect", "opus", "high")
+        ..about(
+            architect(),
+            "Lighthouse architect",
+            "opus",
+            "high",
+            Some(Speed::Fast),
+        )
+    };
+    let the_reader = |prompts_unseen| Facts {
+        prompts_unseen,
+        ..works_for(
+            dev_lead(),
+            about(
+                reader(),
+                "Count the lamp's steps",
+                "astra",
+                "low",
+                Some(Speed::Fast),
+            ),
+        )
     };
     vec![
         (
             500,
             Step::Say(Report::Snapshot(vec![
-                about(keeper(), "Lighthouse keeper", "sonnet", "medium"),
+                about(
+                    keeper(),
+                    "Lighthouse keeper",
+                    "sonnet",
+                    "medium",
+                    Some(Speed::Standard),
+                ),
                 the_architect.clone(),
                 works_for(
                     architect(),
-                    about(helper(), "Read the lamp's manual", "sonnet", "medium"),
+                    about(
+                        helper(),
+                        "Read the lamp's manual",
+                        "sonnet",
+                        "medium",
+                        Some(Speed::Standard),
+                    ),
                 ),
                 Facts {
                     parent: started_by(architect(), ParentFrom::Person),
-                    ..about(dev_lead(), "Lamp dev lead", "astra", "high")
+                    ..about(
+                        dev_lead(),
+                        "Lamp dev lead",
+                        "astra",
+                        "high",
+                        Some(Speed::Ultrafast),
+                    )
                 },
-                works_for(
-                    dev_lead(),
-                    about(reader(), "Count the lamp's steps", "astra", "low"),
-                ),
+                the_reader(true),
             ])),
         ),
         (
@@ -346,12 +387,15 @@ fn story_of_the_details() -> Vec<(u64, Step)> {
                 ..the_architect
             }),
         ),
+        (5000, changed(the_reader(false))),
         (
             7000,
-            changed(about(visitor(), TITLE_WITH_HTML, "haiku", "low")),
+            changed(about(visitor(), TITLE_WITH_HTML, "haiku", "low", None)),
         ),
         (8000, Step::Say(Report::Gone(helper()))),
         (9000, Step::Say(Report::Gone(visitor()))),
+        (54_000, changed(the_reader(true))),
+        (60_000, changed(the_reader(false))),
     ]
 }
 

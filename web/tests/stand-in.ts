@@ -67,7 +67,13 @@ export async function startStandIn({
 }: Options = {}): Promise<StandIn> {
   let floor = emptyFloor;
   /** Letter by letter as it was sent. In `floor` it is in the page's own words. */
-  let light: Light = { state: "unknown", calls: [], gaps: [], unclear: [] };
+  let light: Light = {
+    state: "unknown",
+    calls: [],
+    gaps: [],
+    unclear: [],
+    prompts_unseen: [],
+  };
   let refusal: string | undefined;
   let isMuted = false;
   const streams = new Set<ServerResponse>();
