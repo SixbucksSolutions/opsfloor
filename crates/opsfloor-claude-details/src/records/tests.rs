@@ -1235,9 +1235,6 @@ fn an_empty_model_is_no_model() {
 
 // Who started whom. The lines are real ones of 2026-12-30, or have their form.
 
-/// The program of the chat that the one in the recording `cleared` started. The recorder did not see its number.
-const CHILD: u32 = 1;
-
 fn made_up(number: usize) -> String {
     format!("00000000-0000-4000-8000-{number:012}")
 }
@@ -1337,22 +1334,58 @@ fn on_linux_each_dev_lead_stands_under_the_architect_as_it_is_now() {
     );
 }
 
-/// Who stands under whom after each event of the recording `cleared`.
+#[test]
+fn on_windows_each_dev_lead_stands_under_the_keeper_as_it_is_now() {
+    let mut desk = Desk::new();
+    // The keeper was cleared, from 1 to 2, before it started its two dev leads. Both name both
+    desk.open(1, &made_up(1), "busy", moment(-60));
+    desk.launch("windows", 1..=1);
+    assert_eq!(desk.sessions_now_and_anew(), Vec::<String>::new());
+    desk.open(1, &made_up(2), "busy", moment(-60));
+    desk.launch("windows", 2..=2);
+    assert_eq!(desk.sessions_now_and_anew(), Vec::<String>::new());
+    desk.open(3, &made_up(3), "busy", moment(-60));
+    desk.open(4, &made_up(4), "busy", moment(-60));
+    desk.launch("windows", 3..=4);
+    assert_eq!(desk.sessions_now_and_anew(), ["3 < 2", "4 < 2"]);
+}
+
+/// Who stands under whom after each event of the recording `cleared`. The chats are counted in the order in which they came.
 fn cleared(system: &str, anew: bool) -> Vec<String> {
+    let events = load(system, "cleared").unwrap();
+    let mut chats: Vec<&str> = Vec::new();
+    for event in &events {
+        if let Change::Write { json, .. } | Change::Append { line: json, .. } = &event.change
+            && let Some(chat) = json["sessionId"].as_str()
+            && !chats.contains(&chat)
+        {
+            chats.push(chat);
+        }
+    }
+    let number = |key: &AgentKey| 1 + chats.iter().position(|chat| *chat == key.lab_id).unwrap();
     let mut desk = Desk::new();
     let mut seen = Vec::new();
-    for event in load(system, "cleared").unwrap() {
-        if let Change::Append { file, line } = &event.change
+    for event in &events {
+        if let Change::Append { line, .. } = &event.change
             && line["sessions"][0]["via"] == "subprocess"
         {
-            let child = file.rsplit('/').next().unwrap();
-            desk.open(CHILD, child.trim_end_matches(".jsonl"), "busy", moment(-60));
+            // The recorder did not see the program of a chat that was started by the other one, so it gets a number of ours
+            let child = line["sessionId"].as_str().unwrap();
+            let pid = u32::try_from(chats.iter().position(|chat| *chat == child).unwrap());
+            desk.open(pid.unwrap(), child, "busy", moment(-60));
         }
-        desk.happen(&event);
+        desk.happen(event);
         if anew {
             desk.restart();
         }
-        seen.push(desk.sessions().join(" | "));
+        let parents = desk.floor.values().filter_map(|facts| {
+            let parent = facts.parent.as_ref()?;
+            let AgentKind::Session = facts.kind else {
+                return None;
+            };
+            Some(format!("{} < {}", number(&facts.key), number(&parent.key)))
+        });
+        seen.push(parents.collect::<Vec<_>>().join(" | "));
     }
     seen.dedup();
     seen
@@ -1360,16 +1393,37 @@ fn cleared(system: &str, anew: bool) -> Vec<String> {
 
 #[test]
 fn a_chat_stays_under_its_starter_while_that_one_is_cleared_twice() {
-    // The child is 15, and its starter is 1, then 37, then 56. When that one is closed, only its first name is known
-    let expected = ["", "15 < 1", "15 < 37", "15 < 56", "15 < 1", ""];
-    assert_eq!(cleared("linux", false), expected);
-    // When OpsFloor starts between the first two files of a new session, it cannot know yet who that was before
-    let anew = cleared("linux", true);
-    let anew: Vec<&str> = anew.iter().map(String::as_str).collect();
-    assert_eq!(
-        anew,
-        ["", "15 < 1", "15 < 37", "15 < 1", "15 < 56", "15 < 1", ""]
-    );
+    // The one of Windows comes with the next commit
+    let system = "linux";
+    {
+        // The starter is 1, then 3, then 4. It starts 2 at first, and 5 when it is 4. Once it is closed, only its old names are known
+        let seen = cleared(system, false);
+        assert_eq!(
+            seen,
+            [
+                "",
+                "2 < 1",
+                "2 < 3",
+                "2 < 4",
+                "2 < 4 | 5 < 4",
+                "2 < 1 | 5 < 4",
+                ""
+            ],
+            "{system}"
+        );
+        // When OpsFloor starts between the first two files of a new session, it cannot know yet who that was before. Then it says
+        // the first name once more
+        let but_first = |mut seen: Vec<String>| {
+            seen.retain(|now| now != "2 < 1");
+            seen.dedup();
+            seen
+        };
+        assert_eq!(
+            but_first(cleared(system, true)),
+            but_first(seen),
+            "{system}"
+        );
+    }
 }
 
 #[test]

@@ -143,7 +143,8 @@ fn steps(chat: &str) -> Option<Vec<Step>> {
             Prompt(
                 "Use the Bash tool with run_in_background true to run exactly this command: \
                  claude -p 'Run the command sleep 20 with the Bash tool, in the foreground. Then reply Done.' \
-                 --model haiku --setting-sources project --strict-mcp-config --allowedTools Bash . Then reply Done.",
+                 --model haiku --setting-sources project --strict-mcp-config --allowedTools Bash . Then reply Done. \
+                 When you are told that it has ended, reply Done too, and use no tool.",
             ),
             UntilAsked,
             Reply,
@@ -157,9 +158,17 @@ fn steps(chat: &str) -> Option<Vec<Step>> {
             Clear,
             UntilAnswered,
             Wait(500),
-            Prompt("Reply with the word Done."),
+            // Now the one that starts another chat was cleared before that
+            Prompt(
+                "Use the Bash tool with run_in_background true to run exactly this command: \
+                 claude -p 'Run the command sleep 5 with the Bash tool, in the foreground. Then reply Done.' \
+                 --model haiku --setting-sources project --strict-mcp-config --allowedTools Bash . Then reply Done. \
+                 When you are told that it has ended, reply Done too, and use no tool.",
+            ),
+            UntilAsked,
+            Reply,
             UntilAnswered,
-            Wait(1000),
+            Wait(4000),
             Close,
         ],
         _ => return None,

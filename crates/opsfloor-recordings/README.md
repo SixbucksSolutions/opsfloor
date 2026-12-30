@@ -49,7 +49,7 @@ Files are named from `~/.claude`. "The chat's file" is `projects/<folder>/<sessi
 | Entry | Means |
 |---|---|
 | `via: launch`, with `started` | The Claude app started the session `started`, for the session `id`. **The first one is the direct starter.** After it come the starter's earlier selves, and those above it |
-| `via: subprocess`, with `started` | The same for a `claude` that an agent ran as a shell command |
+| `via: subprocess`, with `started` | The same for a `claude` that an agent ran as a shell command. `id` is the ID that the agent's session had at that moment, also after a `/clear` |
 | `type: unknown`, `id: null` | No session of this machine started it: a person, or an agent on another machine |
 | `via: clear` | What this chat was before `/clear` |
 | `via: compact` | The chat itself, after its memory was made smaller |
@@ -122,11 +122,11 @@ All else was alike: the files, their fields and the order of the statuses.
 | `subagents` | One in the foreground, one in the background with a third one under it, and a command in the background |
 | `ended` | Two commands one after the other, then a normal end |
 | `killed` | Killed while a command and a subagent run |
-| `cleared` | Starts another chat with a shell command, and is cleared twice while that one runs on. Made on 2026-12-30 |
+| `cleared` | Starts another chat with a shell command, and is cleared twice while that one runs on. Then it starts one more. Made on 2026-12-30 |
 | `launched` | **No recording of a program,** but the lines `derived-from` of real sessions of the Claude app, in the order of their files. `ms` only counts the lines. Taken on 2026-12-30 |
 
-In `launched` on Linux, chat 1 is OpsFloor's architect, 2 to 4 are the dev leads that it started, 5 and 6 are what it became with each `/clear`, and 7 to 11
-are the dev leads that it started after that.
+**In `launched` on Linux,** chat 1 is OpsFloor's architect, 2 to 4 are the dev leads that it started, 5 and 6 are what it became with each `/clear`, and 7 to 11
+are the dev leads that it started after that. **On Windows,** chat 1 is the keeper, 2 is what it became, and 3 and 4 are the dev leads that it started then.
 
 A recording is one event on each line, in the order in which they came. `ms` counts from the start of the program.
 
