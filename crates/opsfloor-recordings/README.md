@@ -2,11 +2,16 @@
 
 RFC 2119 keywords; the capitals are load-bearing.
 
-What Claude Code writes under `~/.claude` while a chat runs, recorded so that it can be tested against with no Claude at hand. Five throwaway
+What Claude Code and Codex write while a chat runs, recorded so that it can be tested against with neither of them at hand. [Codex](#codex) has the second half
+of this file.
+
+## Claude Code
+
+What it writes under `~/.claude`. Five throwaway
 chats, each once on Windows and once on Linux, and a few lines of real ones. All of it was **tried** on 2026-12-29 with Claude Code 2.1.358, unless a line
 says otherwise. The files are not documented, so a new version can change them.
 
-## In short
+### In short
 
 - **Who runs, and what it does right now:** `sessions/<pid>.json`, one small file for each running session.
 - **Model, effort and shell commands:** only in the chat's own file, a line at a time.
@@ -14,7 +19,7 @@ says otherwise. The files are not documented, so a new version can change them.
 - **Who started a chat:** in the chat's own file, usually in its first or second line.
 - **A killed chat cleans up nothing.** Its status stays `busy`, its subagents never finish, and its commands run on.
 
-## The fields
+### The fields
 
 Files are named from `~/.claude`. "The chat's file" is `projects/<folder>/<session>.jsonl`, and "the subagent's note" is
 `projects/<folder>/<session>/subagents/agent-<id>.meta.json`. In `<folder>`, each character of the path but letters and digits is a `-`.
@@ -35,7 +40,7 @@ Files are named from `~/.claude`. "The chat's file" is `projects/<folder>/<sessi
 | **Its effort** | `effort` in the lines of `agent-<id>.jsonl` | 0.8 to 1.9 s after its start | Not in these chats | `subagents` |
 | **Count of shell commands** | **No number is recorded.** It has to be counted, see below | | | `subagents`, `ended` |
 
-## Who started a chat
+### Who started a chat
 
 **Corrected on 2026-12-30:** until then, this file said that no file names the session that started another one. That was wrong. The chat's file has a line
 `derived-from`. The first four recordings have none, since a chat that a person or a program outside of Claude Code starts gets no such line. Tried on 2026-12-30 with Claude Code 2.1.358 for `#0056`.
@@ -70,7 +75,7 @@ Files are named from `~/.claude`. "The chat's file" is `projects/<folder>/<sessi
 
 **Not tried:** a child of the app that is cleared itself, a copy of a chat that the app makes, and `/resume` within a terminal.
 
-## Counting shell commands
+### Counting shell commands
 
 A command is a block `tool_use` in a line `assistant`, with the name `Bash` or, on Windows, also `PowerShell`. Commands of a subagent are in the
 subagent's own `.jsonl`.
@@ -84,7 +89,7 @@ subagent's own `.jsonl`.
   only for some commands: not for the `Bash` commands in `ended`, which needed no permission. So its absence says nothing.
 - **A subagent looks alike:** its `<task-notification>` names the ID of the subagent.
 
-## What is easy to get wrong
+### What is easy to get wrong
 
 - **`idle` does not mean that nothing runs.** In `subagents`, the session is `idle` for 11.3 s on Windows and 12.2 s on Linux while its command in the background
   still runs. While a subagent runs in the background, it is `busy`.
@@ -105,7 +110,7 @@ subagent's own `.jsonl`.
   recorder looks every 5 ms and saw it more often on Windows.
 - **On closing, the status file goes 0.2 to 0.8 s before the program does.**
 
-## Where Windows and Linux differ
+### Where Windows and Linux differ
 
 | | Windows | Linux |
 |---|---|---|
@@ -117,7 +122,7 @@ subagent's own `.jsonl`.
 
 All else was alike: the files, their fields and the order of the statuses.
 
-## The recordings
+### The recordings
 
 | Recording | What happens in it |
 |---|---|
@@ -152,7 +157,7 @@ say by itself which one is alive: from `start` until `exit`.
 **A replay does not prove that a watcher handles a real rename.** When Claude Code writes a subagent's note, a second file goes at the moment when the note comes, which fits
 a rename. A replay writes the second file, removes it, and writes the note anew. So that MUST be tried with a real chat, or with a rename in the test itself.
 
-## Private data
+### Private data
 
 **A recording MUST be cleaned before its first commit, and only by the program.**
 
@@ -186,3 +191,154 @@ The recorder reads the files of its own chat alone. The chats load no settings o
 The cleaner keeps all three fields, for whoever records such a chat.
 
 **Not tried:** a chat in a terminal or in the Claude app, one that is resumed or that moves to another folder, a subagent that is stopped, and macOS. These chats were driven by a program, as the app drives its own, and their `entrypoint` is `sdk-cli`.
+
+## Codex
+
+What Codex writes under `~/.codex` while a chat runs: eighteen throwaway chats, recorded on Linux. All of it was **tried** on 2026-12-30 with Codex 0.180.0,
+unless a line says otherwise. The files are not documented, so a new version can change them. `tests/codex.rs` shows most of what is said here on the recordings.
+
+### In short, for Codex
+
+- **There is no status file.** What a thread does has to be read from its own file, `sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl`.
+- **Whether a program has the thread open** is in a lock: `thread-writer-locks/<thread>.lock`.
+- **A turn runs from `task_started` to `task_complete` or `turn_aborted`** with the same `turn_id`. A killed turn has neither, ever.
+- **No line says that a prompt waits for a person.** What the file has is a call without an output, and two fields that say who would answer a prompt.
+- **A subagent is a thread with its own file,** and that file can begin with a copy of its parent's history.
+- **The name of a thread is in `session_index.jsonl` alone.**
+
+### The fields of Codex
+
+"Kind" is the `type` of a line, and behind the slash the `type` in its `payload`. A finished item has a third one, that of the `item`.
+
+| Field | Where | When it appears | Shown by |
+|---|---|---|---|
+| **Thread** | `session_meta`: `id`. It is in the file's name too, and in that of the lock | The lock with the start of the thread, the file with the first prompt | All |
+| **Folder** | `session_meta`, `turn_context` and `thread_settings_applied`: `cwd` | With the file | All |
+| **Name** | `session_index.jsonl`: `thread_name`. The last line with the `id` counts | At once. A thread without a name has no line | `renamed` |
+| **Model, effort** | `turn_context`: `model`, `effort`. `thread_settings_applied`: `model`, `reasoning_effort` | 1.0 to 3.3 s after the first `task_started`. When they are changed, the settings come at once, and `turn_context` with the next turn | `renamed` |
+| **Speed** | `thread_settings_applied`: `service_tier`, `priority` for Fast and `default` for standard | Same | `fast`, `standard`, `renamed` |
+| **Who answers a prompt** | `turn_context` and `thread_settings_applied`: `approval_policy` and `approvals_reviewer` | Same | See below |
+| **Parent** | `session_meta`: `parent_thread_id`. `thread_source` says what the thread is: `subagent` or `guardian_review` | With the file, which is there within 0.05 s of the start | `subagents`, `reviewed` |
+| **A command's end** | `item_completed/CommandExecution`: `status`, `exit_code`, `duration` | When it ends | `allowed` |
+| **Who made the chat** | `session_meta`: `source`, `originator` | With the file. Ours say `vscode` and `opsfloor_recorder`, and `exec` and `codex_exec` for `codex exec` | `exec` |
+
+**`ordinal` is the number of a line in its file,** from 0 and without a gap, in all recordings.
+
+### Is a prompt waiting for a person?
+
+| `approval_policy` | `approvals_reviewer` | Who answers | Shown by |
+|---|---|---|---|
+| `untrusted` | `user` | The person | `allowed`, `denied` |
+| `untrusted` | `auto_review` | **The person all the same** | `asks-anyway` |
+| `on-request` | `auto_review` | The automatic reviewer. The person is never asked, also when it refuses | `reviewed`, `refused` |
+| `on-request` | `user` | The person: tried twice by hand, and in no recording. With `codex exec` nobody is there, and the prompt is refused at once | `exec` |
+| `never` | `user` | Nobody is asked | `subagents` |
+
+**While a prompt waits, nothing is written** but one `token_count` right after the call. So the file looks the same while a command that needs no permission runs.
+
+**What says that the wait is over** depends on how long it was:
+
+| The person | The first line after it | Shown by |
+|---|---|---|
+| **Allows it after 70 s** | The call's output, 0.02 s later, **while the command still runs.** Its end comes 20 s later | `allowed` |
+| **Allows it after 3 s** | The end of the command, 20 s later. **Until then nothing says that the prompt was answered** | `allowed-soon` |
+| **Denies it** | The end of the command with `status: declined`, 0.01 s later, and then the output | `denied` |
+
+We think that the limit is the time after which a call gives back what it has so far. That was 30 s for a call here (read in the raw recording). It is not
+measured where between 3 and 70 s it lies.
+
+**What the reviewer does:**
+
+- **It is a thread of its own,** with `thread_source: guardian_review`, and the chat is its parent. Its file and its turn begin within 0.04 s of the call.
+- **It keeps that thread** for later reviews of the same chat, with a new turn for each. Its lock is there since the chat's start, before it has a file.
+- **The chat's file says when it has decided:** `raw_response_completed` with a field `guardian`. It does not say what was decided.
+- **When it allows,** the end of the command and the output follow. **When it refuses, only the output does:** there is no `CommandExecution` at all.
+- **It never hands the decision to the person as a prompt.** After a refusal the agent asks in plain words, and the turn ends as any other. We found no way to
+  bring about a review that ends in a prompt.
+- **It can refuse again after the person's yes,** as in `refused`. In one more run, which is not kept, it then allowed the same command.
+
+### The recordings of Codex, line by line
+
+A number is that of the line in the recording, from 1. Only lines that matter are named. "The server says" means what `codex app-server` told the recorder: it is
+in no file, and is there so that a test can know what a person would see.
+
+**How every chat begins and ends:** the lock is taken, then `session_meta` and `task_started` come with the first prompt, then `turn_context` and `thread_settings_applied`.
+On closing, the lock's file goes, and then the program.
+
+| Recording | What each line shows | What a person would say is true after it |
+|---|---|---|
+| `fast` | 5 `session_meta`. 6 the turn begins. 14 the speed is `priority`. 19 the answer. 23 the turn ends. 26 the lock goes | It has answered, in Fast |
+| `standard` | As `fast`, with `default` in 14 | It has answered, in standard speed |
+| `allowed` | 21 the call. 23, 24 the server says that it waits. 25 allowed, 70 s later. **27 the output, while the command runs.** 29 the agent waits for the command. 31 the command's end. 39 the turn ends | From 21 to 25 it needs me. From 25 to 31 a command runs. After 39 it is done |
+| `allowed-soon` | 21 the call. 23, 24 it waits. 25 allowed, 3 s later. **27 the command's end, 20 s later.** 28 the output. 35 the turn ends | It needs me for 3 s only. After 25 it works, though no file says so before 27 |
+| `denied` | 21 the call. 23, 24 it waits. 25 denied. 27 the end, `declined`. 28 the output. 34 the turn ends | I said no, no command ran, and it is done |
+| `asks-anyway` | 13, 14 the reviewer is set, with `untrusted`. 19 the call. 21, 22 it waits. 23 allowed. 25 the end. 33 the turn ends | It needed me, though a reviewer is set |
+| `reviewed` | 4 the reviewer's lock. 20 the call. 21, 22 the reviewer's thread and turn. 36 it has decided. 37 its turn ends. 38 the command's end. 45 the chat's turn ends | It never needed me. The second thread is no work of its own |
+| `refused` | 22 the call. 24, 25 the reviewer's thread and turn. 36 decided. **42 the output, and no end of a command.** 48 the turn ends. 50 the person says yes. 58 the second call. 61 the same reviewer's second turn. 68 refused again. 73 the output. 80 the turn ends | After 48 it has asked me something in plain words, and no field says so. No command ran |
+| `question` | 21 the call `request_user_input_async`. **22 an answer with `delivery: async` and `questions`.** 24 the output, at once. 30 the turn ends. 32 the person answers with a prompt. 44 the turn ends | From 22 to 32 a question is open, though the thread is idle. After 44 all is done |
+| `question-waits` | 12 an older model, `gpt-5.6-luna`, in the mode `plan`. 26 the call, an `exec` like any other. 27, 28 the server says that it waits for an answer. 30 answered. 32 `retained_context/verified_answer`. 39 the turn ends | From 26 to 30 it needs me. On file it looks like a command that runs |
+| `interrupted` | 19 the call. 21 interrupted. 22 the output. 26 `turn_aborted`. 27 the next prompt. 40 its turn ends. **43 the end of the first command, when the program closes** | After 26 it is idle. Its command ran on until 42 |
+| `killed` | 5 the turn. 19 the call that starts a subagent. 21, 22 its lock and file. 44 its command's call. 46 killed. 48, 49 both locks are free, and **their files stay.** 50, 51 a new program resumes the chat. 52 the lock is taken. 53 the subagent's lock goes. 56 a new turn. 69 it ends | After 46 nothing runs, and the turn 5 never ended. After 69 it is done, and the subagent is dead |
+| `resumed` | 23 the first turn ends. 26, 27 closed. 28, 29 a new program resumes it. 30 the lock. **34 the next turn, in the same file and with no new `session_meta`.** 46 it ends | It is one chat all the way, and is done |
+| `renamed` | 22 named. 26 the name in `session_index.jsonl`. 27 new model, effort and speed. 28 the new settings, at once. 35 `turn_context`, with the next turn. 40 named again. 46 the second name | It has the second name, `gpt-6.1-terra`, medium and standard speed |
+| `subagents` | 19 the call. 21, 22 a subagent, as a copy of the chat until 36. 42 its own first turn. 56, 57 one under it, as a copy until 81. 91 its own first turn. 97, 101 both run a command. 103, 108 these end. 120 the inner one's turn ends, 128 the outer one's, 140 the chat's. 141 a second prompt. 150, 151 **the outer one works again, in the same thread.** 165, 178 both turns end. 180 the inner one's lock is free | Three threads, one below the other, and all are done |
+| `subagent-asks` | 20, 21 a subagent, as a copy until 35. 41 its own first turn. 57 its call. **59, 60 the server says that the subagent waits,** and not the chat. 61 allowed. 63 the command's end. 71 the subagent's turn ends, 82 the chat's | From 57 to 61 the subagent needs me |
+| `exec` | 1 `codex exec` starts. 4 its `source` is `exec`. 18 the call. 20 the command has `failed` within 0.04 s, with no exit code. 27 the turn ends. 28 the lock goes | It could not ask me, did not run the command, and is done |
+| `compressed` | 24 the turn ends. 29 the file is made 30 days old. 30 another program starts. **31 the thread's `.jsonl` is replaced by a `.jsonl.zst`.** 34, 35 a third one resumes the chat. 37 the `.jsonl` is back | It is an old chat that is done, all the way |
+
+### What is easy to get wrong with Codex
+
+- **The first `session_meta` is the thread's own, and a second one is not.** A copied history starts with the parent's `session_meta`, has its open turn, and closes
+  it with a `turn_aborted` that nobody asked for. `subagent_history_start_ordinal` in the first line is the `ordinal` of the first line that is not copied.
+  Without that field, as in `killed`, nothing is copied.
+- **A thread that is idle can have an open question.** With the newer models (`gpt-6-luna`, `gpt-6.2-sol` and `gpt-6.3-astra` were tried by hand) a question ends the turn.
+- **A turn without an end is only alive while its lock is held.** After a kill, the lock's file stays, and only the lock itself is gone.
+- **A lock that is held says that the thread is open, not that it works.** An idle thread has it too.
+- **`/proc/locks` can leave out a lock that is held.** That happened in 47 of 1.3 million looks, while `/proc/<pid>/fdinfo` had it each time. So a reader
+  MUST NOT take one look at `/proc/locks` as proof that a lock is free.
+- **A reader MUST NOT try a lock by taking it,** since Codex could then find it taken. That is our reasoning, and is not tried.
+- **After an interrupt, the command can run on.** Its end came only when the program closed, 3.9 s after the interrupt.
+- **The subagent's file and its first turn come before the parent's file says that it has started,** by up to 0.02 s.
+- **Compression is off by default.** Codex did it only with `features.local_thread_store_compression` on, for a file that was 30 days old, 0.15 s after a program started.
+  Reading a compressed thread through the server leaves it as it is, and resuming it puts the `.jsonl` back.
+- **After a normal end, a lock's file can stay for a while.** In `subagents` one was there a second after the end, with nobody holding it, and was gone later.
+
+### The events of a recording of Codex
+
+| Event | Means |
+|---|---|
+| `append`, `remove` | A file got one more line (`line`), or is gone. Files are named from `~/.codex` |
+| `lock` | The file of a lock is there, and `held` says whether Codex holds the lock |
+| `compress`, `expand` | The thread's file was replaced by a compressed one, or the other way round |
+| `start`, `exit`, `step` | As above. `pid` is the program that `codex` starts |
+| `status`, `asked` | **What Codex's server said, and in no file:** how a thread is, with the `flags` that it waits, and that it asked the person something |
+
+`codex::load("allowed")` reads one, and `codex::Event::apply` repeats a change in a folder of your own.
+
+- **A replay makes the file of a lock, and takes no lock.** A test that needs one has to take it by itself, from `held: true` until `held: false` or `remove`.
+- **A replayed `.zst` is a real one,** which `zstd` opens (tried). But its blocks are stored as they are, so it does not test how well a reader unpacks a small one.
+- **What Codex wrote in one go comes within some milliseconds,** and its order across files is the recorder's. So is that between a file and the server.
+
+### Private data in a recording of Codex
+
+The rules above hold. The closed list is in `src/codex/kinds.rs`, and has the kinds of lines as well: **the cleaner stops at a kind, a word or an ID that it does not know.**
+
+- **Dropped or `Text removed`:** all texts, commands and outputs, Codex's instructions, the tools and skills, everything `encrypted`, and what the account has left.
+- **`arguments`, `input` and `output` are no JSON any more,** and a reader has to bear that. So the name of the question tool in `question-waits` is not in the
+  recording: in the raw one, the `input` of line 26 names `message_user__request_user_input`.
+- **What stays real:** the times, the process numbers, the version, the models, and the paths of the subagents, whose names are ours.
+
+To record again, on Linux, with a folder outside the repository:
+
+```sh
+cargo run --bin record-codex -- allowed <raw folder>
+cargo run --bin clean -- codex <raw folder> allowed
+```
+
+The recorder needs a Codex that is signed in, and never opens `auth.json`. It reads the threads of its own program alone, and Codex keeps those as any other chat.
+Whether a model does as it is asked is up to the model: the recorder stops with a message when a prompt, a command or a refusal does not come. It cannot see
+everything, so whoever records again MUST compare the lines with the table above.
+
+**Not tried:** Windows and macOS, the Codex app and a terminal, a person who types while a turn runs, memory that is made smaller, a copy of a chat (`fork`),
+`apply_patch`, a search in the web and tools of an MCP server. Lines of a kind that only those write are not in the closed list. A real reader MUST pass over a kind
+that it does not know, and MUST NOT stop at it.

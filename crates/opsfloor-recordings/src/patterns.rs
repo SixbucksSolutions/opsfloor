@@ -109,14 +109,15 @@ fn is_foreign_path(word: &str) -> bool {
     written || named
 }
 
-/// An ID of Anthropic's or of Claude Code's, which has letters where a made-up one has only digits.
+/// An ID of Anthropic's, of Claude Code's, of `OpenAI`'s or of Codex's, which has letters where a made-up one has only digits.
 fn is_real_id(piece: &str) -> bool {
     let has_both = |text: &str| {
         text.bytes().any(|byte| byte.is_ascii_digit())
             && text.bytes().any(|byte| byte.is_ascii_alphabetic())
     };
     let known = [
-        "req_", "org_", "session_", "toolu_", "msg_", "user_", "cse_",
+        "req_", "org_", "session_", "toolu_", "msg_", "user_", "cse_", // Codex's
+        "resp_", "call_", "rs_", "fc_", "ctc_", "user-", "org-",
     ]
     .iter()
     .any(|start| {
@@ -218,6 +219,8 @@ fn is_token(piece: &str) -> bool {
         "ASIA",
         "eyJ",
         "glpat-",
+        // What Codex keeps encrypted
+        "gAAAA",
     ]
     .iter()
     .any(|start| {

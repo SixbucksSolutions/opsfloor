@@ -1,9 +1,11 @@
-//! Recordings of the files that Claude Code writes while a chat runs, for tests that have no Claude at hand.
+//! Recordings of the files that Claude Code and Codex write while a chat runs, for tests that have neither at hand. Those of Codex
+//! are in [`codex`], and all the rest here is about Claude Code.
 //!
 //! The README beside this crate says which file holds which field of an agent. [`load`] reads a recording, and
 //! [`Event::apply`] does to a folder what Claude Code did to its own, one change at a time.
 
 pub mod clean;
+pub mod codex;
 pub mod patterns;
 pub mod schema;
 

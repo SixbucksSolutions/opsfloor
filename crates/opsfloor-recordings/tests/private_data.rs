@@ -132,6 +132,12 @@ fn planted() -> Vec<(&'static str, String)> {
             "holds an ID that we did not make up",
             "local_3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b".to_owned(),
         ),
+        // Codex's
+        ("holds a token", format!("{}{run}", "gAAAA")),
+        ("holds an ID that we did not make up", id("resp_")),
+        ("holds an ID that we did not make up", id("call_")),
+        ("holds an ID that we did not make up", id("user-")),
+        ("holds an ID that we did not make up", id("org-")),
     ]
 }
 
