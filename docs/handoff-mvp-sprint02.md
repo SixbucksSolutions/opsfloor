@@ -132,7 +132,14 @@ When `#0061` is merged and `#0031` is in Needs Terry:
   [contract.md](contract.md).
 - **T01 and T02 of sprint 02 are built, reviewed and merged,** on 2026-12-30, as pull requests 13 to 22. What each turn took is on `#0030`.
 - **T03 is merged too:** `#0061`, as pull request 23. It joins the parts and walked the demo. All ten stories are in Ready For Review.
-- **The demo `#0031` is next, and it waits for Terry.** What he has to do first, and the commands for steps 6 and 7, are in the card's comments. What was walked, and what only Terry can see, is on `#0061`.
+- **Terry ran all seven steps of the demo `#0031` on 2026-12-30.** What each one showed is in the card's comments. Only Terry moves the card and the epic to Completed.
+- **Terry's wishes from the demo were built at once,** as pull requests 24 to 26:
+  - **Nobody needs you:** white on a full green. Terry: "put the color in the background not the text".
+  - **OpsFloor cannot tell:** "STALE" on caution tape ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)).
+  - **Folding and unfolding:** animated over 250 ms. Terry: "do a 200-300 ms animation when expanding or collapsing".
+- **One wish is for after the MVP, `#0080`:** a model's name on the page as Terry writes it, with a version only when it is not the latest. The laptop's page cuts the names off now.
+- **On a host with 2 cores, tests of the page can run out of their 5 seconds while a reviewer's browser runs.** Seen on 2026-12-30: 2 of 241 failed so, and passed alone. The full check
+  SHOULD run when no other browser does.
 - **Findings for later are on `#0053`.**
 - **The app starts a session only in a turn that Terry's own message began.** So the dev leads of T01 were sessions, and those of T02 and T03 were subagents of the architect in their own worktrees.
 - **Leftovers of sprint 01:** three worktrees under `.claude/worktrees`, and local branches. All that matters of them is merged. They are in nobody's way.
