@@ -253,6 +253,28 @@ describe("The hook", { concurrency: true }, () => {
     },
   );
 
+  it("Writes a text that several files share once", async () => {
+    await within(async (repository) => {
+      const names = ["a.ts", "b.ts", "c.ts", "d.ts"];
+      for (const name of names) {
+        repository.write(name, bad);
+      }
+      await repository.git("add", "--all");
+      // Git notes there each program of its own that starts.
+      const trace = path.join(repository.folder, ".git/trace");
+      const { output } = await repository.tryGit(
+        ["commit", "--quiet", "--message", "Test"],
+        { env: { GIT_TRACE: trace } },
+      );
+      repository.said.push(output);
+      for (const name of names) {
+        await assertBoth(repository, name, good);
+      }
+      const writes = readFileSync(trace, "utf8").match(/hash-object -w/gu);
+      assert.equal(writes?.length, 1);
+    });
+  });
+
   it("Takes names with spaces, quotes and other letters", async () => {
     await within(async (repository) => {
       const names = ["a file.ts", "it's.ts", "größe/日本.ts", "-n.ts"];

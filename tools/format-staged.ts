@@ -260,7 +260,27 @@ async function readWork(files: readonly Staged[]): Promise<Work[]> {
   });
 }
 
+async function writeBlob(input: Buffer): Promise<string> {
+  const words = ["hash-object", "-w", "--stdin", "--no-filters"];
+  return (await need("git", words, { input })).toString().trim();
+}
+
+/**
+ * Gives what writes a text into Git's store, each different text once. Two programs that write the same one at the same moment get
+ * in each other's way on Windows, and one of them is refused.
+ */
+function blobWriter(): (text: Buffer) => Promise<string> {
+  const written = new Map<string, Promise<string>>();
+  return async (text) => {
+    const key = text.toString("latin1");
+    const blob = written.get(key) ?? writeBlob(text);
+    written.set(key, blob);
+    return blob;
+  };
+}
+
 async function main(): Promise<void> {
+  const writeOnce = blobWriter();
   const work = await readWork(await staged());
   const results = await each(
     work,
@@ -270,10 +290,7 @@ async function main(): Promise<void> {
         if (formatted.equals(text)) {
           return [];
         }
-        const words = ["hash-object", "-w", "--stdin", "--no-filters"];
-        const written = (await need("git", words, { input: formatted }))
-          .toString()
-          .trim();
+        const written = await writeOnce(formatted);
         return [
           {
             before: { blob, mode, name },
