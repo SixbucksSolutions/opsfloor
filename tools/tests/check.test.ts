@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { describe, it } from "node:test";
-import { isCi, selected } from "../check.ts";
+import { isCi, selected, verdictOf } from "../check.ts";
 import { uncheckedLanguages } from "../checks.ts";
 import { isRecording, languageOf } from "../files.ts";
 import { formatText } from "../format.ts";
@@ -32,6 +32,20 @@ describe("The names of the checks", () => {
       () => selected(all, ["rust", "lint"]),
       /No check has this name: lint\./u,
     );
+  });
+});
+
+describe("What an answer comes to", () => {
+  const skipped = { status: 75, output: "", skipped: "No browser runs here" };
+
+  it("Lets only a person's computer lack what a check needs", () => {
+    assert.equal(verdictOf(skipped, false), "Not run");
+    assert.equal(verdictOf(skipped, true), "Failed");
+  });
+
+  it("Goes by the status otherwise", () => {
+    assert.equal(verdictOf({ status: 0, output: "" }, false), "Passed");
+    assert.equal(verdictOf({ status: 1, output: "" }, false), "Failed");
   });
 });
 

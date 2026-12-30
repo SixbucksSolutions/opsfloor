@@ -147,7 +147,7 @@
 
   header,
   main,
-  .lost {
+  .notice {
     box-sizing: border-box;
     max-inline-size: 90rem;
   }
@@ -195,7 +195,7 @@
 
   .notice {
     border: 2px dashed var(--doubt);
-    margin: 0 1rem 0.75rem;
+    margin-block-end: 0.75rem;
     overflow-wrap: anywhere;
     padding: 0.625rem 0.75rem;
   }

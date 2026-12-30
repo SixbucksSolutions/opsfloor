@@ -19,24 +19,37 @@ function whyNot(error: unknown): string {
     : `${missing}\nThis installs what it needs: web/tests/browser/install-libraries.sh`;
 }
 
-try {
-  download();
-  const browser = await launch();
-  await browser.close();
-} catch (error) {
-  console.log(`No browser runs here: ${whyNot(error)}`);
-  process.exit(75);
+/** Gives what is in the way of a browser, or nothing. */
+async function obstacle(): Promise<string | undefined> {
+  try {
+    download();
+    const browser = await launch();
+    await browser.close();
+    return undefined;
+  } catch (error) {
+    return whyNot(error);
+  }
 }
 
-const { status } = spawnSync(
-  process.execPath,
-  [
-    path.join(web, "node_modules/vitest/vitest.mjs"),
-    "run",
-    "--config",
-    "tests/browser/vitest.config.ts",
-    ...process.argv.slice(2),
-  ],
-  { cwd: web, stdio: "inherit" },
-);
-process.exitCode = status ?? 1;
+function runTests(): number {
+  const { status } = spawnSync(
+    process.execPath,
+    [
+      path.join(web, "node_modules/vitest/vitest.mjs"),
+      "run",
+      "--config",
+      "tests/browser/vitest.config.ts",
+      ...process.argv.slice(2),
+    ],
+    { cwd: web, stdio: "inherit" },
+  );
+  return status ?? 1;
+}
+
+const found = await obstacle();
+if (found === undefined) {
+  process.exitCode = runTests();
+} else {
+  console.log(`No browser runs here: ${found}`);
+  process.exitCode = 75;
+}

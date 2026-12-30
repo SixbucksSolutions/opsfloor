@@ -30,29 +30,38 @@ packages=(
 )
 
 is_installed() {
-	[[ "$(dpkg-query --show --showformat='${db:Status-Status}' "$1" 2>/dev/null)" == installed ]]
+	local state
+	state=$(dpkg-query --show --showformat='${db:Status-Status}' "$1" 2>/dev/null) || return 1
+	[[ "${state}" == installed ]]
 }
 
 unpack_into() {
-	local folder all package
+	local folder machine plan package
+	local -a all
 	mkdir -p "$1/packages" "$1/root"
 	folder=$(realpath "$1")
-	mapfile -t all < <(apt-get install --simulate --no-install-recommends "${packages[@]}" | awk '/^Inst /{print $2}')
+	machine=$(uname -m)
+	# What is installed already is not in the plan, and the browser finds that by itself.
+	plan=$(apt-get install --simulate --no-install-recommends "${packages[@]}" | awk '/^Inst /{print $2}')
+	mapfile -t all <<<"${plan}"
 	# apt-get checks the signatures here as it does when it installs. It downloads into the folder that it is started in.
-	(cd "$folder/packages" && apt-get download "${all[@]}")
-	for package in "$folder"/packages/*.deb; do
-		dpkg-deb --extract "$package" "$folder/root"
+	(cd "${folder}/packages" && apt-get download "${all[@]}")
+	for package in "${folder}"/packages/*.deb; do
+		dpkg-deb --extract "${package}" "${folder}/root"
 	done
-	ln -sfn "root/usr/lib/$(uname -m)-linux-gnu" "$folder/lib"
-	cat >"$folder/fonts.conf" <<END
+	ln -sfn "root/usr/lib/${machine}-linux-gnu" "${folder}/lib"
+	cat >"${folder}/fonts.conf" <<END
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
-  <dir>$folder/root/usr/share/fonts</dir>
-  <cachedir>$folder/font-cache</cachedir>
+  <dir>${folder}/root/usr/share/fonts</dir>
+  <cachedir>${folder}/font-cache</cachedir>
+  <match target="pattern">
+    <edit name="family" mode="append_last"><string>Liberation Sans</string></edit>
+  </match>
 </fontconfig>
 END
-	printf 'Unpacked %s packages. Run the tests with OPSFLOOR_BROWSER_LIBRARIES=%s\n' "${#all[@]}" "$folder"
+	printf 'Unpacked %s packages. Run the tests with OPSFLOOR_BROWSER_LIBRARIES=%s\n' "${#all[@]}" "${folder}"
 }
 
 if [[ "${1:-}" == --into ]]; then
@@ -62,7 +71,8 @@ fi
 
 missing=()
 for package in "${packages[@]}"; do
-	is_installed "$package" || missing+=("$package")
+	# shellcheck disable=SC2310 # It answers a question, and "no" is no failure.
+	is_installed "${package}" || missing+=("${package}")
 done
 if ((${#missing[@]} == 0)); then
 	echo "Every package is there."

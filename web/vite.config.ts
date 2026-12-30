@@ -37,6 +37,15 @@ export default defineConfig({
               passedOn.setHeader("origin", `http://${there}`);
             }
           });
+          // By itself the proxy keeps the browser's connection when the program's one breaks, and the page would notice only after
+          // its 45 seconds.
+          proxy.on("proxyRes", (answer, _request, passedBack) => {
+            answer.on("close", () => {
+              if (!answer.complete) {
+                passedBack.destroy();
+              }
+            });
+          });
         },
       },
     },

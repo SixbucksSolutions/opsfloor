@@ -85,7 +85,10 @@ async function askWhy(): Promise<Reason> {
       return brokenOff;
     }
     return {
-      what: `OpsFloor refused this page (${answer.status}).`,
+      what:
+        answer.status < 500
+          ? `OpsFloor refused this page (${answer.status}).`
+          : `OpsFloor answered with an error (${answer.status}).`,
       todo:
         problemIn(await answer.text()) ??
         "Reload the page. If this stays, restart OpsFloor.",

@@ -107,7 +107,7 @@
     border-inline-start: 0.375rem solid transparent;
     column-gap: 1rem;
     display: grid;
-    grid-template-columns: 12rem minmax(0, 1fr) 11rem 13rem 3rem;
+    grid-template-columns: 13.5rem minmax(0, 1fr) 11rem 13rem 3rem;
     min-block-size: 3.25rem;
     padding: 0.375rem 0.75rem;
   }
@@ -132,6 +132,10 @@
   .details {
     color: var(--quiet);
     font-size: 0.8125rem;
+  }
+
+  .since {
+    white-space: nowrap;
   }
 
   .who {
@@ -242,7 +246,7 @@
       grid-template:
         "status status open"
         "who who who"
-        "project model model" / minmax(0, 1fr) minmax(0, 1fr) auto;
+        "project model model" / minmax(0, 1fr) minmax(0, 1fr) 3rem;
       row-gap: 0.25rem;
     }
 

@@ -115,4 +115,13 @@ describe("The dev server, between the browser and OpsFloor's guard", () => {
       expect(passedOn()).toStrictEqual([]);
     },
   );
+
+  it("Ends the connection for news when the program does", async () => {
+    const answer = await fetch(`http://127.0.0.1:${port}/api/v1/events`);
+    const reader = answer.body?.getReader();
+    const first = await reader?.read();
+    expect(first?.done).toBe(false);
+    api.drop();
+    await expect(reader?.read()).rejects.toThrow("terminated");
+  });
 });
