@@ -314,15 +314,33 @@ const scenes: readonly {
 ];
 
 /**
- * How the text of the page is wider or narrower than here, as it is with another font. The widest is a third wider than the one of this project's
- * host, about as DejaVu Sans is with letters that stand apart.
+ * How wide a letter is on average, as a part of the font's size, or `undefined` for the font as it is. Each machine has its own font: on this
+ * project's host a letter has 0.46, and on GitHub's Ubuntu more. So a test asks for a width, and not for so much more than what is there.
  */
 const fonts = {
-  "this font": 0,
-  "a wider font": 0.08,
-  "a much wider font": 0.17,
-  "a narrower font": -0.05,
+  "the font of this machine": undefined,
+  "narrow letters": 0.42,
+  "wide letters": 0.54,
+  "very wide letters": 0.63,
 };
+
+/** Gives all letters of the page this width on average, if any. It runs in the page. */
+function widen(width: number | undefined): void {
+  if (width === undefined) {
+    return;
+  }
+  const sample = "OpsFloor Sprint02 T02-S01 dev lead, 1 of 2 folded needs you";
+  const probe = document.createElement("span");
+  probe.textContent = sample;
+  probe.style.cssText =
+    "position: absolute; white-space: pre; font-size: 100px";
+  document.body.append(probe);
+  const there = probe.getBoundingClientRect().width / sample.length / 100;
+  probe.remove();
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(`* { letter-spacing: ${width - there}em !important; }`);
+  document.adoptedStyleSheets = [sheet];
+}
 
 /**
  * Many windows, and those right before and after each width at which the layout changes. The tree has the whole window below 1200 pixels, and from
@@ -955,27 +973,23 @@ describe("The tree in a browser", () => {
 
   it.for(
     Object.entries(teams).flatMap(([names, team]) =>
-      Object.entries(fonts).map(([font, spacing]) => ({
+      Object.entries(fonts).map(([font, letters]) => ({
         names,
         team,
         font,
-        spacing,
+        letters,
       })),
     ),
   )(
     "No row reads as the one beside it at any width, with $names and $font",
     { timeout: 30_000 },
-    async ({ team, spacing }) => {
+    async ({ team, letters }) => {
       const { page, standIn } = await open({
         timezoneId: "America/New_York",
         time: "2026-01-01T12:10:00Z",
         floor: [at(laptop()), ...all(team)],
       });
-      await page.evaluate((wider) => {
-        const sheet = new CSSStyleSheet();
-        sheet.replaceSync(`* { letter-spacing: ${wider}em !important; }`);
-        document.adoptedStyleSheets = [sheet];
-      }, spacing);
+      await page.evaluate(widen, letters);
       const found: string[] = [];
       const look = async (state: string): Promise<void> => {
         for (const width of windows) {
