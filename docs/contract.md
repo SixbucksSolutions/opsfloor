@@ -55,9 +55,12 @@ A Claude session is seen by two sources, and each field has one owner:
   session is shown as `ended`, its subagents are `ended` too.
 - **Claude Code never records the end of a subagent whose session was killed.** So `opsfloor-claude-details` MUST NOT take a missing end for a sign of
   work:
-  - After its own start, a subagent with no recorded end counts as running only if its files were written since the session's present program
-    started.
+  - Whenever it reads the records anew, after its own start or later, a subagent with no recorded end counts as running only if its files were
+    written since the session's present program started.
   - It MUST NOT report a subagent as working while the session has no program.
+- **`opsfloor-claude-sessions` MUST report a session as gone only when its program has ended,** and never because a file is missing or cannot be read
+  for a moment. It MUST NOT leave such a session out of a `Snapshot` either. The floor would forget the session's subagents, and they would stay away
+  until the other source has something new to say about them.
 - **A field that no source states is `null`.**
 
 ## Silence
