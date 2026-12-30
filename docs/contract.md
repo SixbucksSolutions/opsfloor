@@ -96,6 +96,8 @@ A Claude session is seen by two sources, and each field has one owner:
   the browser would hand it to every other local server that Terry opens.
 - **The browser gets the cookie from a file on the laptop** that Terry's user alone can read. OpsFloor opens that file in the browser, and its form
   sends the secret to `/open`. The secret stays the same when OpsFloor starts again, so an open page and a bookmark go on working.
+- **On Windows, OpsFloor's own folder MUST be in the user's `AppData\Local`,** and not `AppData\Local` itself. The secret's protection rests on that.
+- **The page MUST NOT give an order while it loads,** since a link on another website may open it. An order needs a click.
 - **When a request is refused, the answer is a `Problem`,** as JSON, and says what a person can do.
 - **Two more answers are a `Problem`,** and are not in `openapi.json`: 405 for a method that a path does not have, and 503 when the floor's own loop is
   over. After a 503, only a new start of OpsFloor helps.
