@@ -141,12 +141,21 @@ mod system {
         let locks = fs::read_to_string("/proc/locks")
             .map_err(|why| CannotSee::new("The system's list of locks cannot be read", &why))?;
         let locks: Vec<Lock> = locks.lines().filter_map(lock).collect();
+        Ok(held_by_list(there, &locks, ask))
+    }
+
+    /// Finds the holder of each file, which is a thread with a device and a number there. Whoever is not in the list is asked for.
+    fn held_by_list(
+        there: Vec<(Uuid, u64, u64)>,
+        locks: &[Lock],
+        ask: &Ask,
+    ) -> BTreeMap<Uuid, Held> {
         // The system gives that list in pieces, and leaves a lock out when another one goes in between. With 250 locks of which 100 came
         // and went all the time, 5 of 100 lists lacked one that was held (tried on 2026-12-30).
         let mut found = BTreeMap::new();
         let mut unlisted = Vec::new();
         for (thread, device, inode) in there {
-            let holder = holder(&locks, device, inode);
+            let holder = holder(locks, device, inode);
             if holder.is_none() {
                 unlisted.push((thread, (device, inode)));
             }
@@ -174,7 +183,7 @@ mod system {
                 }
             }
         }
-        Ok(found)
+        found
     }
 
     fn held_by(process: Option<u32>) -> Held {
@@ -287,6 +296,27 @@ mod system {
             assert_eq!(locked(), []);
             file.as_file().lock().unwrap();
             assert_eq!(locked(), [(metadata.dev(), metadata.ino())]);
+        }
+
+        #[test]
+        fn a_list_that_leaves_a_lock_out_closes_nothing() {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let metadata = file.as_file().metadata().unwrap();
+            let own = std::process::id();
+            let thread = Uuid::from_u128(1);
+            let without_it = |ask: &Ask| {
+                let there = vec![(thread, metadata.dev(), metadata.ino())];
+                held_by_list(there, &[], ask).get(&thread).copied()
+            };
+            let known = Ask::Holders([(thread, own)].into());
+            file.as_file().lock().unwrap();
+            for ask in [&known, &Ask::Everybody] {
+                assert_eq!(without_it(ask), Some(Held::By(Some(own))), "{ask:?}");
+            }
+            file.as_file().unlock().unwrap();
+            for ask in [&known, &Ask::Everybody] {
+                assert_eq!(without_it(ask), Some(Held::Nobody), "{ask:?}");
+            }
         }
 
         #[test]
