@@ -1,0 +1,676 @@
+//! The source with real files, real processes and the real clock, as the floor sees it.
+
+#![expect(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    reason = "A test stops at a surprise. Clippy knows that of the tests, and not of what they share"
+)]
+
+use std::{
+    collections::BTreeMap,
+    env,
+    ffi::OsString,
+    fs,
+    io::{Read as _, stdin},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+use opsfloor_claude_sessions::{CLOSES_WITHIN, ClaudeSessions, SETTLES_WITHIN};
+use opsfloor_core::{
+    agent::{Agent, Status, WaitingFor},
+    fake::laptop,
+    floor::{Floor, Now},
+    source::{HEARTBEAT_EVERY, Report, Reporter, Source as _, SourceReport, reports},
+};
+use opsfloor_recordings::{Change, Event, load, schema};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::{
+    sync::mpsc::Receiver,
+    task::{JoinHandle, JoinSet},
+    time::{Instant, timeout, timeout_at},
+};
+
+/// Much longer than a change takes, for a busy machine, and shorter than the time between two heartbeats. So a change that only a
+/// heartbeat finds is too late.
+const SOON: Duration = Duration::from_secs(8);
+
+const PERMISSION: (Status, Option<WaitingFor>) = (Status::Waiting, Some(WaitingFor::Permission));
+const WORKING: (Status, Option<WaitingFor>) = (Status::Working, None);
+const IDLE: (Status, Option<WaitingFor>) = (Status::Idle, None);
+const UNKNOWN: (Status, Option<WaitingFor>) = (Status::Unknown, None);
+
+type Outcome = Result<(), Box<dyn std::error::Error + Send + Sync>>;
+
+/// The source at work, and the floor that hears it.
+struct Watching {
+    floor: Floor,
+    incoming: Receiver<SourceReport>,
+    running: JoinHandle<Outcome>,
+    snapshots: usize,
+}
+
+impl Watching {
+    /// Starts it, and waits for its first report.
+    async fn start(source: ClaudeSessions) -> Self {
+        let mut floor = Floor::new();
+        floor.add_source(source.info(), Now::read());
+        let (sender, incoming) = reports();
+        let reporter = Reporter::new(source.info().id, sender);
+        let mut watching = Self {
+            floor,
+            incoming,
+            running: tokio::spawn(Box::new(source).run(reporter)),
+            snapshots: 0,
+        };
+        watching.next().await;
+        assert_eq!(watching.snapshots, 1, "The first report is a snapshot");
+        watching
+    }
+
+    async fn next(&mut self) {
+        let report = self.incoming.recv().await.expect("The source goes on");
+        self.snapshots += usize::from(matches!(report.report, Report::Snapshot(_)));
+        self.floor.take(report, Now::read()).unwrap();
+        for agent in self.floor.agents() {
+            assert_eq!(
+                (agent.title, agent.model, agent.effort, agent.project),
+                (None, None, None, None),
+                "The other source states these"
+            );
+        }
+    }
+
+    /// Every session by its ID, and what it does.
+    fn all(&self) -> BTreeMap<String, (Status, Option<WaitingFor>)> {
+        self.floor
+            .agents()
+            .into_iter()
+            .map(|agent| (agent.lab_id, (agent.status, agent.waiting_for)))
+            .collect()
+    }
+
+    fn agent(&self, session: &str) -> Agent {
+        let mut agents = self.floor.agents().into_iter();
+        agents.find(|agent| agent.lab_id == session).unwrap()
+    }
+
+    /// Waits until exactly these sessions are there and do this.
+    async fn until(&mut self, expected: &[(&str, (Status, Option<WaitingFor>))]) {
+        let expected = expected
+            .iter()
+            .map(|(session, does)| ((*session).to_owned(), *does))
+            .collect();
+        let end = Instant::now() + SOON;
+        while self.all() != expected {
+            let news = timeout_at(end, self.next()).await;
+            assert!(news.is_ok(), "Not {expected:?}, but {:?}", self.all());
+        }
+    }
+
+    /// Checks that nothing at all is reported for this long.
+    async fn hears_nothing_for(&mut self, time: Duration) {
+        assert!(
+            timeout(time, self.next()).await.is_err(),
+            "{:?}",
+            self.all()
+        );
+    }
+}
+
+/// A folder like `~/.claude`.
+struct Claude(TempDir);
+
+impl Claude {
+    fn new() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir_all(folder.path().join("sessions")).unwrap();
+        Self(folder)
+    }
+
+    fn source(&self) -> ClaudeSessions {
+        ClaudeSessions::new(laptop(), self.0.path()).without_list()
+    }
+
+    fn sessions(&self) -> PathBuf {
+        self.0.path().join("sessions")
+    }
+
+    fn write(&self, program: &Program, text: &str) {
+        fs::write(self.file(program), text).unwrap();
+    }
+
+    fn file(&self, program: &Program) -> PathBuf {
+        self.sessions().join(format!("{}.json", program.child.id()))
+    }
+}
+
+/// A process that stands for the `claude` of a session. It is killed when the test is done with it.
+struct Program {
+    child: Child,
+    started: u64,
+}
+
+impl Program {
+    /// This very test program, which runs [`stand_in`] alone.
+    fn start() -> Self {
+        let child = Command::new(env::current_exe().unwrap())
+            .args(["--exact", "stand_in", "--ignored"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let started = started(child.id());
+        Self { child, started }
+    }
+
+    /// What Claude Code writes about a session that this process runs.
+    fn status(&self, session: &str, status: &str) -> Value {
+        let mut value = json!({
+            "sessionId": session, "status": status, "cwd": "/work/made-up", "name": "A title",
+        });
+        self.sign(&mut value);
+        value
+    }
+
+    fn waits_for(&self, session: &str, what: &str) -> Value {
+        let mut value = self.status(session, "waiting");
+        value["waitingFor"] = what.into();
+        value
+    }
+
+    /// Makes this process the one that a status file is about.
+    fn sign(&self, value: &mut Value) {
+        let system = if cfg!(windows) { "win32" } else { "linux" };
+        value["pid"] = self.child.id().into();
+        value["pidDomain"] = format!("{system}:computer").into();
+        value["procStart"] = self.started.to_string().into();
+    }
+
+    fn close(&mut self) {
+        drop(self.child.stdin.take());
+        self.child.wait().unwrap();
+    }
+
+    fn kill(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+/// When a process started, as Claude Code writes it on this system.
+#[cfg(target_os = "linux")]
+fn started(pid: u32) -> u64 {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let (_, fields) = stat.rsplit_once(')').unwrap();
+    fields.split_whitespace().nth(19).unwrap().parse().unwrap()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn started(pid: u32) -> u64 {
+    use sysinfo::{Pid, ProcessesToUpdate, System};
+
+    let pid = Pid::from_u32(pid);
+    let mut system = System::new().unwrap();
+    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
+    (system.process(pid).unwrap().start_time() + 11_644_473_600) * 10_000_000
+}
+
+/// A command that prints this file, as `claude agents --json` prints its list.
+fn prints(file: &Path) -> (&'static str, Vec<OsString>) {
+    if cfg!(windows) {
+        ("cmd", vec!["/c".into(), "type".into(), file.into()])
+    } else {
+        ("cat", vec![file.into()])
+    }
+}
+
+#[test]
+#[ignore = "It is no test: the others start it as a process that stands for a session's"]
+fn stand_in() {
+    let mut nothing = Vec::new();
+    stdin().read_to_end(&mut nothing).unwrap();
+}
+
+/// What the recorded chat does by its status file.
+fn does(status: &Value) -> Option<(Status, Option<WaitingFor>)> {
+    Some(match status["status"].as_str()? {
+        "busy" => WORKING,
+        "idle" => IDLE,
+        "waiting" if status["waitingFor"] == "permission prompt" => PERMISSION,
+        "waiting" if status["waitingFor"] == "input needed" => {
+            (Status::Waiting, Some(WaitingFor::Answer))
+        }
+        other => panic!("No recording has {other}"),
+    })
+}
+
+/// Repeats a recording step by step, with a process that starts and ends when the recorded one did. After each step the list has to
+/// be right, and it has to say the same as `claude agents --json` did.
+async fn replay(events: Vec<Event>) {
+    let claude = Claude::new();
+    let mut watching = Watching::start(claude.source()).await;
+    let mut program = None;
+    let mut expected = BTreeMap::new();
+    for mut event in events {
+        match &mut event.change {
+            Change::Start { .. } => program = Some(Program::start()),
+            Change::Exit { how } => {
+                let mut program = program.take().unwrap();
+                if how == "killed" {
+                    program.kill();
+                } else {
+                    program.close();
+                }
+                expected.clear();
+            }
+            Change::Write { file, json } if file.starts_with("sessions/") => {
+                let program: &Program = program.as_ref().unwrap();
+                *file = format!("sessions/{}.json", program.child.id());
+                program.sign(json);
+                if let Some(does) = does(json) {
+                    expected.insert(json["sessionId"].as_str().unwrap().to_owned(), does);
+                }
+            }
+            Change::Remove { file } if file.starts_with("sessions/") => {
+                // After a kill, the process is gone before the file.
+                let files = fs::read_dir(claude.sessions()).unwrap();
+                let left = files.map(|file| file.unwrap().file_name()).next().unwrap();
+                *file = format!("sessions/{}", left.to_str().unwrap());
+            }
+            Change::List { sessions } => {
+                let listed: BTreeMap<_, _> = sessions
+                    .iter()
+                    .map(|one| (one["sessionId"].as_str().unwrap(), does(one).unwrap()))
+                    .collect();
+                let all = watching.all();
+                assert!(all.iter().map(|(id, does)| (id.as_str(), *does)).eq(listed));
+                for one in sessions {
+                    let agent = watching.agent(one["sessionId"].as_str().unwrap());
+                    assert_eq!(agent.folder.as_deref(), one["cwd"].as_str());
+                }
+            }
+            _ => {}
+        }
+        event.apply(claude.0.path()).unwrap();
+        let expected: Vec<_> = expected
+            .iter()
+            .map(|(session, does)| (session.as_str(), *does))
+            .collect();
+        watching.until(&expected).await;
+    }
+    assert_eq!(watching.all(), BTreeMap::new());
+}
+
+#[tokio::test]
+async fn every_recording_gives_the_right_list() {
+    let mut replays = JoinSet::new();
+    for system in ["windows", "linux"] {
+        for name in schema::NAMES {
+            replays.spawn(replay(load(system, name).unwrap()));
+        }
+    }
+    replays.join_all().await;
+}
+
+#[tokio::test]
+async fn a_file_that_takes_the_place_of_another_is_read() {
+    let claude = Claude::new();
+    let program = Program::start();
+    let mut watching = Watching::start(claude.source()).await;
+    let beside = claude.sessions().join("made-up.tmp");
+    for (status, does) in [
+        (program.status("one", "busy"), WORKING),
+        (program.waits_for("one", "permission prompt"), PERMISSION),
+        (program.status("one", "idle"), IDLE),
+    ] {
+        fs::write(&beside, status.to_string()).unwrap();
+        fs::rename(&beside, claude.file(&program)).unwrap();
+        watching.until(&[("one", does)]).await;
+    }
+}
+
+#[tokio::test]
+async fn a_session_says_where_it_is_and_how_it_opens() {
+    let claude = Claude::new();
+    let program = Program::start();
+    let mut status = program.status("one", "idle");
+    status["hostSessionId"] = "local_made-up".into();
+    claude.write(&program, &status.to_string());
+    let watching = Watching::start(claude.source()).await;
+    let agent = watching.agent("one");
+    assert_eq!(agent.folder.as_deref(), Some("/work/made-up"));
+    assert_eq!(
+        agent.open_url.as_deref(),
+        Some("claude://claude.ai/epitaxy/local_made-up")
+    );
+}
+
+#[tokio::test]
+async fn a_file_that_stays_half_written_is_unknown_and_never_gone() {
+    let claude = Claude::new();
+    let program = Program::start();
+    claude.write(&program, &program.status("one", "idle").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    watching.until(&[("one", IDLE)]).await;
+    claude.write(&program, "{\"sessionId\":\"one\",\"sta");
+    watching.until(&[("one", UNKNOWN)]).await;
+    claude.write(&program, &program.status("one", "busy").to_string());
+    watching.until(&[("one", WORKING)]).await;
+}
+
+#[tokio::test]
+async fn a_moment_of_half_a_file_does_not_interrupt_waiting() {
+    let claude = Claude::new();
+    let program = Program::start();
+    let waits = program.waits_for("one", "permission prompt").to_string();
+    claude.write(&program, &waits);
+    let mut watching = Watching::start(claude.source()).await;
+    let since = watching.agent("one").waiting_since.unwrap();
+    let (half, _) = waits.split_at(waits.len() / 2);
+    for _ in 0..20 {
+        claude.write(&program, half);
+        claude.write(&program, &waits);
+    }
+    watching.hears_nothing_for(SETTLES_WITHIN * 3).await;
+    assert_eq!(watching.agent("one").waiting_since, Some(since));
+    claude.write(&program, &program.status("one", "busy").to_string());
+    watching.until(&[("one", WORKING)]).await;
+}
+
+#[tokio::test]
+async fn a_first_write_without_a_status_is_unknown_when_nothing_follows() {
+    let claude = Claude::new();
+    let program = Program::start();
+    let mut watching = Watching::start(claude.source()).await;
+    let mut status = program.status("one", "idle");
+    status.as_object_mut().unwrap().remove("status");
+    claude.write(&program, &status.to_string());
+    watching.until(&[("one", UNKNOWN)]).await;
+}
+
+#[tokio::test]
+async fn a_status_that_nobody_knows_is_unknown() {
+    let claude = Claude::new();
+    let program = Program::start();
+    claude.write(&program, &program.status("one", "idle").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    claude.write(&program, &program.status("one", "dreaming").to_string());
+    watching.until(&[("one", UNKNOWN)]).await;
+}
+
+#[tokio::test]
+async fn a_killed_session_leaves_though_its_file_stays() {
+    let claude = Claude::new();
+    let (mut first, second) = (Program::start(), Program::start());
+    claude.write(&first, &first.status("one", "busy").to_string());
+    claude.write(&second, &second.status("two", "busy").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    watching.until(&[("one", WORKING), ("two", WORKING)]).await;
+    first.kill();
+    watching.until(&[("two", WORKING)]).await;
+    assert!(claude.file(&first).exists());
+}
+
+#[tokio::test]
+async fn a_file_that_a_killed_session_left_is_no_session() {
+    let claude = Claude::new();
+    let mut program = Program::start();
+    claude.write(&program, &program.status("killed", "busy").to_string());
+    program.kill();
+    let mut watching = Watching::start(claude.source()).await;
+    assert_eq!(watching.all(), BTreeMap::new());
+    claude.write(&program, &program.status("killed", "idle").to_string());
+    watching.hears_nothing_for(SETTLES_WITHIN * 3).await;
+}
+
+#[tokio::test]
+async fn a_process_that_got_the_number_of_a_killed_one_is_no_session() {
+    let claude = Claude::new();
+    let mut program = Program::start();
+    let real = program.started;
+    // Ten seconds on Windows, and one that no process has on Linux.
+    program.started = real - 100_000_000.min(real);
+    claude.write(&program, &program.status("killed", "busy").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    watching.until(&[]).await;
+    program.started = real;
+    claude.write(&program, &program.status("new", "idle").to_string());
+    watching.until(&[("new", IDLE)]).await;
+}
+
+#[tokio::test]
+async fn a_session_whose_file_is_gone_stays_until_its_process_ends() {
+    let claude = Claude::new();
+    let mut program = Program::start();
+    claude.write(&program, &program.status("one", "idle").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    fs::remove_file(claude.file(&program)).unwrap();
+    watching.hears_nothing_for(CLOSES_WITHIN / 2).await;
+    watching.until(&[("one", UNKNOWN)]).await;
+    program.close();
+    watching.until(&[]).await;
+}
+
+#[tokio::test]
+async fn a_folder_that_goes_and_comes_back_is_read_again() {
+    let claude = Claude::new();
+    let program = Program::start();
+    claude.write(&program, &program.status("one", "idle").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    fs::remove_dir_all(claude.sessions()).unwrap();
+    watching.until(&[("one", UNKNOWN)]).await;
+    fs::create_dir_all(claude.sessions()).unwrap();
+    for (status, does) in [("busy", WORKING), ("idle", IDLE), ("busy", WORKING)] {
+        claude.write(&program, &program.status("one", status).to_string());
+        watching.until(&[("one", does)]).await;
+    }
+    assert!(watching.snapshots > 1, "A new watch begins with a snapshot");
+}
+
+/// The folder that is watched is still there under another name, and says nothing on Windows. The one above it does.
+#[tokio::test]
+async fn another_folder_in_its_place_is_watched() {
+    let claude = Claude::new();
+    let program = Program::start();
+    claude.write(&program, &program.status("one", "idle").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    fs::rename(claude.sessions(), claude.0.path().join("old")).unwrap();
+    fs::create_dir_all(claude.sessions()).unwrap();
+    for (status, does) in [("busy", WORKING), ("idle", IDLE)] {
+        claude.write(&program, &program.status("one", status).to_string());
+        watching.until(&[("one", does)]).await;
+    }
+}
+
+/// Windows refuses to rename a folder while something in it is watched.
+#[cfg(unix)]
+#[tokio::test]
+async fn another_folder_of_claude_in_its_place_is_watched() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join(".claude");
+    let program = Program::start();
+    let file = folder
+        .join("sessions")
+        .join(format!("{}.json", program.child.id()));
+    fs::create_dir_all(folder.join("sessions")).unwrap();
+    fs::write(&file, program.status("one", "idle").to_string()).unwrap();
+    let source = ClaudeSessions::new(laptop(), &folder).without_list();
+    let mut watching = Watching::start(source).await;
+    watching.until(&[("one", IDLE)]).await;
+    fs::rename(&folder, home.path().join("old")).unwrap();
+    fs::create_dir_all(folder.join("sessions")).unwrap();
+    for (status, does) in [("busy", WORKING), ("idle", IDLE)] {
+        fs::write(&file, program.status("one", status).to_string()).unwrap();
+        watching.until(&[("one", does)]).await;
+    }
+}
+
+#[tokio::test]
+async fn a_folder_that_is_not_there_yet_is_waited_for() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join("not").join("yet");
+    let program = Program::start();
+    let source = ClaudeSessions::new(laptop(), &folder).without_list();
+    let mut watching = Watching::start(source).await;
+    assert_eq!(watching.all(), BTreeMap::new());
+    let sessions = folder.join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let file = sessions.join(format!("{}.json", program.child.id()));
+    fs::write(&file, program.status("one", "idle").to_string()).unwrap();
+    watching.until(&[("one", IDLE)]).await;
+    fs::write(&file, program.status("one", "busy").to_string()).unwrap();
+    watching.until(&[("one", WORKING)]).await;
+}
+
+#[tokio::test]
+async fn the_list_is_asked_about_a_file_that_nobody_understands() {
+    let claude = Claude::new();
+    let program = Program::start();
+    let listed = json!([{
+        "pid": program.child.id(), "sessionId": "one", "cwd": "/work/made-up", "kind": "interactive",
+        "status": "waiting", "waitingFor": "permission prompt",
+    }]);
+    let list = claude.0.path().join("list.json");
+    fs::write(&list, listed.to_string()).unwrap();
+    claude.write(&program, &program.status("one", "idle").to_string());
+    let (command, args) = prints(&list);
+    let mut watching = Watching::start(claude.source().with_list(command, args)).await;
+    for nothing in [
+        "{".to_owned(),
+        program.status("one", "dreaming").to_string(),
+    ] {
+        claude.write(&program, &nothing);
+        watching.until(&[("one", PERMISSION)]).await;
+        claude.write(&program, &program.status("one", "busy").to_string());
+        watching.until(&[("one", WORKING)]).await;
+    }
+}
+
+/// So a new way to write the start does not make every session disappear, which would look calm.
+#[tokio::test]
+async fn the_list_can_vouch_for_a_process_whose_start_does_not_fit() {
+    let claude = Claude::new();
+    let mut program = Program::start();
+    program.started = 1;
+    let list = claude.0.path().join("list.json");
+    let listed = json!([{"pid": program.child.id(), "sessionId": "one", "status": "idle"}]);
+    fs::write(&list, listed.to_string()).unwrap();
+    let (command, args) = prints(&list);
+    let mut watching = Watching::start(claude.source().with_list(command, args)).await;
+    for (status, does) in [
+        (program.status("one", "idle"), IDLE),
+        (program.waits_for("one", "permission prompt"), PERMISSION),
+        (program.status("one", "busy"), WORKING),
+    ] {
+        claude.write(&program, &status.to_string());
+        watching.until(&[("one", does)]).await;
+    }
+    program.kill();
+    watching.until(&[]).await;
+}
+
+#[tokio::test]
+async fn a_session_that_only_the_list_knows_is_unknown() {
+    let claude = Claude::new();
+    let mut program = Program::start();
+    let list = claude.0.path().join("list.json");
+    let listed = json!([{"pid": program.child.id(), "sessionId": "one", "status": "idle"}]);
+    fs::write(&list, listed.to_string()).unwrap();
+    let (command, args) = prints(&list);
+    let mut watching = Watching::start(claude.source().with_list(command, args)).await;
+    // Nothing would tell when it is not idle anymore.
+    watching.until(&[("one", UNKNOWN)]).await;
+    program.kill();
+    watching.until(&[]).await;
+}
+
+#[tokio::test]
+async fn the_files_are_enough_without_the_command() {
+    let claude = Claude::new();
+    let program = Program::start();
+    let source = claude
+        .source()
+        .with_list("opsfloor-no-such-command", Vec::new());
+    let mut watching = Watching::start(source).await;
+    claude.write(&program, "{");
+    claude.write(&program, &program.status("one", "idle").to_string());
+    watching.until(&[("one", IDLE)]).await;
+    claude.write(&program, "{");
+    watching.until(&[("one", UNKNOWN)]).await;
+}
+
+/// Seen with `/clear`, which goes on with a new session in the same process.
+#[tokio::test]
+async fn a_new_session_in_the_same_process_ends_the_old_one() {
+    let claude = Claude::new();
+    let program = Program::start();
+    claude.write(&program, &program.status("one", "busy").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    claude.write(&program, &program.status("two", "idle").to_string());
+    watching.until(&[("two", IDLE)]).await;
+}
+
+#[tokio::test]
+async fn of_two_programs_in_one_session_the_one_that_waits_counts() {
+    let claude = Claude::new();
+    let (first, mut second) = (Program::start(), Program::start());
+    claude.write(&first, &first.status("one", "busy").to_string());
+    claude.write(&second, &second.status("one", "idle").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    watching.until(&[("one", WORKING)]).await;
+    let waits = second.waits_for("one", "permission prompt");
+    claude.write(&second, &waits.to_string());
+    watching.until(&[("one", PERMISSION)]).await;
+    second.kill();
+    watching.until(&[("one", WORKING)]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_quiet_source_sends_its_heartbeat() {
+    let claude = Claude::new();
+    let mut watching = Watching::start(claude.source()).await;
+    for _ in 0..3 {
+        let before = Instant::now();
+        let report = watching.incoming.recv().await.unwrap().report;
+        assert_eq!(report, Report::Heartbeat);
+        assert!(before.elapsed() <= HEARTBEAT_EVERY + Duration::from_millis(10));
+    }
+}
+
+#[tokio::test]
+async fn it_ends_when_nobody_reads_its_reports() {
+    let claude = Claude::new();
+    let watching = Watching::start(claude.source()).await;
+    drop(watching.incoming);
+    let ended = timeout(SOON, watching.running).await.unwrap().unwrap();
+    ended.unwrap();
+}
+
+/// Windows has no such permission in Rust's library.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_folder_that_cannot_be_read_ends_it_with_an_error() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let claude = Claude::new();
+    let mut watching = Watching::start(claude.source()).await;
+    fs::remove_dir(claude.sessions()).unwrap();
+    fs::create_dir_all(claude.sessions()).unwrap();
+    fs::set_permissions(claude.sessions(), fs::Permissions::from_mode(0o000)).unwrap();
+    while let Some(report) = watching.incoming.recv().await {
+        watching.floor.take(report, Now::read()).unwrap();
+    }
+    let ended = watching.running.await.unwrap();
+    assert!(ended.is_err(), "Silence must not look calm");
+}
