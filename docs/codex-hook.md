@@ -48,7 +48,7 @@ You do this once. After that, `npm start` keeps the program up to date. Each com
    node -e "try { JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')); console.log('The file is fine') } catch (error) { console.log('The file is not fine: ' + error.message) }" "$HOME\.codex\hooks.json"
    ```
 
-5. **Trust it.** In the Codex app, go to Settings, Coding, Hooks. Look that the three hooks with `opsfloor-codex-hook.exe` are there, and trust them. "Trust all" trusts every hook in that list, so read it first. [What your trust covers](#what-your-trust-covers) is below. In
+5. **Trust it.** In the Codex app, go to Settings (Ctrl and the comma key), Coding, Hooks. Look that the three hooks with `opsfloor-codex-hook.exe` are there, and trust them. "Trust all" trusts every hook in that list, so read it first. [What your trust covers](#what-your-trust-covers) is below. In
    the `codex` command, `/hooks` shows the same list.
 
 6. **Start a new chat.** In the trial, a chat from before the trust ran no hook.
