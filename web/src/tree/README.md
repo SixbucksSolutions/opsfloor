@@ -15,6 +15,9 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the left 
 | `Tree.svelte` | The list, the keyboard, and the machines that do not report |
 | `AgentRow.svelte` | A row's place, its color and its branch |
 | `AgentCells.svelte`, `Unshown.svelte` | What a row says, and what stands there when that cannot be drawn |
+| `models.ts` | Makes the short name of a model out of the lab's own one, in the same way for every lab |
+| `latest-models.ts` | The latest model of each family. This is what somebody corrects when a new version ships |
+| `../speed/` | The marks for Fast and Ultrafast, and the words for each speed |
 | `story.test.ts` | The tree at every moment of the made-up story, open and folded |
 
 ## What a row shows
@@ -26,6 +29,14 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the left 
 - **The project is there only when it is not that of the row above it in the tree,** since it is nearly always the same.
 - **A title is cut in what its neighbors have too,** a card's title as well. Each word that tells it from one beside it stays, or of a long word the number, and each
   cut has its "…".
+- **A model is named as Terry writes it:** `Opus/high`, and `Sonnet 5.5/medium` when it is not the latest. The lab's own name is in the tooltip, and a screen
+  reader gets it as the cell's description.
+- **No version means the latest, so the page MUST NOT leave one out unless it is in `latest-models.ts`.** A newer one than that list has its version, and as soon as the page has seen it,
+  the one in the list has its version too, until the page is loaded again. `Opus ?` is a model whose version nobody knows, such as a subagent's before its first answer.
+- **A name that is not made of a brand, a family and a version alone is shown as the lab writes it.** With a word more it can be another model.
+- **One bolt is Fast, and two are Ultrafast.** Standard has no mark. A speed that nobody knows has the words "Speed not known", or "Speed ?" where these have no room, since it MUST NOT
+  look like standard. The room for the mark is always there, so that no name moves when it comes.
+- **From 1600 pixels on, a model's name MUST NOT be cut.** The lab's own name can be long, and goes on in the second line.
 - **What a folded branch says stands under its status,** and never in the line of its name, which would lose its end to it.
 - **Nothing MAY rest on how wide a letter is,** since each machine has its own fonts. `tree.test.ts` in `tests/browser` reads what is really in view, at many
   widths, with wider and narrower letters. A new layout SHOULD be tried there, right before and after each width at which it changes.
