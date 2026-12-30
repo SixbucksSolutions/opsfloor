@@ -4,7 +4,7 @@
 //! that nobody thought of cannot slip through: it is refused for not being known, and not for looking private.
 
 use crate::patterns;
-use serde_json::Value;
+use serde_json::{Number, Value};
 use std::path::Path;
 use std::{fs, io};
 
@@ -14,6 +14,24 @@ pub const REMOVED: &str = "Text removed";
 pub const COMPUTER: &str = "computer";
 /// The chats that there are recordings of.
 pub const NAMES: [&str; 4] = ["alone", "subagents", "ended", "killed"];
+/// The systems that they were made on, and so the only folders for them.
+pub const SYSTEMS: [&str; 2] = ["windows", "linux"];
+/// Every file of this crate, apart from the recordings. A new one has to be added here, so that no raw recording lies beside
+/// them unseen.
+const FILES: [&str; 11] = [
+    "Cargo.toml",
+    "README.md",
+    "src/bin/clean.rs",
+    "src/bin/record.rs",
+    "src/clean.rs",
+    "src/lib.rs",
+    "src/patterns.rs",
+    "src/schema.rs",
+    "tests/private_data.rs",
+    "tests/replay.rs",
+    // Only until the workspace of #0046 is on main. Cargo writes it beside a crate that stands alone.
+    "Cargo.lock",
+];
 
 /// The form that the value of a field has to have.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,8 +40,10 @@ pub enum Rule {
     Fields,
     /// One of [`WORDS`].
     Word,
-    /// A number, or a text of digits alone.
-    Number,
+    /// A number from the first to the second. A wider one could hold a phone number, or the number of an account.
+    Number(u64, u64),
+    /// The start of a process, as a text of digits: see [`is_process_start`].
+    ProcessStart,
     /// Yes or no.
     Flag,
     /// The name of a model.
@@ -46,10 +66,15 @@ pub enum Rule {
     File,
 }
 
+/// The number of a process. Linux gives none above this.
+const PID: Rule = Rule::Number(1, 1 << 22);
+/// Milliseconds since 1970, from the start of 2026 to the end of 2030.
+const MOMENT: Rule = Rule::Number(1_767_225_600_000, 1_924_991_999_999);
+
 /// Every field that a recording may hold, wherever it stands.
 const FIELDS: &[(&str, Rule)] = &[
     // The recording's own
-    ("ms", Rule::Number),
+    ("ms", Rule::Number(0, 3_600_000)),
     ("event", Rule::Word),
     ("how", Rule::Word),
     ("step", Rule::Word),
@@ -58,24 +83,25 @@ const FIELDS: &[(&str, Rule)] = &[
     ("line", Rule::Fields),
     ("sessions", Rule::Fields),
     // The status file, and `claude agents --json`
-    ("pid", Rule::Number),
+    ("pid", PID),
     ("sessionId", Rule::Id),
+    ("hostSessionId", Rule::Id),
     ("cwd", Rule::Folder),
-    ("startedAt", Rule::Number),
-    ("procStart", Rule::Number),
+    ("startedAt", MOMENT),
+    ("procStart", Rule::ProcessStart),
     ("version", Rule::Version),
-    ("peerProtocol", Rule::Number),
+    ("peerProtocol", Rule::Number(0, 99)),
     ("kind", Rule::Word),
     ("entrypoint", Rule::Word),
     ("pidDomain", Rule::Computer),
     ("name", Rule::Title),
     ("nameSource", Rule::Word),
-    ("nameSince", Rule::Number),
+    ("nameSince", MOMENT),
     ("formerNames", Rule::Title),
     ("status", Rule::Word),
     ("waitingFor", Rule::Word),
-    ("updatedAt", Rule::Number),
-    ("statusUpdatedAt", Rule::Number),
+    ("updatedAt", MOMENT),
+    ("statusUpdatedAt", MOMENT),
     // A line of a chat
     ("type", Rule::Word),
     ("operation", Rule::Word),
@@ -129,11 +155,12 @@ const FIELDS: &[(&str, Rule)] = &[
     ("agentType", Rule::Word),
     ("isBuiltIn", Rule::Flag),
     ("description", Rule::Title),
-    ("spawnDepth", Rule::Number),
+    ("spawnDepth", Rule::Number(0, 9)),
     ("requestShape", Rule::Word),
     ("requestNonInteractive", Rule::Flag),
     ("launchedOnNamedModel", Rule::Flag),
     ("pickedEffortModel", Rule::Model),
+    ("modelNotNamed", Rule::Flag),
     ("finished", Rule::Flag),
 ];
 
@@ -146,6 +173,7 @@ pub const WORDS: &[&str] = &[
     "write",
     "append",
     "remove",
+    "unreadable",
     "list",
     "closed",
     "killed",
@@ -237,52 +265,99 @@ pub struct Finding {
     pub what: &'static str,
 }
 
-/// Checks every file in a folder of recordings, and in the folders inside it. A place starts with the file and its line.
+/// Checks the whole crate: every recording, and that no file lies in it that is not known.
 ///
 /// # Errors
-/// When a file cannot be read.
-pub fn check_folder(folder: &Path) -> io::Result<Vec<Finding>> {
+/// When a file or a folder cannot be read.
+pub fn check_crate(root: &Path) -> io::Result<Vec<Finding>> {
+    let mut found = check_recordings(&root.join("recordings"))?;
+    let mut folders = vec![(root.to_path_buf(), String::new())];
+    while let Some((folder, place)) = folders.pop() {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            let inside = format!("{place}{}", entry.file_name().to_string_lossy());
+            // Cargo's own folder is here only until the workspace of #0046 is on main
+            if matches!(inside.as_str(), "recordings" | "target") {
+                continue;
+            }
+            if entry.file_type()?.is_dir() {
+                folders.push((entry.path(), format!("{inside}/")));
+            } else if !FILES.contains(&inside.as_str()) {
+                found.push(unknown_entry());
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Checks a folder that holds a folder for each system, with the recordings in it.
+///
+/// # Errors
+/// When a file or a folder cannot be read.
+pub fn check_recordings(folder: &Path) -> io::Result<Vec<Finding>> {
     let mut found = Vec::new();
     for entry in fs::read_dir(folder)? {
-        let path = entry?.path();
-        if path.is_dir() {
-            found.extend(check_folder(&path)?);
-            continue;
+        let entry = entry?;
+        let name = entry.file_name();
+        match SYSTEMS.iter().find(|system| name == **system) {
+            Some(system) if entry.file_type()?.is_dir() => {
+                check_system(&entry.path(), system, &mut found)?;
+            }
+            _ => found.push(unknown_entry()),
         }
-        let short = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        if !NAMES.iter().any(|name| short == format!("{name}.jsonl")) {
-            // The name itself is left out, because it may be private
-            found.push(Finding {
-                place: "A file".to_owned(),
-                what: "is no recording",
-            });
+    }
+    Ok(found)
+}
+
+fn check_system(folder: &Path, system: &str, found: &mut Vec<Finding>) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let file = entry.file_name();
+        let known = NAMES
+            .iter()
+            .find(|name| file.to_str() == Some(&format!("{name}.jsonl")));
+        let Some(name) = known.filter(|_| entry.path().is_file()) else {
+            found.push(unknown_entry());
             continue;
-        }
-        for (at, line) in fs::read_to_string(&path)?.lines().enumerate() {
+        };
+        for (at, line) in fs::read_to_string(entry.path())?.lines().enumerate() {
             found.extend(check_line(line).into_iter().map(|finding| Finding {
-                place: format!("{short}:{}{}", at + 1, finding.place),
+                place: format!("{system}/{name}.jsonl:{}{}", at + 1, finding.place),
                 what: finding.what,
             }));
         }
     }
-    Ok(found)
+    Ok(())
+}
+
+/// The name itself is left out, because it may be private.
+fn unknown_entry() -> Finding {
+    Finding {
+        place: "A file or a folder".to_owned(),
+        what: "does not belong here: compare what lies there with the lists in src/schema.rs",
+    }
 }
 
 /// Checks one line of a recording, against the closed list and against the patterns.
 #[must_use]
 pub fn check_line(line: &str) -> Vec<Finding> {
     let mut found = Vec::new();
-    match serde_json::from_str::<Value>(line) {
-        Ok(Value::Object(fields)) => check_fields(&fields, "", &mut found),
-        _ => found.push(Finding {
+    let mut refuse = |what| {
+        found.push(Finding {
             place: String::new(),
-            what: "is no JSON object",
-        }),
+            what,
+        });
+    };
+    let Ok(Value::Object(fields)) = serde_json::from_str(line) else {
+        refuse("is no JSON object");
+        return found;
+    };
+    // A field that is there twice, for example: only the last one is read, and the first one would be passed over
+    let written = Value::Object(fields.clone()).to_string();
+    if written != line {
+        refuse("is not written as the cleaner writes it");
     }
+    check_fields(&fields, "", &mut found);
     found
 }
 
@@ -317,11 +392,11 @@ fn check_value(rule: Rule, value: &Value, place: &str, found: &mut Vec<Finding>)
                 check_value(rule, item, place, found);
             }
         }
-        Value::Number(_) => {
-            if rule != Rule::Number {
+        Value::Number(number) => {
+            if !fits_number(rule, number) {
                 found.push(Finding {
                     place: place.to_owned(),
-                    what: "is a number, and must not be",
+                    what: "is a number that must not be there",
                 });
             }
         }
@@ -342,18 +417,31 @@ fn check_value(rule: Rule, value: &Value, place: &str, found: &mut Vec<Finding>)
     }
 }
 
+/// Whether a number may stand where its rule is.
+#[must_use]
+pub fn fits_number(rule: Rule, number: &Number) -> bool {
+    let Rule::Number(least, most) = rule else {
+        return false;
+    };
+    number
+        .as_u64()
+        .is_some_and(|number| (least..=most).contains(&number))
+}
+
 /// Whether a text has the form that its rule asks for.
 #[must_use]
 pub fn fits(rule: Rule, text: &str) -> bool {
     match rule {
         Rule::Fields => text == REMOVED,
         Rule::Word => WORDS.contains(&text),
-        Rule::Number => !text.is_empty() && digits(text),
-        Rule::Flag => false,
+        Rule::Number(..) | Rule::Flag => false,
+        Rule::ProcessStart => is_process_start(text),
         Rule::Model => is_model(text),
         Rule::Version => {
             text.split('.').count() == 3
-                && text.split('.').all(|part| !part.is_empty() && digits(part))
+                && text
+                    .split('.')
+                    .all(|part| (1..=4).contains(&part.len()) && digits(part))
         }
         Rule::Time => is_time(text),
         Rule::Id => is_made_up_id(text),
@@ -385,24 +473,54 @@ fn is_model(text: &str) -> bool {
                 .next()
                 .is_some_and(|family| families.contains(&family))
                 && parts.clone().count() <= 3
-                && parts.all(|part| (1..=8).contains(&part.len()) && digits(part))
+                && parts.all(|part| {
+                    // A part of the version, or the day of the release
+                    let day = part.len() == 8 && part.starts_with("202");
+                    (day || (1..=2).contains(&part.len())) && digits(part)
+                })
         })
 }
 
 fn is_time(text: &str) -> bool {
     let form = "0000-00-00T00:00:00.000Z";
-    text.len() == form.len()
+    let formed = text.len() == form.len()
         && text.bytes().zip(form.bytes()).all(|(byte, wanted)| {
             if wanted == b'0' {
                 byte.is_ascii_digit()
             } else {
                 byte == wanted
             }
+        });
+    // The numbers have to be a moment too, or a long number could hide in the form of one
+    let numbers = text
+        .split(['-', 'T', ':', '.', 'Z'])
+        .filter_map(|part| part.parse::<u64>().ok());
+    formed
+        && numbers
+            .zip([
+                (2026, 2030),
+                (1, 12),
+                (1, 31),
+                (0, 23),
+                (0, 59),
+                (0, 59),
+                (0, 999),
+            ])
+            .all(|(number, (least, most))| (least..=most).contains(&number))
+}
+
+/// Whether a text is the start of a process. Windows counts 100 ns since the year 1601, and this allows the years 2026 to
+/// 2030. Linux counts ticks since the machine started, a hundred in a second, and this allows seven digits, or 27 hours.
+fn is_process_start(text: &str) -> bool {
+    !text.starts_with('0')
+        && digits(text)
+        && text.parse::<u64>().is_ok_and(|start| {
+            matches!(start, 1..=9_999_999 | 134_116_992_000_000_000..=135_694_655_999_999_999)
         })
 }
 
-/// How a made-up ID begins, and how many digits follow. No real one has only digits there: the first form is no random UUID,
-/// and the others have at least five zeros in front.
+/// How a made-up ID begins, and how many digits follow. They are a number up to 9999 with zeros in front, so no real ID and no
+/// other number fits.
 pub type IdForm = (&'static str, usize);
 /// The ID of a chat, of a line in it, or of a prompt.
 pub const UUID: IdForm = ("00000000-0000-4000-8000-", 12);
@@ -418,11 +536,17 @@ pub const COMMAND: IdForm = ("b", 8);
 /// Whether an ID is one that the cleaner made.
 #[must_use]
 pub fn is_made_up_id(text: &str) -> bool {
+    // The Claude app puts this in front of the ID of its own session
+    let text = text.strip_prefix("local_").unwrap_or(text);
     [UUID, TOOL_USE, MESSAGE, AGENT, COMMAND]
         .iter()
         .any(|(start, length)| {
             text.strip_prefix(start).is_some_and(|rest| {
-                rest.len() == *length && digits(rest) && rest.starts_with("00000")
+                rest.len() == *length
+                    && digits(rest)
+                    && rest
+                        .parse::<u64>()
+                        .is_ok_and(|number| (1..=9999).contains(&number))
             })
         })
 }
@@ -461,7 +585,13 @@ pub fn project_folder(folder: &str) -> String {
 fn is_file(text: &str) -> bool {
     let parts: Vec<&str> = text.split('/').collect();
     match parts.as_slice() {
-        ["sessions", file] => file.strip_suffix(".json").is_some_and(digits),
+        ["sessions", file] => file.strip_suffix(".json").is_some_and(|pid| {
+            !pid.starts_with('0')
+                && digits(pid)
+                && pid
+                    .parse()
+                    .is_ok_and(|pid: u64| fits_number(PID, &pid.into()))
+        }),
         ["projects", project, rest @ ..] => {
             folders().any(|folder| project_folder(&folder) == *project) && is_chat_file(rest)
         }

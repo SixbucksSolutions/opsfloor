@@ -53,6 +53,11 @@ pub enum Change {
         /// The new line.
         line: Value,
     },
+    /// A file could not be read, or did not hold whole JSON at that moment.
+    Unreadable {
+        /// Its name.
+        file: String,
+    },
     /// A file is gone.
     Remove {
         /// The name that it had.
@@ -69,6 +74,16 @@ pub enum Change {
 #[must_use]
 pub fn folder() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("recordings")
+}
+
+/// Whether a folder lies in a Git repository, where a raw recording could be committed.
+///
+/// # Errors
+/// When the folder is not there.
+pub fn in_repository(folder: &Path) -> io::Result<bool> {
+    // The real path, so that no link and no `..` hides where it is
+    let folder = fs::canonicalize(folder)?;
+    Ok(folder.ancestors().any(|above| above.join(".git").exists()))
 }
 
 /// Reads a recording, such as `load("windows", "alone")`.
@@ -112,6 +127,9 @@ impl Event {
                 file: text("file")?,
                 line: value.get("line")?.clone(),
             },
+            "unreadable" => Change::Unreadable {
+                file: text("file")?,
+            },
             "remove" => Change::Remove {
                 file: text("file")?,
             },
@@ -141,6 +159,8 @@ impl Event {
         };
         match &self.change {
             Change::Write { file, json } => fs::write(make(file)?, json.to_string()),
+            // What stood there was not kept, so this stands for it
+            Change::Unreadable { file } => fs::write(make(file)?, "{"),
             Change::Append { file, line } => {
                 let mut open = fs::OpenOptions::new()
                     .create(true)

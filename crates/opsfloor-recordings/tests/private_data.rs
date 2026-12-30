@@ -9,10 +9,11 @@
 
 use opsfloor_recordings::clean;
 use opsfloor_recordings::schema::{self, Finding};
-use opsfloor_recordings::{folder, patterns};
+use opsfloor_recordings::{folder, in_repository, patterns};
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// A folder that is gone when the test is over.
 struct Scratch(PathBuf);
@@ -35,6 +36,7 @@ impl Drop for Scratch {
 /// One of each kind that the patterns know. Tokens are put together here, so that no scanner takes this file for a leak.
 fn planted() -> Vec<(&'static str, String)> {
     let run = "a1b2c3d4".repeat(5);
+    let id = |start: &str| format!("{start}{}", "01VqZkWf".repeat(3));
     vec![
         (
             "holds an email address",
@@ -79,6 +81,57 @@ fn planted() -> Vec<(&'static str, String)> {
         ("holds a token", format!("{}{run}", "ghp_")),
         ("holds a token", format!("{}{}", "AKIA", "Q7".repeat(8))),
         ("holds a token", format!("Bearer {run}")),
+        (
+            "holds an email address",
+            "mara.quill%40example.org".to_owned(),
+        ),
+        (
+            "holds an email address",
+            "mara.quill\u{ff20}example.org".to_owned(),
+        ),
+        (
+            "holds a path with a user's name",
+            r"C:\\Users\\mquill\\notes.txt".to_owned(),
+        ),
+        (
+            "holds a path with a user's name",
+            r"C:\\\\Users\\\\mquill".to_owned(),
+        ),
+        ("holds a computer's name", "DESKTOP-QXZWVKJ".to_owned()),
+        ("holds a computer's name", r"\\QUILLBOX\share".to_owned()),
+        ("holds a computer's name", r"\\\\QUILLBOX\\share".to_owned()),
+        (
+            "holds a path that we did not make up",
+            r"D:\Mara\plans".to_owned(),
+        ),
+        (
+            "holds a path that we did not make up",
+            r"D:\\Mara\\plans".to_owned(),
+        ),
+        (
+            "holds a path that we did not make up",
+            "file:///D:/Mara/plans".to_owned(),
+        ),
+        (
+            "holds a path that we did not make up",
+            r"C:\work\aloneness".to_owned(),
+        ),
+        (
+            "holds a path that we did not make up",
+            "projects/D--Mara-plans/x".to_owned(),
+        ),
+        ("holds an ID that we did not make up", id("req_")),
+        ("holds an ID that we did not make up", id("org_")),
+        ("holds an ID that we did not make up", id("session_")),
+        ("holds an ID that we did not make up", id("toolu_")),
+        (
+            "holds an ID that we did not make up",
+            "agent-a1c2e3f4b5d6a7980.jsonl".to_owned(),
+        ),
+        (
+            "holds an ID that we did not make up",
+            "local_3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b".to_owned(),
+        ),
     ]
 }
 
@@ -97,17 +150,18 @@ fn with(at: &str, value: &Value) -> String {
 /// Puts a line into a copy of a recording, and runs the check on the copy as it runs on the real ones.
 fn check_with(name: &str, line: &str) -> Vec<Finding> {
     let scratch = Scratch::new(name);
-    let copy = scratch.0.join("alone.jsonl");
+    let copy = scratch.0.join("windows/alone.jsonl");
     let clean = fs::read_to_string(folder().join("windows/alone.jsonl")).unwrap();
+    fs::create_dir_all(scratch.0.join("windows")).unwrap();
     fs::write(&copy, &clean).unwrap();
-    assert_eq!(schema::check_folder(&scratch.0).unwrap(), []);
+    assert_eq!(schema::check_recordings(&scratch.0).unwrap(), []);
     fs::write(&copy, format!("{clean}{line}\n")).unwrap();
-    schema::check_folder(&scratch.0).unwrap()
+    schema::check_recordings(&scratch.0).unwrap()
 }
 
 #[test]
 fn recordings_hold_nothing_private() {
-    for system in ["windows", "linux"] {
+    for system in schema::SYSTEMS {
         for name in schema::NAMES {
             assert!(
                 folder()
@@ -118,7 +172,10 @@ fn recordings_hold_nothing_private() {
             );
         }
     }
-    assert_eq!(schema::check_folder(&folder()).unwrap(), []);
+    assert_eq!(
+        schema::check_crate(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap(),
+        []
+    );
 }
 
 #[test]
@@ -209,10 +266,116 @@ fn what_looks_like_nothing_special_fails_too() {
 }
 
 #[test]
-fn a_file_that_is_no_recording_fails() {
-    let scratch = Scratch::new("file");
-    fs::write(scratch.0.join("notes.txt"), "Nothing").unwrap();
-    assert_eq!(schema::check_folder(&scratch.0).unwrap().len(), 1);
+fn a_field_that_is_there_twice_fails() {
+    let line = with("/json/name", &json!("Title 1"));
+    assert_eq!(check_with("once", &line), []);
+    let twice = line.replacen(
+        "\"name\":",
+        "\"name\":\"mara.quill@example.org\",\"name\":",
+        1,
+    );
+    assert_ne!(line, twice);
+    assert_eq!(check_with("twice", &twice).len(), 1);
+}
+
+#[test]
+fn a_number_out_of_its_range_fails() {
+    let phone = 12_025_550_143_u64;
+    let cases = [
+        with("/json/pid", &json!(123_456_789_012_u64)),
+        with("/json/pid", &json!(-1)),
+        with("/json/pid", &json!(1.5)),
+        with("/ms", &json!(phone)),
+        with("/json/startedAt", &json!(phone)),
+        with("/json/updatedAt", &json!(phone)),
+        with("/json/peerProtocol", &json!(phone)),
+        with("/json/procStart", &json!(phone.to_string())),
+        with("/json/procStart", &json!("2025550143")),
+        with("/json/procStart", &json!("0005550143")),
+        with("/json/version", &json!("2.1.12025550143")),
+        with("/line/message/model", &json!("claude-opus-55501430")),
+        with("/line/timestamp", &json!("2025-55-01T43:00:00.000Z")),
+        with("/line/uuid", &json!("00000000-0000-4000-8000-000005550143")),
+        with("/line/message/id", &json!("msg_000000000000012025550143")),
+        with("/file", &json!(format!("sessions/{phone}.json"))),
+        with("/file", &json!("sessions/0005550.json")),
+    ];
+    for (number, line) in cases.iter().enumerate() {
+        assert!(
+            !check_with(&format!("number-{number}"), line).is_empty(),
+            "Number {number} passed"
+        );
+    }
+}
+
+#[test]
+fn what_does_not_belong_in_the_folder_of_recordings_fails() {
+    let clean = fs::read_to_string(folder().join("windows/alone.jsonl")).unwrap();
+    for (number, file) in [
+        "zed-quill@corp.example/alone.jsonl",
+        "alone.jsonl",
+        "windows/notes.txt",
+        "windows/more/alone.jsonl",
+        "Windows2/alone.jsonl",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let scratch = Scratch::new(&format!("place-{number}"));
+        let path = scratch.0.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, &clean).unwrap();
+        let found = schema::check_recordings(&scratch.0).unwrap();
+        assert_eq!(found.len(), 1, "Place number {number}");
+        assert!(!format!("{found:?}").contains("quill"));
+    }
+}
+
+#[test]
+fn a_file_that_nobody_knows_in_the_crate_fails() {
+    for (number, file) in [
+        "raw/alone.jsonl",
+        "alone.jsonl",
+        "src/notes.txt",
+        "tests/raw/alone.jsonl",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let scratch = Scratch::new(&format!("crate-{number}"));
+        fs::create_dir_all(scratch.0.join("recordings")).unwrap();
+        fs::write(scratch.0.join("README.md"), "Known").unwrap();
+        assert_eq!(schema::check_crate(&scratch.0).unwrap(), []);
+        let path = scratch.0.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "Nothing").unwrap();
+        assert_eq!(
+            schema::check_crate(&scratch.0).unwrap().len(),
+            1,
+            "File number {number}"
+        );
+    }
+}
+
+#[test]
+fn the_recorder_refuses_a_folder_in_a_repository() {
+    let scratch = Scratch::new("repository");
+    let raw = scratch.0.join("deep/raw");
+    fs::create_dir_all(&raw).unwrap();
+    assert!(!in_repository(&raw).unwrap());
+    // A worktree has a file of that name, and a clone a folder
+    fs::write(scratch.0.join(".git"), "gitdir: elsewhere").unwrap();
+    assert!(in_repository(&raw).unwrap());
+    // With no PATH, so that a recorder that does not refuse finds no `claude` to start
+    let recorder = Command::new(env!("CARGO_BIN_EXE_record"))
+        .arg("alone")
+        .arg(&raw)
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert!(!recorder.status.success());
+    assert!(String::from_utf8_lossy(&recorder.stderr).contains("Git repository"));
+    assert!(!raw.join("alone.jsonl").exists());
 }
 
 #[test]

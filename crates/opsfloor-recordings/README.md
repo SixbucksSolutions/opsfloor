@@ -10,7 +10,7 @@ are not documented, so a new version can change them.
 
 - **Who runs, and what it does right now:** `sessions/<pid>.json`, one small file for each running session.
 - **Model, effort and shell commands:** only in the chat's own file, a line at a time.
-- **Subagents:** a small file for each one, beside the chat. It is there about a second **before** the chat's own file says anything.
+- **Subagents:** a small file for each one, beside the chat. It is there 0.35 to 1.7 s **before** the chat's own file says anything.
 - **A killed chat cleans up nothing.** Its status stays `busy`, its subagents never finish, and its commands run on.
 
 ## The fields
@@ -20,7 +20,7 @@ Files are named from `~/.claude`. "The chat's file" is `projects/<folder>/<sessi
 
 | Field | Where | When it appears | Does it change? | Shown by |
 |---|---|---|---|---|
-| **Session** | `sessions/<pid>.json`: `sessionId`, `pid` | 0.1 s after the start on Linux, 0.5 s on Windows | No. The file goes when the chat is closed | All |
+| **Session** | `sessions/<pid>.json`: `sessionId`, `pid` | 0.1 s after the start on Linux, 0.3 to 0.5 s on Windows | No. The file goes when the chat is closed | All |
 | **Status** | Same file: `status`, `waitingFor` | With the file, or 0.02 s later | At once: `idle`, `busy`, `waiting` | `alone` |
 | **Project** | **Not recorded.** Only the folder is | | | All |
 | **Folder** | `cwd` in the status file, and on each line of the chat's file | With the file | Not in these chats. None moved | All |
@@ -53,14 +53,18 @@ subagent's own `.jsonl`.
 
 ## What is easy to get wrong
 
-- **`idle` does not mean that nothing runs.** In `subagents`, the session is `idle` for 11 seconds while its command in the background still runs.
-  While a subagent runs in the background, it is `busy`.
+- **`idle` does not mean that nothing runs.** In `subagents`, the session is `idle` for 11.3 s on Windows and 12.2 s on Linux while its command in the background
+  still runs. While a subagent runs in the background, it is `busy`.
 - **After a kill, the status file stays as it was,** so a reader MUST check that the process still runs. `procStart` tells a process from a later one with
-  the same number. Both systems kept the file for 15 seconds with nobody asking.
-- **On Windows, `claude agents --json` then removes that file.** On Linux it only leaves the chat out of its list, and the file was still there a minute later.
-- **A killed chat's commands run on.** `sleep` was still there 16 seconds after the kill, on both systems.
+  the same number. Seen by hand, and in no recording: both systems kept the file for 15 seconds with nobody asking.
+- **On Windows, `claude agents --json` then removes that file,** as `killed` shows. On Linux it only leaves the chat out of its list. Seen by hand: the file
+  was still there a minute later.
+- **A killed chat's commands run on.** Seen by hand, and in no recording: `sleep` was still there 16 seconds after the kill, on both systems.
+- **A status file can be unreadable for a moment,** since it is not documented how it is written. The recorder notes such a moment as `unreadable`. In these
+  eight recordings the first version of the recorder passed over one without a word, so they do not show whether there was any.
 - **On Windows, the first write of the status file has no `status`.** It comes about 0.02 s later. On Linux we only saw the file with one.
-- **The chat's file is late.** Its lines come in bursts: when a subagent's note was there, the line of the chat that starts it came up to 1.7 s later.
+- **The chat's file is late.** Its lines come in bursts: the line that starts a subagent came 0.35 to 1.7 s after the subagent's
+  note. For a subagent of a subagent it was 0.1 s on Linux and 0.5 s on Windows, in the file of the one that started it.
 - **The subagent's note is replaced, and not written into.** A second file, `.meta.json.tmp.` and eight characters, is there for some milliseconds. The
   recorder looks every 5 ms and saw it more often on Windows.
 - **On closing, the status file goes 0.2 to 0.8 s before the program does.**
@@ -69,7 +73,7 @@ subagent's own `.jsonl`.
 
 | | Windows | Linux |
 |---|---|---|
-| `procStart` | A moment, in 100 ns since the year 1601 | Another, smaller count. By its size, clock ticks since the machine started; not checked |
+| `procStart` | A moment, in 100 ns since the year 1601 | Clock ticks since the machine started: field 22 of `/proc/<pid>/stat`. Seen by hand, for 3 of 3 sessions |
 | `pidDomain` | `win32:` and the computer's name | `linux:` and the computer's name |
 | Name of the project's folder | `C--work-alone` | `-work-alone` |
 | Tools for commands | `Bash` and `PowerShell` | `Bash` |
@@ -91,12 +95,19 @@ A recording is one event on each line, in the order in which they came. `ms` cou
 | `event` | Means |
 |---|---|
 | `write`, `append`, `remove` | A file was written whole (`json`), got one more line (`line`), or is gone |
+| `unreadable` | A file was there, and could not be read or held no whole JSON. A replay writes a broken one |
 | `start`, `exit` | The program came and went. `how` is `closed` or `killed` |
 | `step` | What the one who drives the chat did, such as `prompt`, `allow` or `kill` |
 | `list` | What `claude agents --json` said about this chat |
 
+**What the order means:** the recorder looks at all files about every 5 ms. What it finds in one look has nearly the same `ms`, and its order across files
+is the recorder's, not Claude Code's. Within one file the order is real.
+
 `load("linux", "alone")` reads one, and `Event::apply` repeats a change in a folder of your own. The process of a recording does not run, so a test has to
 say by itself which one is alive: from `start` until `exit`.
+
+**A replay does not prove that a watcher handles a real rename.** Claude Code puts a new subagent's note in the place of the old one by renaming it. A replay writes
+the second file, removes it, and writes the note anew. So that MUST be tried with a real chat, or with a rename in the test itself.
 
 ## Private data
 
@@ -107,7 +118,10 @@ say by itself which one is alive: from `start` until `exit`.
 - **Titles, IDs, folders and computer names are made up,** and the same one each time within a recording. Texts and commands are `Text removed`.
 - **The check knows the same list, and a second layer looks for patterns** such as email addresses, tokens and home folders. It says where it found something, and
   never what. It runs with the tests.
-- **What stays real:** the times, the process numbers, the version and the models.
+- **Nothing else may lie in this crate.** The check fails on a file, or a folder of recordings, that it does not know. The recorder refuses a folder inside a Git
+  repository.
+- **What stays real:** the times, the process numbers, the version and the models. Each number has a range. One of up to seven digits can still stand as a
+  process number.
 
 To record again, with a folder outside the repository, since the raw recordings are private:
 
@@ -118,5 +132,11 @@ cargo run --bin clean -- linux <raw folder>
 
 The recorder reads the files of its own chat alone. The chats load no settings of the user.
 
-**Not tried:** a chat in a terminal or in the Claude app, one that is resumed or that moves to another folder, a subagent that is stopped or that nobody chose a model
-for, and macOS. These chats were driven by a program, as the app drives its own, and their `entrypoint` is `sdk-cli`.
+**Seen by hand on Linux by the reviewer, and in no recording:**
+
+- A session that the Claude app started has `hostSessionId` in its status file.
+- A subagent's note can hold `effort` from the start. When nobody named a model, it holds the full name of the model, and `modelNotNamed: true`.
+
+The cleaner keeps all three fields, for whoever records such a chat.
+
+**Not tried:** a chat in a terminal or in the Claude app, one that is resumed or that moves to another folder, a subagent that is stopped, and macOS. These chats were driven by a program, as the app drives its own, and their `entrypoint` is `sdk-cli`.

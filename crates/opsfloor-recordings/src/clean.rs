@@ -79,6 +79,9 @@ impl Cleaner {
                 .collect::<Result<Vec<_>, _>>()
                 .map(Value::Array),
             Value::String(text) => self.text(rule, text, place).map(Value::String),
+            Value::Number(number) if !schema::fits_number(rule, number) => {
+                Err(format!("{place} is a number that must not be there"))
+            }
             Value::Null | Value::Bool(_) | Value::Number(_) => Ok(value.clone()),
         }
     }
@@ -117,6 +120,9 @@ impl Cleaner {
     }
 
     fn id(&mut self, text: &str, place: &str) -> Result<String, String> {
+        if let Some(rest) = text.strip_prefix("local_") {
+            return Ok(format!("local_{}", self.id(rest, place)?));
+        }
         if let Some(known) = self.ids.get(text) {
             return Ok(known.clone());
         }

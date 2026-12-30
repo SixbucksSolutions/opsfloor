@@ -13,12 +13,13 @@
     reason = "A JSON value gives null for a field that is not there, and the one slice ends at a line end that was found"
 )]
 
+use opsfloor_recordings::in_repository;
 use opsfloor_recordings::schema::project_folder;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs::{self, File};
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, BufReader, ErrorKind, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -180,13 +181,18 @@ impl Watcher {
                 .add(json!({"event": "remove", "file": self.name(&file)}));
         }
         for file in files {
-            let Ok(now) = fs::read(&file) else { continue };
-            let before = self.seen.get(&file).map_or(&[][..], Vec::as_slice);
-            if now == before {
+            let is_chat = file.extension().is_some_and(|end| end == "jsonl");
+            let now = match fs::read(&file) {
+                Ok(now) => now,
+                Err(why) if is_chat || why.kind() == ErrorKind::NotFound => continue,
+                Err(_locked) => Vec::new(),
+            };
+            if self.seen.get(&file) == Some(&now) {
                 continue;
             }
+            let before = self.seen.get(&file).map_or(&[][..], Vec::as_slice);
             let name = self.name(&file);
-            if file.extension().is_some_and(|end| end == "jsonl") {
+            if is_chat {
                 // Only whole lines count, and the rest is read the next time
                 let whole = now
                     .iter()
@@ -208,9 +214,12 @@ impl Watcher {
                     }
                 }
                 self.seen.insert(file, now[..whole].to_vec());
-            } else if let Ok(json) = serde_json::from_slice::<Value>(&now) {
-                self.log
-                    .add(json!({"event": "write", "file": name, "json": json}));
+            } else {
+                // A reader of these files meets such a moment too, so the recording has to show it
+                self.log.add(match serde_json::from_slice::<Value>(&now) {
+                    Ok(json) => json!({"event": "write", "file": name, "json": json}),
+                    Err(_broken) => json!({"event": "unreadable", "file": name}),
+                });
                 self.seen.insert(file, now);
             }
         }
@@ -424,8 +433,13 @@ fn record(name: &str, raw: &Path) -> Outcome<()> {
     let steps = steps(name).ok_or("There is no chat of that name")?;
     let id = new_id();
     let work = env::temp_dir().join(format!("opsfloor-{id}")).join(name);
-    fs::create_dir_all(&work)?;
     fs::create_dir_all(raw)?;
+    if in_repository(raw)? {
+        return Err(
+            "The folder for the raw recording lies in a Git repository, and must not".into(),
+        );
+    }
+    fs::create_dir_all(&work)?;
     let mut file = File::create(raw.join(format!("{name}.jsonl")))?;
     writeln!(file, "{}", json!({"folder": work, "id": id}))?;
 
@@ -538,4 +552,43 @@ fn main() -> Outcome<()> {
     record(name, Path::new(raw))?;
     println!("Recorded {name}");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_file_that_does_not_parse_is_recorded() {
+        let root = env::temp_dir().join(format!("opsfloor-watcher-{}", new_id()));
+        fs::create_dir_all(root.join("sessions")).unwrap();
+        let status = root.join("sessions").join("12.json");
+        let written = root.join("log.jsonl");
+        let mut watcher = Watcher {
+            claude: root.clone(),
+            status: status.clone(),
+            project: root.join("projects"),
+            seen: BTreeMap::new(),
+            log: Log {
+                began: Instant::now(),
+                file: Arc::new(Mutex::new(File::create(&written).unwrap())),
+            },
+        };
+        // Empty, half written, the same again, whole, and half written once more
+        for text in ["", "{\"pid\":", "{\"pid\":", "{\"pid\":12}", "{"] {
+            fs::write(&status, text).unwrap();
+            watcher.look();
+        }
+        let events: Vec<Value> = fs::read_to_string(&written)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let kinds: Vec<&str> = events
+            .iter()
+            .filter_map(|event| event["event"].as_str())
+            .collect();
+        assert_eq!(kinds, ["unreadable", "unreadable", "write", "unreadable"]);
+        fs::remove_dir_all(root).unwrap();
+    }
 }
