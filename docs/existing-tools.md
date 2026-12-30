@@ -142,7 +142,7 @@ throwaway chat in the Claude app 20.3155.2 on Windows, with Claude Code 2.1.358 
   active writer" when it tries to join. After the first one closes, it can join.
 - **A permission prompt can be answered from outside, tried:** both clients were asked, one said yes, and the command ran. The thread's
   status was `waitingOnApproval` until then, which is an active signal for N3T with no hook.
-- **Not tried:** whether the Codex app can share its server with us. If not, a thread that is open there can only be read.
+- **Not tried:** whether the Codex app can share its server with us. If not, a thread that is open there can only be read, and its prompts need [a hook](#what-codex-writes-and-whether-a-waiting-chat-can-be-seen).
 - **An old `codex` command loses models, tried:** 0.154.0 was refused every GPT-6 model that we tried, Astra 6.3 included. A newer copy on the same
   laptop and account was offered them. So keep the command up to date, on the AWS hosts too.
 - **A thread has a link, read:** [`codex://threads/`](https://learn.chatgpt.com/docs/reference/commands) and its ID opens it in the Codex
@@ -151,6 +151,39 @@ throwaway chat in the Claude app 20.3155.2 on Windows, with Claude Code 2.1.358 
   `codex exec resume` with the ID sends the next message. It has nobody to ask, so an approval is refused at once, and its permissions
   MUST be settled first. The commands and options are in its own help on the laptop. The hand-off itself is not tried (`#0022`).
 - **Terry signs Codex in by hand, once for each new AWS host.**
+
+### What Codex writes, and whether a waiting chat can be seen
+
+**Tried on 2026-12-30** with Codex 0.180.0 on the development host, on Linux for ARM, in throwaway chats that a program of ours drove through `codex app-server` or `codex exec`. Each case was seen once or twice. The keeper
+ran one `codex exec` chat with a subagent on the laptop too: Windows writes the same files, lines and locks. **The Codex app itself is not tried yet.**
+
+| What we want to know | Where it stands | How fast |
+|---|---|---|
+| **Which threads are open** | A file for each in `~/.codex/thread-writer-locks`, which a running Codex keeps locked. A subagent has its own | 0.1 seconds after the start |
+| **A new chat** | A file in `~/.codex/sessions/<year>/<month>/<day>`, from its first message on, and not before | 0.03 seconds after the message |
+| **Who started a subagent** | `parent_thread_id` in the first line of its file, with its task's name and a nickname | At once |
+| **Whether it works** | `task_started`, and `task_complete` at the end of each turn, a subagent's too | At once |
+| **Model and effort** | `turn_context`. The effort is empty when nobody chose one | With the first message |
+| **Fast or Ultrafast** | `service_tier` in `thread_settings_applied`: `priority` is what Codex calls Fast. A subagent had that of its parent. `ultrafast` is read in the list of models | With the first message |
+| **That it waits for permission** | **Nowhere on disk.** The file has the tool call, as for any command that takes long | |
+
+- **After a kill the lock's file stays, and nobody holds it.** After an end in order it goes.
+- **On Windows, reading the lock's file is refused while Codex holds it,** so it can be told without taking it.
+- **A program that takes such a lock, for a moment only, can make Codex refuse the thread.** That is a conclusion from "already has an active writer" above. So a reader MUST NOT take it.
+- **A thread with no name has its whole first message as its title** in Codex's database `state_5.sqlite`.
+- **Codex's log database** notes that some thread's status changed, and not which one or to what. It is no signal.
+
+**Two ways show a chat that waits for permission:**
+
+- **Listening on its server.** A second client on the same `codex app-server` heard `thread/status/changed` with `waitingOnApproval` for a chat that it had never joined, within 0.01 seconds, and was not asked itself. On the laptop such
+  a shared server runs, and the app starts one of its own beside it, over a pipe where nobody else can listen (its command line, seen by the keeper). So the app's chats are most likely not on the shared one. Not tried.
+- **The `PermissionRequest` hook.** It ran 0.01 seconds before the prompt, and names the subagent when one waits. It was given to one chat alone, with its trust check off for that chat. Whether the Codex app runs a hook of the user's
+  `~/.codex/hooks.json` is not in the documentation, which says that one can be trusted in the app under Settings, Hooks, for hooks of plugins (read).
+- **The hook also runs when Codex's automatic reviewer answers,** and nobody needs Terry then. The server never said `waitingOnApproval` for it. `approvals_reviewer` in the thread's file tells the two apart: `auto_review` or `user`. The
+  laptop is set to `auto_review`. The reviewer has a thread of its own, with `guardian` as its source, which is no agent of Terry's.
+- **The hook does not say when the prompt is answered.** A denial is in the thread's file at once. An allowed command is there only when it has ended, 9 seconds later for one that took 9 seconds.
+
+**Claude Code's speed** is `message.usage.speed` with each answer in the chat's file. All that we saw said `standard`, tried on 2026-12-30. What fast mode writes is not tried.
 
 ## Hooks: how an app can say that it waits
 

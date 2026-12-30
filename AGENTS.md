@@ -105,6 +105,12 @@ agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --m
   story, such as `OpsFloor Sprint01 T01-S01 dev lead`. Terry, 2026-12-29: "mirror agentspace naming".
 - [The handoff of sprint 03](docs/handoff-mvp-sprint03.md) says how things stand, and [that of sprint 02](docs/handoff-mvp-sprint02.md) how a turn runs.
 
+## Codex agents that we start
+
+- **A Codex agent that we start, a subagent included, MUST run in Fast.** Terry, 2026-12-30: "you have standing guidance to use codex subagents in "Fast" mode". For `codex exec` that is `--service-tier fast`, tried on 2026-12-30: its
+  subagent had Fast too. A test of another speed is the exception.
+- **It SHOULD run with `--verbosity low`.** Terry, the same day: "agentspace found `--verbosity low` to be helpful when talking to Codex".
+
 ## Rules for the design
 
 - **Look before you build.** Terry often finds that a tool he has can already do it. Check the existing tools first, and say what

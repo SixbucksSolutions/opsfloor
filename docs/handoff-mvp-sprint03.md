@@ -3,6 +3,9 @@
 RFC 2119 keywords; the capitals are load-bearing. Written on 2026-12-30 by the architect, for the architect who plans sprint 03 and remembers nothing. **It says what is true
 now, what to do first, and what is not solved.** The rules are in [AGENTS.md](../AGENTS.md). When this page and a card differ, the card is right.
 
+**Sprint 03 is planned since 2026-12-30.** The turns, both plans, what Terry has to decide and the trial in the Codex app are on `#0032`, and each story is on its card. What was not known below, and was tried that day, is in
+[existing-tools.md](existing-tools.md#what-codex-writes-and-whether-a-waiting-chat-can-be-seen). No story has started. The scripts of those tries are in `/data/opsfloor-git-repo/kept/codex-trial`.
+
 ## The task
 
 **Plan sprint 03, "Codex joins the tree", show Terry the plan, and stop.** Terry, 2026-12-30: "update handoff, give me post-/clear prompt to plan out sprint03".
@@ -68,7 +71,7 @@ These came with the first task or from Terry, and hold until Terry says otherwis
 
 **1. Agents of both labs in one tree, with two logos each:**
 
-- **There is no source for Codex.** The types know a lab as open text, the page has OpenAI's logo, the fake source has made-up Codex agents, and links of the form `codex://threads/` pass the
+- **There is no source for Codex.** The types know a lab as open text, the page has a mark for OpenAI, the fake source has made-up Codex agents, and links of the form `codex://threads/` pass the
   page's check. All that reads real Codex agents is missing.
 - **`#0007` says that agentspace's reader does this already. It does not:** it reads recordings afterwards, and is no live list ([ADR 0006](adr/0006-read-agents-from-records.md)). The card has to be corrected.
 - **How to know that a thread runs is not settled.** Claude Code has a status file for each session. For Codex we know the file of each thread under `~/.codex/sessions`, which can be
