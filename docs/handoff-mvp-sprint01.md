@@ -57,6 +57,8 @@ Terry said on 2026-12-29 that work on the sprint starts with the architect's ses
   starts on the pull request, and that has not seen the lead's reasons. The models are on the cards.
 - **Where:** `#0046` and `#0052` run on the host. `#0002` and `#0047` run on the laptop, and `#0047` also makes recordings on the host. Each session
   has a worktree of its own.
+- **An agent MUST NOT change Claude Code's settings for the whole user, nor what it trusts,** on any machine. So a throwaway chat runs with `claude -p` in
+  a throwaway folder. A chat in a terminal asks its first-start questions and writes the answers into both. That happened on the host in `#0048`.
 - **Each story is a branch and a pull request.** The architect merges it when its reviewer has passed it.
 - **T02 differs in one point: its five dev leads are subagents of the architect,** each in a worktree of its own. On 2026-12-29 the app refused to
   start or propose a session while Terry worked over Remote Control. They have no language servers, since the architect's session began before

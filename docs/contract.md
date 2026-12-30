@@ -59,6 +59,8 @@ A Claude session is seen by two sources, and each field has one owner:
   - Whenever it reads the records anew, after its own start or later, a subagent with no recorded end counts as running only if its files were
     written since the session's present program started.
   - It MUST NOT report a subagent as working while the session has no program.
+- **After `/clear`, a background subagent goes on under the new session.** Tried on 2026-12-29 (`#0048`). It leaves the list with the old session, and
+  `opsfloor-claude-details` reports it again under the new one.
 - **`opsfloor-claude-sessions` MUST report a session as gone only when its program has ended or goes on with another session,** as after `/clear`, and never because a file is missing or cannot be read
   for a moment. It MUST NOT leave such a session out of a `Snapshot` either. The floor would forget the session's subagents, and they would stay away
   until the other source has something new to say about them.
