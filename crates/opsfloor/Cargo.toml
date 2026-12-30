@@ -16,7 +16,10 @@ opsfloor-claude-details.workspace = true
 opsfloor-claude-sessions.workspace = true
 opsfloor-core.workspace = true
 opsfloor-guard.workspace = true
+# Gives an order to an OpsFloor that runs already.
+reqwest.workspace = true
 rust-embed.workspace = true
+serde.workspace = true
 thiserror.workspace = true
 # `process` is for opening the browser.
 tokio = { workspace = true, features = ["process"] }
@@ -24,9 +27,11 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
-reqwest.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+# Lets a test wait 45 seconds in no time.
+tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true
 
 [lints]
 workspace = true
