@@ -3,7 +3,7 @@
 //! | Where, under `~/.claude` | What is read there |
 //! |---|---|
 //! | `sessions/<pid>.json` | Which program runs which session, its folder and title |
-//! | `projects/<folder>/<session>.jsonl` | The session's model, effort and commands, and the end of its subagents' commands |
+//! | `projects/<folder>/<session>.jsonl` | The session's model, effort and commands, who started it, and the end of its subagents' commands |
 //! | `projects/<folder>/<session>/subagents/agent-<id>.meta.json` | That a subagent is there, its parent, title and end |
 //! | `projects/<folder>/<session>/subagents/agent-<id>.jsonl` | The subagent's model, effort, folder and commands |
 //!
@@ -30,6 +30,7 @@ use crate::{
     chat_file::ChatFile,
     lines::Moment,
     note::Note,
+    origin::{self, Origin, Past},
     programs::Program,
     watches::{News, Watches},
 };
@@ -114,6 +115,9 @@ struct Joined {
     since: Timestamp,
     /// The commands in the background that the session before it left. They run on, and tell this session of their end.
     commands: BTreeSet<String>,
+    /// The session before it, as where it comes from. It counts until the session's own file says something. After `/clear`, that is
+    /// a few milliseconds later, and `/resume` goes to a session whose file is full.
+    origin: Origin,
 }
 
 /// A session that runs, by its programs. Two of them can have the same chat open.
@@ -127,6 +131,13 @@ struct Session<'programs> {
     joined: Option<Timestamp>,
     idle: bool,
     waiting: bool,
+}
+
+/// What a session was before a `/clear`, by its old chat's file. That file is read once, since nothing writes into it anymore.
+#[derive(Debug)]
+struct Earlier {
+    origin: Origin,
+    began: Option<Timestamp>,
 }
 
 /// All that is known now, and what was reported of it.
@@ -143,6 +154,8 @@ pub(crate) struct Records {
     /// The numbers of those that run.
     alive: BTreeSet<u32>,
     chats: BTreeMap<String, Chat>,
+    /// What the sessions were before. `None` when the file is not there or cannot be read now.
+    earlier: BTreeMap<String, Option<Earlier>>,
     /// What each folder's project is.
     known_projects: BTreeMap<PathBuf, Option<String>>,
     /// Whether a program's file changed, so that it has to be found out which of them run.
@@ -171,6 +184,7 @@ impl Records {
             joined: BTreeMap::new(),
             alive: BTreeSet::new(),
             chats: BTreeMap::new(),
+            earlier: BTreeMap::new(),
             known_projects: BTreeMap::new(),
             unchecked: false,
             moved: BTreeSet::new(),
@@ -205,6 +219,7 @@ impl Records {
             Look::Tick => {
                 paths = mem::take(&mut self.unread);
                 self.known_projects.clear();
+                self.earlier.retain(|_, earlier| earlier.is_some());
                 self.unchecked = true;
             }
         }
@@ -238,6 +253,7 @@ impl Records {
         // First, while the chats are known: a session can have left commands to the next one in its program
         self.list_programs();
         self.chats.clear();
+        self.earlier.clear();
         self.known_projects.clear();
         self.reported = None;
         paths.insert(self.projects.clone());
@@ -361,8 +377,8 @@ impl Records {
             .and_then(|session| session.program.folder.as_deref())
     }
 
-    /// Finds the folder with a chat's file, and reads all of it. It is not always the one that is named after the session's folder.
-    fn find(&mut self, session: &str) {
+    /// The folder with a chat's file. It is not always the one that is named after the session's folder.
+    fn home_of(&self, session: &str) -> Option<PathBuf> {
         let newest = fs::read_dir(&self.projects)
             .into_iter()
             .flatten()
@@ -373,10 +389,16 @@ impl Records {
                 Some((about.modified().ok()?, home))
             })
             .max();
+        newest.map(|(_, home)| home)
+    }
+
+    /// Finds the folder with a chat's file, and reads all of it.
+    fn find(&mut self, session: &str) {
+        let newest = self.home_of(session);
         let Some(chat) = self.chats.get_mut(session) else {
             return;
         };
-        let Some((_, home)) = newest else {
+        let Some(home) = newest else {
             // What it said until now stays, until it is there again
             chat.home = None;
             return;
@@ -442,6 +464,7 @@ impl Records {
                     let joined = Joined {
                         since: when.checked_sub(TOGETHER).unwrap_or(when),
                         commands: self.left_running(file, &before.session),
+                        origin: Origin::cleared(&before.session),
                     };
                     self.joined.insert(file.to_owned(), joined);
                 }
@@ -638,6 +661,65 @@ impl Records {
         }
     }
 
+    /// What is known of where a chat comes from, whether it runs or is what a running one was before.
+    fn past_of(&self, chat: &str) -> Option<Past<'_>> {
+        if let Some(Chat { file, .. }) = self.chats.get(chat) {
+            let is_new = file.said.began.is_none() && file.said.origin == Origin::default();
+            let joined = self
+                .programs
+                .iter()
+                .filter(|(_, program)| is_new && program.session == chat)
+                .find_map(|(file, _)| self.joined.get(file));
+            if let Some(Joined { origin, .. }) = joined {
+                return Some(Past {
+                    origin,
+                    began: None,
+                });
+            }
+            return Some(Past {
+                origin: &file.said.origin,
+                began: file.said.began,
+            });
+        }
+        let Earlier { origin, began } = self.earlier.get(chat)?.as_ref()?;
+        Some(Past {
+            origin,
+            began: *began,
+        })
+    }
+
+    /// Reads what the running sessions were before, as far back as their files go, and forgets what nobody was anymore.
+    fn read_earlier(&mut self) {
+        loop {
+            let needed: BTreeSet<String> = self
+                .chats
+                .keys()
+                .flat_map(|chat| origin::selves(chat, |one| self.past_of(one)))
+                .filter(|one| !self.chats.contains_key(*one))
+                .map(str::to_owned)
+                .collect();
+            self.earlier.retain(|one, _| needed.contains(one));
+            let new: Vec<String> = needed
+                .into_iter()
+                .filter(|one| !self.earlier.contains_key(one))
+                .collect();
+            if new.is_empty() {
+                return;
+            }
+            for one in new {
+                let mut file = ChatFile::default();
+                let read = self
+                    .home_of(&one)
+                    .and_then(|home| file.read(&chat_file(&home, &one)).ok());
+                let earlier = read.map(|()| Earlier {
+                    origin: file.said.origin,
+                    began: file.said.began,
+                });
+                self.earlier.insert(one, earlier);
+            }
+        }
+    }
+
     /// What is different from the last report.
     fn report(&mut self) -> Vec<Report> {
         let mut facts = self.facts();
@@ -676,6 +758,7 @@ impl Records {
 
     /// Everything that is known about every agent that runs now.
     fn facts(&mut self) -> BTreeMap<AgentKey, Facts> {
+        self.read_earlier();
         let mut known_projects = mem::take(&mut self.known_projects);
         let mut project_of = |folder: &Path| {
             known_projects
@@ -684,7 +767,9 @@ impl Records {
                 .clone()
         };
         let mut all = BTreeMap::new();
-        for (id, session) in self.live_sessions() {
+        let live = self.live_sessions();
+        let parents = origin::parents(&live.keys().copied().collect(), |chat| self.past_of(chat));
+        for (id, session) in live {
             let Some(chat) = self.chats.get(id) else {
                 continue;
             };
@@ -712,6 +797,10 @@ impl Records {
             all.insert(
                 key.clone(),
                 Facts {
+                    parent: parents.get(id).map(|parent| Parent {
+                        key: opsfloor_claude::session(parent),
+                        from: ParentFrom::Lab,
+                    }),
                     project: session.program.folder.as_deref().and_then(&mut project_of),
                     title: session.program.title.clone(),
                     model: said.model.clone(),

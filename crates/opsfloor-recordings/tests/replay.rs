@@ -66,7 +66,10 @@ fn a_killed_chat_finishes_nothing() {
 #[test]
 fn a_replay_ends_with_the_files_that_claude_left() {
     for system in SYSTEMS {
-        for name in schema::NAMES {
+        for name in schema::all_names() {
+            if system == "windows" && schema::FAMILIES.contains(&name) {
+                continue;
+            }
             let root = std::env::temp_dir().join(format!(
                 "opsfloor-replay-{system}-{name}-{}",
                 std::process::id()
