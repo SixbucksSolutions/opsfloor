@@ -184,7 +184,7 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **`approvals_reviewer` in the thread's file does not tell them apart.** After a switch it was wrong in both directions. With `auto_review`, the reviewer answered under the policy `on-request`, and the person was asked under `untrusted`.
 - **A reviewer whose input gets too large hands the prompt to the person,** after its turn has begun. Tried twice on 2026-12-30 on Linux: that turn failed after 6 and 10 seconds, its `task_complete` had an `error` that is not
   null, and the server said `waitingOnApproval`.
-- **The hook does not say when the prompt is answered.** A denial is in the thread's file at once. An allowed command is there only when it has ended, 9 seconds later for one that took 9 seconds.
+- **The hook does not say when the prompt is answered.** A denial is in the thread's file at once. A yes shows with the output of the call: when the command has ended, or sooner when the call gives back what it has so far, after 30 seconds for an `exec` and 10 for a `wait` (read at 0.180.0). While a person is asked, Codex holds these outputs back, tried on 2026-12-30 on Linux ([the rule](contract.md#a-prompt-for-permission)).
 
 **More of what was tried on 2026-12-30, on Linux:**
 

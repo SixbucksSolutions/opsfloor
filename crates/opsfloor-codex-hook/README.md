@@ -85,7 +85,7 @@ So this rule holds, and it was right in each of those cases:
 
 ### When a wait is over
 
-The hook does not say it. It shows in the thread's own file: a denial at once, and an allowed command when it has ended. A new turn of the same thread ends every wait of the turns before.
+The hook does not say it. It shows in the thread's own file, with the output of the call in which Codex asked: at once after a denial, and after a yes when the command has ended or the call gives back what it has so far. The end of the turn ends every wait too. The turn that the note names can be an older one, since a script in the background keeps the name of the turn in which it began. [The contract](../../docs/contract.md#a-prompt-for-permission) has the whole rule, and `opsfloor-codex` goes by it.
 
 ### Whether a chat's hook runs at all
 
