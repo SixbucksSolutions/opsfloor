@@ -6,6 +6,7 @@
 )]
 
 use std::{
+    cell::Cell,
     fs,
     io::Write as _,
     path::Path,
@@ -195,21 +196,26 @@ fn a_very_long_command_changes_nothing() {
 }
 
 /// On a busy computer the input comes late, or in parts. The pause stands for that, and is twice the limit that once lost a note.
+///
+/// The note's moment is after it, since readers count from there how long Codex can still take to show the prompt.
 #[test]
 fn an_input_that_comes_slowly_still_leaves_its_note() {
     let input = a_prompt("SECRET-0");
     let home = tempfile::tempdir().unwrap();
+    let rest_from = Cell::new(Timestamp::MAX);
     leaves_a_note(home.path(), || {
         let mut program = start(home.path());
         let (first, rest) = input.split_at(input.len() / 2);
         let pipe = program.stdin.as_mut().unwrap();
         drop(pipe.write_all(first.as_bytes()));
         thread::sleep(Duration::from_secs(1));
+        rest_from.set(Timestamp::now());
         give(program, rest)
     });
     let made = notes(home.path()).read().unwrap();
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].thread().to_string(), SUBAGENT);
+    assert!(made[0].at.as_millisecond() >= rest_from.get().as_millisecond());
 }
 
 #[test]

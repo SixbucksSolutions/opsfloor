@@ -24,14 +24,13 @@ use opsfloor_codex_hook::{Note, Notes};
 const LIMIT: Duration = Duration::from_secs(3);
 
 fn main() -> ExitCode {
-    let at = Timestamp::now();
     // Even a mistake of ours is silent.
     panic::set_hook(Box::new(|_| {}));
     let (done, ended) = mpsc::channel::<()>();
     let work = thread::Builder::new().spawn(move || {
         // Dropped at the end, also after a panic.
         let _done = done;
-        leave_a_note(at)
+        leave_a_note()
     });
     if work.is_ok() {
         // Nothing is ever sent. It returns when the work has ended, or at the limit, and then the work ends with the program.
@@ -41,8 +40,8 @@ fn main() -> ExitCode {
 }
 
 /// Nobody hears why it ends early: there is nobody to tell.
-fn leave_a_note(at: Timestamp) -> Option<()> {
-    let note = Note::hear(io::stdin(), at, process::id())?;
+fn leave_a_note() -> Option<()> {
+    let note = Note::hear(io::stdin(), Timestamp::now, process::id())?;
     let notes = Notes::of_this_user()?;
     notes.leave(&note).ok()?;
     notes.tidy_after(&note).ok()
