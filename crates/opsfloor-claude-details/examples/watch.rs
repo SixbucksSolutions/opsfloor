@@ -17,7 +17,7 @@ use std::{
 use jiff::ZonedDateTime;
 use opsfloor_claude_details::ClaudeDetails;
 use opsfloor_core::{
-    agent::AgentKey,
+    agent::{AgentKey, Speed},
     fake::laptop,
     source::{Facts, Report, Reporter, Source as _, reports},
 };
@@ -70,10 +70,16 @@ impl Options {
             format!("  under {}", short(&parent.key))
         });
         format!(
-            "{}{parent}  model {}  effort {}  commands {}  {}  {}  {}{}",
+            "{}{parent}  model {}  effort {}  speed {}  commands {}  {}  {}  {}{}",
             short(&facts.key),
             or(&facts.model),
             or(&facts.effort),
+            match facts.speed {
+                Some(Speed::Standard) => "standard",
+                Some(Speed::Fast) => "fast",
+                Some(Speed::Ultrafast) => "ultrafast",
+                None => "-",
+            },
             facts
                 .commands
                 .map_or_else(|| "-".to_owned(), |count| count.to_string()),
