@@ -2,21 +2,24 @@
 
 use std::{
     collections::BTreeSet,
+    io::{Read as _, Write as _},
     iter::repeat_with,
-    net::Ipv4Addr,
+    net::{Ipv4Addr, TcpStream},
     thread,
     time::{Duration, Instant},
 };
 
 use futures::future::join_all;
 use opsfloor_core::{
-    agent::{AgentId, Status},
+    agent::Status,
+    description::AGENTS,
     event::Event,
     fake::{Step, laptop},
     source::{Report, Reporter, Running, Source, SourceInfo},
 };
 use tokio::{
     net::TcpListener,
+    runtime::Builder,
     time::{sleep, timeout},
 };
 
@@ -160,7 +163,8 @@ async fn a_client_that_does_not_read_holds_up_nobody() {
 
 /// Reports one chat when all is quiet, and then holds on to its thread for a while, as a source does that reads a slow disk.
 ///
-/// All has to be quiet, since Tokio can lose only a loop that sleeps: the report wakes it on the thread that the source then keeps.
+/// All has to be quiet, since that is when it can do most harm. On a runtime that it shares, its thread is then the one that watches
+/// the timers and the network for all, and the loop that its report wakes waits for that thread too.
 struct Hangs {
     how_long: Duration,
 }
@@ -187,16 +191,56 @@ impl Source for Hangs {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_source_that_hangs_does_not_hold_up_the_loop() {
+async fn a_source_that_hangs_harms_only_itself() {
     let hangs = Hangs {
         how_long: Duration::from_secs(4),
     };
     let began = Instant::now();
-    let address = serve(vec![Box::new(hangs)]).await;
+    let (other, director) = directed("sessions");
+    let address = serve(vec![Box::new(hangs), other]).await;
     let mut page = Page::connect(&address).await;
     page.until(|page| page.status("chat") == Some(Status::Working))
         .await;
     let took = began.elapsed();
     assert!(took < QUIET + Duration::from_secs(1), "It took {took:?}");
-    assert!(page.agents.contains_key(&AgentId::of(&chat())));
+
+    // It still hangs, and the other source goes on.
+    let mut visitor = titled("1");
+    visitor.key.lab_id = "visitor".to_owned();
+    director.tell(snapshot(Vec::new()));
+    director.tell(Step::Wait(Duration::from_millis(100)));
+    director.tell(changed(visitor));
+    page.until(|page| page.status("visitor").is_some()).await;
+    let took = began.elapsed();
+    assert!(took < QUIET + Duration::from_secs(2), "It took {took:?}");
+}
+
+/// The whole program is quiet, and only the source wakes. The client is outside of the runtime, since that is what could be stuck.
+#[test]
+fn a_source_that_hangs_at_night_does_not_lock_out_who_comes_later() {
+    for threads in [1, 2, 8] {
+        let program = Builder::new_multi_thread()
+            .worker_threads(threads)
+            .enable_all()
+            .build()
+            .unwrap();
+        let hangs = Hangs {
+            how_long: Duration::from_secs(20),
+        };
+        let address = program.block_on(program.spawn(serve(vec![Box::new(hangs)])));
+        let address = address.unwrap();
+        thread::sleep(2 * QUIET);
+
+        let mut client = TcpStream::connect(address.strip_prefix("http://").unwrap()).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let request = format!("GET {AGENTS} HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n");
+        client.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+        assert!(answer.contains(r#""lab_id":"chat""#), "{answer}");
+        program.shutdown_background();
+    }
 }

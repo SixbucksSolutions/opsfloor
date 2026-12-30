@@ -11,6 +11,8 @@
 //!   heartbeat goes through it. So an answer, and a heartbeat too, always says that the loop is alive.
 //! - **A client that connects is handled between two reports.** It gets everything there is at that moment, and from there on each
 //!   change, with none missing and none twice.
+//! - **Nothing that hangs takes the rest with it.** The loop has a thread of its own, and so has each source. A source that hangs harms
+//!   only itself: its agents turn unknown, and the other sources, the loop and the answers go on.
 //! - **All clients read from one queue of fixed length.** One that falls too far behind loses its place in it and gets everything
 //!   anew. So it holds up nobody, and it does not fill the memory.
 //!
@@ -21,40 +23,61 @@
 
 mod driver;
 mod hidden;
+mod rooms;
 mod routes;
 #[cfg(test)]
 mod tests;
 
-use std::thread;
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
+    thread,
+};
 
 use axum::Router;
 use opsfloor_core::source::Source;
-use tokio::runtime::{Builder, Handle};
+use tokio::runtime::Builder;
 use tracing::error;
 
-use crate::driver::Driver;
+use crate::{driver::Driver, rooms::Rooms};
 
-/// Runs the sources, and gives the API that says what they see. Everything ends once the router and all connections are gone.
+/// Runs the sources, and gives the API that says what they see.
 ///
-/// The loop that owns the floor has a thread of its own. On the runtime that the sources share, one that hangs right after a report
-/// would take the loop with it: Tokio puts a task that was just woken where no other thread takes it from. Then nobody would notice
-/// the silence. When the thread cannot start, every call answers that OpsFloor has to be started again.
+/// When the loop cannot start, or ends by a mistake of ours, the log says so and every call answers 503.
 ///
-/// # Panics
+/// # How it ends
 ///
-/// When it is called outside of a Tokio runtime.
+/// The loop and the sources end once the router and all of its connections are gone. A page that is open keeps its connection for
+/// ever, so axum's graceful shutdown never finishes by itself. Whoever serves the router MUST give that a time limit, or drop the
+/// server without it. A source that hangs does not hold up the end of the program.
 pub fn start(sources: Vec<Box<dyn Source>>) -> Router {
-    let (asker, driver) = Driver::new(sources, &Handle::current());
+    let mut rooms = Rooms::default();
+    let (asker, driver) = Driver::new(sources, |name| rooms.add(name));
     let started = thread::Builder::new()
         .name("floor".to_owned())
-        .spawn(
-            move || match Builder::new_current_thread().enable_time().build() {
-                Ok(clock) => clock.block_on(driver.run()),
-                Err(why) => error!(%why, "The floor has no clock, so nobody knows who runs"),
-            },
-        );
+        .spawn(move || {
+            run(driver);
+            drop(rooms);
+        });
     if let Err(why) = started {
         error!(%why, "The floor has no thread, so nobody knows who runs");
     }
     routes::router(asker)
+}
+
+/// Runs the loop on this thread, with a clock of its own, until nobody can ask anymore.
+fn run(driver: Driver) {
+    let clock = match Builder::new_current_thread().enable_time().build() {
+        Ok(clock) => clock,
+        Err(why) => {
+            error!(%why, "The floor has no clock, so nobody knows who runs");
+            return;
+        }
+    };
+    // Whatever the panic left behind is dropped, and nobody sees it.
+    if catch_unwind(AssertUnwindSafe(|| clock.block_on(driver.run()))).is_err() {
+        // The text of a panic can quote a title, so it stays out of the log.
+        error!(
+            "The floor's loop panicked, so nobody knows who runs. Rust wrote where to the error output. Start OpsFloor again"
+        );
+    }
 }

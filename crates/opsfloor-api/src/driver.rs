@@ -1,6 +1,6 @@
 //! The loop that owns the floor and its clock.
 
-use std::{collections::HashMap, error::Error, future::pending, sync::Arc, time::Duration};
+use std::{collections::HashMap, error::Error, future::pending, io, sync::Arc, time::Duration};
 
 use opsfloor_core::{
     event::Event,
@@ -11,7 +11,7 @@ use tokio::{
     runtime::Handle,
     sync::{broadcast, mpsc, oneshot},
     task::{Id, JoinError, JoinSet},
-    time::{Instant, MissedTickBehavior, interval, sleep_until},
+    time::{Instant, MissedTickBehavior, interval, sleep_until, timeout},
 };
 use tracing::error;
 
@@ -26,13 +26,19 @@ pub(crate) const BACKLOG: usize = 1024;
 /// How many questions may wait for the loop. Whoever asks one more waits too.
 const QUESTIONS_IN_FLIGHT: usize = 64;
 
+/// How long whoever asks waits for the loop. It answers at once unless it hangs, and then nobody knows who runs.
+pub(crate) const ANSWER_WITHIN: Duration = Duration::from_secs(3);
+
+/// How long the sources have to end by themselves, once nobody reads their reports.
+const END_WITHIN: Duration = Duration::from_secs(1);
+
 /// What a source's work ends with.
 type Ended = Result<(), Box<dyn Error + Send + Sync>>;
 
 /// Something to do with the floor between two reports.
 type Question = Box<dyn FnOnce(&Picture) + Send>;
 
-/// The loop is over, and nobody knows anymore who runs.
+/// The loop is over or hangs, and nobody knows anymore who runs.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Stopped;
 
@@ -69,6 +75,18 @@ impl Asker {
     where
         T: Send + 'static,
     {
+        timeout(ANSWER_WITHIN, self.wait_for(what))
+            .await
+            .map_err(|_elapsed| Stopped)?
+    }
+
+    async fn wait_for<T>(
+        &self,
+        what: impl FnOnce(&Picture) -> T + Send + 'static,
+    ) -> Result<T, Stopped>
+    where
+        T: Send + 'static,
+    {
         let (sender, answer) = oneshot::channel();
         let question: Question = Box::new(|picture| {
             // Whoever asked may have left meanwhile, and then nobody needs the answer.
@@ -90,8 +108,11 @@ pub(crate) struct Driver {
 }
 
 impl Driver {
-    /// Starts the sources on `runtime`. Nothing is read from them before [`Self::run`].
-    pub(crate) fn new(sources: Vec<Box<dyn Source>>, runtime: &Handle) -> (Asker, Self) {
+    /// Starts each source on the runtime that `room` gives for it. Nothing is read from them before [`Self::run`].
+    pub(crate) fn new(
+        sources: Vec<Box<dyn Source>>,
+        mut room: impl FnMut(&SourceId) -> io::Result<Handle>,
+    ) -> (Asker, Self) {
         let (sender, reports) = reports();
         let (asker, questions) = mpsc::channel(QUESTIONS_IN_FLIGHT);
         let mut floor = Floor::new();
@@ -103,8 +124,16 @@ impl Driver {
             let reporter = Reporter::new(name.clone(), sender.clone());
             // Nobody is connected yet, so nobody misses these events.
             drop(floor.add_source(info, Now::read()));
+            let runtime = match room(&name) {
+                Ok(runtime) => runtime,
+                Err(why) => {
+                    // Its machine is on the floor, as one that does not report.
+                    error!(source = %name, %why, "A source has no thread, and does not run");
+                    continue;
+                }
+            };
             // `run` is called in there too, so that a panic in it ends only this source.
-            let work = running.spawn_on(async move { source.run(reporter).await }, runtime);
+            let work = running.spawn_on(async move { source.run(reporter).await }, &runtime);
             names.insert(work.id(), name);
         }
         let driver = Self {
@@ -143,7 +172,10 @@ impl Driver {
                 Some(report) = self.reports.recv() => self.take(report),
             }
         }
-        self.running.detach_all();
+        drop(self.reports);
+        let all_ended = async { while self.running.join_next().await.is_some() {} };
+        // One that takes longer is stopped with its runtime.
+        drop(timeout(END_WITHIN, all_ended).await);
     }
 
     fn take(&mut self, report: SourceReport) {

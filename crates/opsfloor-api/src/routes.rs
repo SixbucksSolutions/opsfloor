@@ -7,7 +7,7 @@ use axum::{
     extract::State,
     http::StatusCode,
     response::{IntoResponse, Response, Sse, sse},
-    routing::get,
+    routing::{any, get},
 };
 use futures::{Stream, stream};
 use opsfloor_core::{
@@ -21,12 +21,18 @@ use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use crate::driver::{Asker, Stopped};
 
-/// What a call answers, or that the loop is over.
+/// Every path of the API's own part that is no call. What lies outside of it is not ours.
+const NO_CALLS: [&str; 3] = ["/api", "/api/", "/api/{*rest}"];
+
+/// What a call answers, or that the loop is over or hangs.
 type Answer<T> = Result<Json<T>, Stopped>;
 
 /// Every path, answered by the loop behind `asker`.
 pub(crate) fn router(asker: Asker) -> Router {
-    Router::new()
+    let no_calls = NO_CALLS.into_iter().fold(Router::new(), |router, path| {
+        router.route(path, any(no_such_call))
+    });
+    no_calls
         .route(AGENTS, get(agents))
         .route(PROJECTS, get(projects))
         .route(SITES, get(sites))
@@ -41,6 +47,11 @@ impl IntoResponse for Stopped {
         let message = "OpsFloor lost track of who runs. Start OpsFloor again.".to_owned();
         (StatusCode::SERVICE_UNAVAILABLE, Json(Problem { message })).into_response()
     }
+}
+
+async fn no_such_call() -> impl IntoResponse {
+    let message = "OpsFloor's API has no call with this path.".to_owned();
+    (StatusCode::NOT_FOUND, Json(Problem { message }))
 }
 
 async fn wrong_method() -> impl IntoResponse {
@@ -88,7 +99,7 @@ struct Client {
 }
 
 impl Client {
-    /// What to send next, which is asked for only when the client has taken in what came before. `None` when the loop is over.
+    /// What to send next, which is asked for only when the client has taken in what came before. `None` when the loop is over or hangs.
     async fn next(&mut self) -> Option<Arc<Event>> {
         if let Some(everything) = self.first.take() {
             return Some(Arc::new(everything));

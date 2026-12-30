@@ -16,8 +16,9 @@ use opsfloor_core::{
     source::{AgentKind, Facts, Report, Reporter, Running, Source, SourceInfo, State},
 };
 use tokio::{
-    runtime::Handle,
-    time::{Instant, sleep, timeout},
+    runtime::{Handle, Runtime},
+    sync::oneshot,
+    time::{Instant, advance, sleep, timeout},
 };
 use tracing::subscriber::DefaultGuard;
 
@@ -33,7 +34,7 @@ use crate::{
 
 /// Starts the API as [`crate::start`] does, with its loop on the test's own clock.
 pub(super) fn start(sources: Vec<Box<dyn Source>>) -> Router {
-    let (asker, driver) = Driver::new(sources, &Handle::current());
+    let (asker, driver) = Driver::new(sources, |_| Ok(Handle::current()));
     tokio::spawn(driver.run());
     router(asker)
 }
@@ -126,7 +127,7 @@ async fn a_heartbeat_comes_at_least_every_15_seconds() {
 
 #[tokio::test(start_paused = true)]
 async fn when_the_loop_is_over_nothing_looks_alive() {
-    let (asker, driver) = Driver::new(Vec::new(), &Handle::current());
+    let (asker, driver) = Driver::new(Vec::new(), |_| Ok(Handle::current()));
     let running = tokio::spawn(driver.run());
     let router = router(asker);
     let mut page = Page::open(&router).await;
@@ -167,6 +168,79 @@ async fn a_client_that_fell_behind_gets_everything_anew() {
     let third = slow.next_change().await;
     assert!(matches!(third, Event::Agent { .. }));
     assert_eq!(number(&third), 9999);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_loop_that_hangs_is_said_to_be_lost_after_a_few_seconds() {
+    // Nobody runs it, and to those who ask that is the same.
+    let (asker, _hangs) = Driver::new(Vec::new(), |_| Ok(Handle::current()));
+    let router = router(asker);
+    for path in [AGENTS, PROJECTS, SITES, CALLS, EVENTS] {
+        let asked = Instant::now();
+        assert_eq!(ask(&router, Method::GET, path).await.status(), 503);
+        assert_eq!(asked.elapsed().as_secs(), 3);
+    }
+}
+
+#[test]
+fn a_loop_that_panics_is_in_the_log() {
+    let (log, _guard) = Log::keep();
+    let runtime = Runtime::new().unwrap();
+    let (asker, driver) = Driver::new(Vec::new(), |_| Ok(runtime.handle().clone()));
+    let router = router(asker.clone());
+    let asked = runtime.spawn(async move {
+        let nothing = asker.read(|_| panic!("Read: Secret title")).await;
+        nothing.is_err()
+    });
+
+    crate::run(driver);
+
+    assert!(runtime.block_on(asked).unwrap());
+    let answer = runtime.block_on(ask(&router, Method::GET, AGENTS));
+    assert_eq!(answer.status(), 503);
+    let lines = log.lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("ERROR"));
+    assert!(lines[0].contains("The floor's loop panicked"));
+    assert!(!lines[0].contains("Secret title"));
+}
+
+/// Lets the test itself report, at the very moment that it wants.
+struct Lends(oneshot::Sender<Reporter>);
+
+impl Source for Lends {
+    fn info(&self) -> SourceInfo {
+        SourceInfo::new("lends", laptop())
+    }
+
+    fn run(self: Box<Self>, reporter: Reporter) -> Running {
+        drop(self.0.send(reporter.clone()));
+        Box::pin(async move {
+            reporter.closed().await;
+            Ok(())
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_report_that_waited_while_the_loop_was_held_up_is_no_silence() {
+    let (lend, lent) = oneshot::channel();
+    let router = start(vec![Box::new(Lends(lend))]);
+    let reporter = lent.await.unwrap();
+    reporter
+        .send(Report::Snapshot(vec![titled("0")]))
+        .await
+        .unwrap();
+    let mut page = Page::open(&router).await;
+    page.until(|page| page.status("chat").is_some()).await;
+
+    // The loop gets to run only after both: the report lies there, and its time is over.
+    reporter.send(Report::Heartbeat).await.unwrap();
+    advance(Duration::from_mins(1)).await;
+    reporter.send(Report::Gone(chat())).await.unwrap();
+
+    let next = page.next_change().await;
+    assert!(matches!(next, Event::AgentLeft { .. }), "{next:?}");
 }
 
 /// How a source can end before its time.
