@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use notify::RecursiveMode;
 use opsfloor_core::{
     agent::{AgentKey, Kind, ParentFrom},
@@ -98,6 +98,18 @@ impl Chat {
     }
 }
 
+/// How much earlier than the status file Claude Code may write what belongs to a session that comes into a running program. After
+/// `/clear`, the note of a subagent that runs on was 3 ms apart from it. Tried on 2026-12-29.
+const TOGETHER: SignedDuration = SignedDuration::from_secs(1);
+
+/// How a session came into a program that had another one before. `/clear` and `/resume` do that, and leave `startedAt` as it was.
+#[derive(Clone, Debug)]
+struct Joined {
+    since: Timestamp,
+    /// The commands in the background that the session before it left. They run on, and tell this session of their end.
+    commands: BTreeSet<String>,
+}
+
 /// A session that runs, by its programs. Two of them can have the same chat open.
 #[derive(Clone, Copy, Debug)]
 struct Session<'programs> {
@@ -105,6 +117,8 @@ struct Session<'programs> {
     program: &'programs Program,
     /// Since when a program of it has run without a break.
     since: Option<Timestamp>,
+    /// Since when it has been in such a program. What is older belongs to a program that is gone.
+    joined: Option<Timestamp>,
     idle: bool,
     waiting: bool,
 }
@@ -118,6 +132,8 @@ pub(crate) struct Records {
     watches: Watches,
     /// By their files.
     programs: BTreeMap<PathBuf, Program>,
+    /// By the program's file.
+    joined: BTreeMap<PathBuf, Joined>,
     /// The numbers of those that run.
     alive: BTreeSet<u32>,
     chats: BTreeMap<String, Chat>,
@@ -146,6 +162,7 @@ impl Records {
             running,
             watches,
             programs: BTreeMap::new(),
+            joined: BTreeMap::new(),
             alive: BTreeSet::new(),
             chats: BTreeMap::new(),
             known_projects: BTreeMap::new(),
@@ -377,6 +394,7 @@ impl Records {
             .filter(|file| file.extension().is_some_and(|end| end == "json"))
             .collect();
         self.programs.retain(|file, _| files.contains(file));
+        self.joined.retain(|file, _| files.contains(file));
         self.unchecked = true;
         for file in files {
             self.read_program(&file);
@@ -398,17 +416,51 @@ impl Records {
                 if before.is_some_and(|before| before.folder != program.folder) {
                     self.moved.insert(program.session.clone());
                 }
+                if before.is_some_and(|before| before.started_at != program.started_at) {
+                    self.joined.remove(file);
+                } else if let Some(before) =
+                    before.filter(|before| before.session != program.session)
+                {
+                    let when = written(file).unwrap_or_else(Timestamp::now);
+                    let joined = Joined {
+                        since: when.checked_sub(TOGETHER).unwrap_or(when),
+                        commands: self.left_running(file, &before.session),
+                    };
+                    self.joined.insert(file.to_owned(), joined);
+                }
                 self.programs.insert(file.to_owned(), program);
                 self.unchecked = true;
             }
             Err(why) if why.kind() == ErrorKind::NotFound => {
                 self.programs.remove(file);
+                self.joined.remove(file);
                 self.unchecked = true;
             }
             Err(_busy) => {
                 self.unread.insert(file.to_owned());
             }
         }
+    }
+
+    /// The commands in the background that a session leaves to the next one in the same program.
+    fn left_running(&self, program: &Path, session: &str) -> BTreeSet<String> {
+        let Some(chat) = self.chats.get(session) else {
+            return BTreeSet::new();
+        };
+        let since = self
+            .live_sessions()
+            .get(session)
+            .and_then(|session| session.joined);
+        let own = chat.file.said.in_background(since);
+        let inherited = self
+            .joined
+            .get(program)
+            .into_iter()
+            .flat_map(|joined| joined.commands.iter().map(String::as_str));
+        own.chain(inherited)
+            .filter(|task| !chat.has_ended(task))
+            .map(str::to_owned)
+            .collect()
     }
 
     /// Finds out which programs run, and forgets the chats of the others.
@@ -430,15 +482,18 @@ impl Records {
 
     fn live_sessions(&self) -> BTreeMap<&str, Session<'_>> {
         let mut sessions = BTreeMap::<&str, Session<'_>>::new();
-        for program in self
+        for (file, program) in self
             .programs
-            .values()
-            .filter(|program| self.alive.contains(&program.pid))
+            .iter()
+            .filter(|(_, program)| self.alive.contains(&program.pid))
         {
+            let since = program.started_at;
+            let joined = self.joined.get(file).map(|joined| joined.since).max(since);
             sessions
                 .entry(&program.session)
                 .and_modify(|session| {
-                    session.since = session.since.min(program.started_at);
+                    session.since = session.since.min(since);
+                    session.joined = session.joined.min(joined);
                     session.idle &= program.idle;
                     session.waiting |= program.waiting;
                     if program.started_at > session.program.started_at {
@@ -447,7 +502,8 @@ impl Records {
                 })
                 .or_insert(Session {
                     program,
-                    since: program.started_at,
+                    since,
+                    joined,
                     idle: program.idle,
                     waiting: program.waiting,
                 });
@@ -455,8 +511,8 @@ impl Records {
         sessions
     }
 
-    fn since(&self, session: &str) -> Option<Timestamp> {
-        self.live_sessions().get(session)?.since
+    fn joined(&self, session: &str) -> Option<Timestamp> {
+        self.live_sessions().get(session)?.joined
     }
 
     fn read_chat(&mut self, session: &str) {
@@ -522,7 +578,7 @@ impl Records {
 
     /// Reads a subagent's own file, unless it is over: a long chat has hundreds of those.
     fn read_subagent(&mut self, session: &str, id: &str) {
-        let since = self.since(session);
+        let since = self.joined(session);
         let Some(folder) = self.subagents_folder(session) else {
             return;
         };
@@ -597,9 +653,9 @@ impl Records {
             let Some(chat) = self.chats.get(id) else {
                 continue;
             };
-            let commands = |file: &ChatFile, idle: bool| {
+            let commands = |file: &ChatFile, since: Option<Timestamp>, idle: bool| {
                 let moment = Moment {
-                    since: session.since?,
+                    since: since?,
                     idle,
                     waiting: session.waiting,
                 };
@@ -609,6 +665,15 @@ impl Records {
             };
             let key = opsfloor_claude::session(id);
             let said = &chat.file.said;
+            let inherited: BTreeSet<&String> = self
+                .programs
+                .iter()
+                .filter(|(_, program)| program.session == id && self.alive.contains(&program.pid))
+                .filter_map(|(file, _)| self.joined.get(file))
+                .flat_map(|joined| &joined.commands)
+                .filter(|task| !chat.has_ended(task))
+                .collect();
+            let own_commands = commands(&chat.file, session.joined, session.idle);
             all.insert(
                 key.clone(),
                 Facts {
@@ -616,14 +681,16 @@ impl Records {
                     title: session.program.title.clone(),
                     model: said.model.clone(),
                     effort: said.effort.clone(),
-                    commands: commands(&chat.file, session.idle),
+                    commands: own_commands.map(|own| {
+                        own.saturating_add(u32::try_from(inherited.len()).unwrap_or(u32::MAX))
+                    }),
                     ..Facts::new(key.clone(), AgentKind::Session)
                 },
             );
             let working = chat
                 .subagents
                 .iter()
-                .filter(|(id, subagent)| chat.works(id, subagent, session.since));
+                .filter(|(id, subagent)| chat.works(id, subagent, session.joined));
             for (agent, Subagent { note, file, .. }) in working {
                 let own = opsfloor_claude::subagent(id, agent);
                 let folder = file.said.folder.clone().or_else(|| note.worktree.clone());
@@ -647,7 +714,8 @@ impl Records {
                     project: folder.as_deref().map(Path::new).and_then(&mut project_of),
                     folder,
                     title: note.title.clone(),
-                    commands: commands(file, false),
+                    // One that runs on after `/clear` keeps its commands from before that
+                    commands: commands(file, session.since, false),
                     ..Facts::new(
                         own.clone(),
                         AgentKind::Subagent {

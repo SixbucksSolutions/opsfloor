@@ -16,17 +16,19 @@ projects only with `--show-texts`.
 ## How it decides
 
 - **A subagent works** when its note has no `finished`, nobody stopped it, no later notification tells of its end, and its files were written since the
-  session's present program started. The last one keeps the subagents of a killed session from coming back with it.
+  session came into its present program. The last one keeps the subagents of a killed session from coming back with it.
 - **A program runs** when the system has a process with its number and its start. Nothing tells us of a kill, so this is **polled** every 10 seconds, and
   again right before a subagent is reported.
 - **A count of commands that is not sure is empty.** That is so while the session waits for permission, and while a call stands behind another open one of
   the same message: the two may run one after the other. A subagent's commands are in its own count, and not in its session's.
+- **What the session before left in the background counts for the next one** in the same program, after `/clear` or `/resume`. We know that only when we saw the
+  change: when OpsFloor starts after it, such a command is missing from the count until it ends.
 - **On Windows there is one watch on the whole of `projects`,** and on Linux one for each folder that matters. A watched folder on Windows keeps the
   folders above it from being moved, and Claude Code moves a chat's folder. That is known of Windows, and was not tried here.
 
 ## What Claude Code writes, beyond the recordings
 
-[The recordings](../opsfloor-recordings/README.md) say most of it. This was **tried** on 2026-12-29 on Linux with Claude Code 2.1.358, in 14 throwaway
+[The recordings](../opsfloor-recordings/README.md) say most of it. This was **tried** on 2026-12-29 on Linux with Claude Code 2.1.358, in 20 throwaway
 chats.
 
 - **A subagent that is stopped or interrupted never gets `finished`.** The last line `user` in its own file is then a text that starts with
@@ -41,9 +43,12 @@ chats.
 - **`--resume` after a kill** starts a program with a new `startedAt`, and leaves the old notes as they are. For what the kill cut off, notifications with the
   status `stopped` come.
 - **A chat moves when its session enters a worktree:** its file and its folder go to another folder under `projects`, and `cwd` in the status file changes.
+- **`/clear` and `/resume` in a terminal** give the same program another session, and leave `startedAt` as it is.
+  - A subagent in the background runs on. Its note is at once in the new session's folder too, and its own file follows with its next line.
+  - A command in the background runs on, and its end is told in the file of the session that the program has then.
+  - A killed session that comes into a program with `/resume` gets the same notifications as with `--resume`.
 
-**Not tried:** the tool `Monitor`, which is not counted as a command; a person who stops a task or sends it to the background in the terminal; `/resume` inside a
-running program; macOS.
+**Not tried:** the tool `Monitor`, which is not counted as a command; a person who stops a task or sends it to the background in the terminal; macOS.
 
 ## What it costs
 

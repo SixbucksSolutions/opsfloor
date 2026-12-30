@@ -1,6 +1,9 @@
 //! What the records say, change by change, with no waiting: each test says itself what the system would have noticed.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, SystemTime},
+};
 
 use opsfloor_recordings::{Change, Event, load};
 use serde_json::{Value, json};
@@ -735,6 +738,45 @@ fn another_session_in_the_same_program_takes_the_place_of_the_first() {
 }
 
 #[test]
+fn a_killed_session_that_comes_into_a_running_program_leaves_its_old_subagents_behind() {
+    let started = moment(-60);
+    let mut desk = Desk::new();
+    desk.open(7, "chat", "idle", started);
+    // Another program had this one, and was killed after ours had started
+    desk.say("killed", &json!({"type": "mode"}));
+    desk.note("killed", "a1", &json!({"description": "Old"}));
+    let note = desk
+        .root
+        .path()
+        .join(HOME)
+        .join("killed/subagents/agent-a1.meta.json");
+    let file = fs::File::options().write(true).open(note).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(30))
+        .unwrap();
+    // `/resume` leaves `startedAt` as it is
+    desk.open(7, "killed", "idle", started);
+    assert_eq!(desk.agents(), ["killed"]);
+    // It stays so with the next status, and new ones are shown
+    desk.open(7, "killed", "busy", started);
+    desk.note("killed", "a2", &json!({"description": "New"}));
+    assert_eq!(desk.agents(), ["killed", "killed/a2"]);
+}
+
+#[test]
+fn a_subagent_that_runs_on_after_clear_goes_to_the_new_session() {
+    let started = moment(-60);
+    let mut desk = Desk::new();
+    desk.open(7, "chat", "busy", started);
+    desk.say("chat", &json!({"type": "mode"}));
+    desk.note("chat", "a1", &json!({"description": "Reader"}));
+    // Its note is written to the new session's folder at the same moment as the new status
+    desk.say("next", &json!({"type": "mode"}));
+    desk.note("next", "a1", &json!({"description": "Reader"}));
+    desk.open(7, "next", "idle", started);
+    assert_eq!(desk.agents(), ["next", "next/a1"]);
+}
+
+#[test]
 fn chats_that_do_not_run_are_neither_read_nor_watched() {
     let mut desk = Desk::with_session();
     for home in [HOME, "projects/-work-other"] {
@@ -843,4 +885,25 @@ fn a_folder_is_named_as_claude_code_does() {
     ] {
         assert_eq!(folder_name(Path::new(folder)), name);
     }
+}
+
+#[test]
+fn a_command_in_the_background_runs_on_after_clear() {
+    let started = moment(-60);
+    let mut desk = Desk::new();
+    desk.open(7, "chat", "busy", started);
+    for (call, task) in [("t1", "b1"), ("t2", "b2")] {
+        desk.call("chat", call, call, "Bash", &on_background());
+        desk.result("chat", call, SECRET, &json!({"backgroundTaskId": task}));
+    }
+    desk.notify("chat", "b2", "<status>completed</status>\n");
+    assert_eq!(desk.commands("chat"), Some(1));
+    for session in ["next", "third"] {
+        desk.open(7, session, "idle", started);
+        desk.say(session, &json!({"type": "mode"}));
+        assert_eq!(desk.commands(session), Some(1), "{session}");
+    }
+    // Its end is told where the program is now
+    desk.notify("third", "b1", "<status>completed</status>\n");
+    assert_eq!(desk.commands("third"), Some(0));
 }

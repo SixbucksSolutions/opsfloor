@@ -105,7 +105,9 @@ impl ClaudeDetails {
 
     async fn watch(self, reporter: Reporter) -> Result<(), Box<dyn Error + Send + Sync>> {
         let inbox = Arc::new(Inbox::default());
-        let watches = Watches::new(Arc::clone(&inbox))?;
+        // An error goes into OpsFloor's log as it is, so it MUST NOT hold more than fixed words. The system's own can name a folder
+        let watches = Watches::new(Arc::clone(&inbox))
+            .map_err(|_why| "The system lets nobody watch files here")?;
         let mut records = Records::new(&self.root, self.project_of, self.running, watches);
         let mut why = Look::All;
         let mut tick = interval(TICK);
@@ -119,7 +121,8 @@ impl ClaudeDetails {
                 let reports = records.look(why);
                 (records, reports)
             })
-            .await?;
+            .await
+            .map_err(|_why| "Reading the records of Claude Code failed at an unforeseen place")?;
             records = back;
             if is_tick && reports.is_empty() {
                 reports.push(Report::Heartbeat);

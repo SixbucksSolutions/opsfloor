@@ -47,7 +47,7 @@ struct Tool {
 /// What decides which commands count.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Moment {
-    /// Since when the session's program runs. What was called before that ran under another one.
+    /// Since when the agent has been in its program. What was called before that ran under another one.
     pub(crate) since: Timestamp,
     /// The agent has finished its turn, so only what is in the background can still run.
     pub(crate) idle: bool,
@@ -107,6 +107,15 @@ impl Said {
     /// When a task ended, by its number or by the call that began it.
     pub(crate) fn ended(&self, id: &str) -> Option<Timestamp> {
         self.ended.get(id).copied()
+    }
+
+    /// The tasks of all commands that went to the background since then.
+    pub(crate) fn in_background(&self, since: Option<Timestamp>) -> impl Iterator<Item = &str> {
+        self.tools
+            .iter()
+            .filter(move |tool| tool.is_command && tool.launched && tool.at >= since)
+            .filter(|tool| self.ended(&tool.id).is_none())
+            .filter_map(|tool| tool.task.as_deref())
     }
 
     /// How many shell commands run now. `ended` says of a call or a task whether it is over. `None` when that is not sure.
