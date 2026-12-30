@@ -23,6 +23,9 @@ projects only with `--show-texts`.
   the same message: the two may run one after the other. A subagent's commands are in its own count, and not in its session's.
 - **What the session before left in the background counts for the next one** in the same program, after `/clear` or `/resume`. We know that only when we saw the
   change: when OpsFloor starts after it, such a command is missing from the count until it ends.
+- **When the system lets us watch no more,** the source goes on: it writes the reason to the log, looks at everything every 10 seconds, and asks the system
+  again. Linux allows each user so many watchers (`fs.inotify.max_user_instances`, 128 on our development host) and so many watched folders
+  (`fs.inotify.max_user_watches`), and another program can take them all. Tried on 2026-12-29, with a library that refused both to this program alone.
 - **On Windows there is one watch on the whole of `projects`,** and on Linux one for each folder that matters. A watched folder on Windows keeps the
   folders above it from being moved, and Claude Code moves a chat's folder. That is known of Windows, and was not tried here.
 

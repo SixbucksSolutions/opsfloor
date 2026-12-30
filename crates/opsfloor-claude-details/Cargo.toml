@@ -23,6 +23,7 @@ tracing.workspace = true
 opsfloor-recordings = { path = "../opsfloor-recordings" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true

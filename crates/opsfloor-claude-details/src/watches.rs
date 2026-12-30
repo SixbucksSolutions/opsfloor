@@ -2,13 +2,13 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    mem,
+    io, mem,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
 use notify::{
-    Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _,
+    Config, ErrorKind, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher,
     event::{ModifyKind, RenameMode},
 };
 use tokio::sync::Notify;
@@ -61,31 +61,47 @@ impl Inbox {
     }
 }
 
+/// Asks the system for a watcher.
+type Ask = Box<dyn FnMut() -> notify::Result<Box<dyn Watcher + Send>> + Send>;
+
 /// The folders that are watched now.
-#[derive(Debug)]
 pub(crate) struct Watches {
-    watcher: RecommendedWatcher,
+    ask: Ask,
+    /// `None` while the system gives us none.
+    watcher: Option<Box<dyn Watcher + Send>>,
     armed: BTreeMap<PathBuf, RecursiveMode>,
-    /// Whether some folder cannot be watched although it is there. Then only looking at everything shows what is new.
-    pub(crate) blind: bool,
+    /// Why something is not watched although it is there. Then only looking at everything shows what is new.
+    trouble: Option<&'static str>,
 }
 
 impl Watches {
-    /// # Errors
-    ///
-    /// When the system gives us no watcher at all.
-    pub(crate) fn new(inbox: Arc<Inbox>) -> notify::Result<Self> {
-        // Without the reads: our own would call us again
-        let config = Config::default().with_event_kinds(EventKindMask::CORE);
-        Ok(Self {
-            watcher: RecommendedWatcher::new(move |event| inbox.put(event), config)?,
-            armed: BTreeMap::new(),
-            blind: false,
-        })
+    pub(crate) fn new(inbox: Arc<Inbox>) -> Self {
+        Self::by(Box::new(move || {
+            // Without the reads: our own would call us again
+            let config = Config::default().with_event_kinds(EventKindMask::CORE);
+            let inbox = Arc::clone(&inbox);
+            let watcher = RecommendedWatcher::new(move |event| inbox.put(event), config)?;
+            Ok(Box::new(watcher))
+        }))
     }
 
-    /// Watches these folders and no others. Returns those that are watched from now on: what was written in them before was not
-    /// noticed, so they have to be read.
+    /// Asks in another way for a watcher. A test says itself what would be noticed, and what the system refuses.
+    pub(crate) fn by(ask: Ask) -> Self {
+        Self {
+            ask,
+            watcher: None,
+            armed: BTreeMap::new(),
+            trouble: None,
+        }
+    }
+
+    /// Whether some folder is not watched although it is there.
+    pub(crate) const fn is_blind(&self) -> bool {
+        self.trouble.is_some()
+    }
+
+    /// Watches these folders and no others, and tries again what the system refused before. Returns those that are watched from now
+    /// on: what was written in them before was not noticed, so they have to be read.
     pub(crate) fn set(&mut self, wanted: &BTreeMap<PathBuf, RecursiveMode>) -> BTreeSet<PathBuf> {
         let over: Vec<PathBuf> = self
             .armed
@@ -96,35 +112,68 @@ impl Watches {
         for folder in over {
             self.forget(&folder);
         }
-        let was_blind = mem::take(&mut self.blind);
-        let mut new = BTreeSet::new();
-        for (folder, mode) in wanted {
-            if self.armed.contains_key(folder) {
-                continue;
-            }
-            match self.watcher.watch(folder, *mode) {
-                Ok(()) => {
-                    self.armed.insert(folder.clone(), *mode);
-                    new.insert(folder.clone());
-                }
-                Err(_why) if !folder.exists() => {}
-                Err(_why) => self.blind = true,
+        let mut trouble = None;
+        if self.watcher.is_none() {
+            match (self.ask)() {
+                Ok(watcher) => self.watcher = Some(watcher),
+                Err(why) => trouble = Some(in_plain_words(&why)),
             }
         }
-        if self.blind && !was_blind {
-            // The reason can name a folder, and so what somebody works on
-            tracing::warn!(
-                "The system does not watch some folder of Claude Code's records, so changes are found only every 10 seconds"
-            );
+        let mut new = BTreeSet::new();
+        if let Some(watcher) = &mut self.watcher {
+            for (folder, mode) in wanted {
+                if self.armed.contains_key(folder) {
+                    continue;
+                }
+                match watcher.watch(folder, *mode) {
+                    Ok(()) => {
+                        self.armed.insert(folder.clone(), *mode);
+                        new.insert(folder.clone());
+                    }
+                    Err(_why) if !folder.exists() => {}
+                    Err(why) => trouble = Some(in_plain_words(&why)),
+                }
+            }
+        }
+        if self.trouble != trouble {
+            if let Some(why) = trouble {
+                tracing::warn!(
+                    "{why}. Until that is over, changes in Claude Code's records are found only every 10 seconds"
+                );
+            } else {
+                tracing::info!("The system watches all of Claude Code's records again");
+            }
+            self.trouble = trouble;
         }
         new
     }
 
     /// A folder is gone, or has another name now. One that comes under the old name is another folder.
     pub(crate) fn forget(&mut self, folder: &Path) {
-        if self.armed.remove(folder).is_some() {
+        if self.armed.remove(folder).is_some()
+            && let Some(watcher) = &mut self.watcher
+        {
             // It fails when the system has let go of the folder already, and that is what we want
-            drop(self.watcher.unwatch(folder));
+            drop(watcher.unwatch(folder));
         }
+    }
+}
+
+/// Why the system refuses, in fixed words: its own can name a folder, and so what somebody works on.
+fn in_plain_words(why: &notify::Error) -> &'static str {
+    /// What Unix calls `EMFILE`. An `io::ErrorKind` has no name for it.
+    const TOO_MANY_OPEN: i32 = 24;
+    match &why.kind {
+        ErrorKind::MaxFilesWatch => {
+            "This user's programs watch as many folders as the system allows (on Linux: fs.inotify.max_user_watches)"
+        }
+        ErrorKind::Io(why) if cfg!(unix) && why.raw_os_error() == Some(TOO_MANY_OPEN) => {
+            "This user's programs have as many watchers as the system allows (on Linux: fs.inotify.max_user_instances), or this \
+             program has too many open files"
+        }
+        ErrorKind::Io(why) if why.kind() == io::ErrorKind::PermissionDenied => {
+            "The system does not permit us to watch some folder of Claude Code's records"
+        }
+        _ => "The system does not watch some folder of Claude Code's records",
     }
 }

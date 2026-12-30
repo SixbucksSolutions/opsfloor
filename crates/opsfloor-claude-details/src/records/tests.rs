@@ -1,16 +1,19 @@
 //! What the records say, change by change, with no waiting: each test says itself what the system would have noticed.
 
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, SystemTime},
 };
 
+use notify::{NullWatcher, Watcher, WatcherKind};
 use opsfloor_recordings::{Change, Event, load};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::*;
-use crate::watches::Inbox;
 
 /// The one session of a recording.
 const CHAT: &str = "00000000-0000-4000-8000-000000000001";
@@ -49,7 +52,8 @@ impl Desk {
                 folder.rsplit(['/', '\\']).next().map(str::to_owned)
             }),
             Arc::new(move |_programs| Some(alive.lock().unwrap().clone())),
-            Watches::new(Arc::new(Inbox::default())).unwrap(),
+            // A real one for each start would take what the system allows one user: 128 on many Linux machines
+            Watches::by(Box::new(|| Ok(Box::new(NullWatcher)))),
         )
     }
 
@@ -906,4 +910,87 @@ fn a_command_in_the_background_runs_on_after_clear() {
     // Its end is told where the program is now
     desk.notify("third", "b1", "<status>completed</status>\n");
     assert_eq!(desk.commands("third"), Some(0));
+}
+
+/// A system that allows this many folders to be watched. The tests change it while it is in use.
+struct Limited(Arc<AtomicUsize>);
+
+impl Watcher for Limited {
+    fn new<F>(_: F, _: notify::Config) -> notify::Result<Self>
+    where
+        F: notify::EventHandler,
+    {
+        Err(notify::Error::generic("Made by hand only"))
+    }
+
+    fn watch(&mut self, _: &Path, _: RecursiveMode) -> notify::Result<()> {
+        self.0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+                left.checked_sub(1)
+            })
+            .map_err(|_none| notify::Error::new(notify::ErrorKind::MaxFilesWatch))?;
+        Ok(())
+    }
+
+    fn unwatch(&mut self, _: &Path) -> notify::Result<()> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn kind() -> WatcherKind {
+        WatcherKind::NullWatcher
+    }
+}
+
+/// Nobody notices anything here, so only a look from time to time finds it.
+fn assert_finds_all_by_looking(desk: &mut Desk) {
+    assert!(desk.records.watches.is_blind());
+    assert_eq!(desk.agents(), ["chat"]);
+    let note = desk.root.path().join(HOME).join("chat/subagents");
+    fs::create_dir_all(&note).unwrap();
+    fs::write(note.join("agent-a1.meta.json"), "{}").unwrap();
+    desk.look(Look::Tick);
+    assert_eq!(desk.agents(), ["chat", "chat/a1"]);
+    assert!(desk.records.watches.is_blind());
+    fs::write(note.join("agent-a1.meta.json"), r#"{"finished": true}"#).unwrap();
+    desk.look(Look::Tick);
+    assert_eq!(desk.agents(), ["chat"]);
+
+    // What came before the system watches is read then
+    fs::write(note.join("agent-a2.meta.json"), "{}").unwrap();
+}
+
+#[test]
+fn without_any_watcher_it_looks_from_time_to_time_and_asks_again() {
+    let mut desk = Desk::with_session();
+    let has_some = Arc::new(Mutex::new(false));
+    let asked = Arc::clone(&has_some);
+    desk.records.watches = Watches::by(Box::new(move || {
+        if *asked.lock().unwrap() {
+            Ok(Box::new(NullWatcher))
+        } else {
+            // What Linux says when all instances are taken
+            Err(notify::Error::io(io::Error::from_raw_os_error(24)))
+        }
+    }));
+    desk.look(Look::Again);
+    assert_finds_all_by_looking(&mut desk);
+    *has_some.lock().unwrap() = true;
+    desk.look(Look::Again);
+    assert_eq!(desk.agents(), ["chat", "chat/a2"]);
+    assert!(!desk.records.watches.is_blind());
+}
+
+#[test]
+fn without_enough_watches_it_looks_from_time_to_time_and_tries_again() {
+    let mut desk = Desk::with_session();
+    let left = Arc::new(AtomicUsize::new(0));
+    let limit = Arc::clone(&left);
+    desk.records.watches = Watches::by(Box::new(move || Ok(Box::new(Limited(Arc::clone(&limit))))));
+    desk.look(Look::Again);
+    assert_finds_all_by_looking(&mut desk);
+    left.store(100, Ordering::Relaxed);
+    desk.look(Look::Again);
+    assert_eq!(desk.agents(), ["chat", "chat/a2"]);
+    assert!(!desk.records.watches.is_blind());
 }

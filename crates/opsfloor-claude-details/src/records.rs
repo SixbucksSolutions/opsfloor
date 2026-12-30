@@ -195,7 +195,7 @@ impl Records {
                 paths = mem::take(&mut self.unread);
                 self.known_projects.clear();
                 self.unchecked = true;
-                if self.watches.blind {
+                if self.watches.is_blind() {
                     paths.extend([self.sessions.clone(), self.projects.clone()]);
                 }
             }

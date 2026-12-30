@@ -192,6 +192,8 @@ async fn watch(options: &Options) -> Result<(), Box<dyn Error>> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let options = Options::read()?;
+    // What the source would write to OpsFloor's log
+    tracing_subscriber::fmt().init();
     watch(&options).await?;
     say(&used().unwrap_or_else(|| "The system does not say what this used".to_owned()));
     Ok(())
