@@ -52,7 +52,7 @@ fn run(home: &Path, input: &str) -> (u32, Output) {
     give(start(home), input)
 }
 
-/// Gives it the input and closes the pipe. A program that has ended does not read, and that is no mistake.
+/// Gives it the input and closes the pipe. A program that has ended does not read, and that is no mistake, here and in every test below.
 fn give(mut program: Child, input: &str) -> (u32, Output) {
     let process = program.id();
     drop(program.stdin.take().unwrap().write_all(input.as_bytes()));
@@ -65,6 +65,32 @@ fn assert_silent_success(output: &Output) {
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
+/// The program MUST keep trying for so long before it gives a note up. It is written here again, so that a shorter limit is a mistake.
+const PATIENCE: Duration = Duration::from_secs(3);
+
+/// So often a test tries again what a slow computer has spoiled.
+const TRIES: usize = 5;
+
+/// Runs the program until it has left a note, and gives back its process.
+///
+/// One that ends without a note before its [`PATIENCE`] is over has lost it, however fast the computer is. One that used up its time
+/// says only that the computer was slow, so that try does not count.
+fn leaves_a_note(home: &Path, run: impl Fn() -> (u32, Output)) -> u32 {
+    let there = || notes(home).read().unwrap_or_default();
+    let before = there();
+    let left = (0..TRIES).find_map(|_| {
+        let since = Instant::now();
+        let (process, output) = run();
+        let took = since.elapsed();
+        assert_silent_success(&output);
+        let left = there() != before;
+        assert!(left || took >= PATIENCE, "It gave up after {took:?}");
+        left.then_some(process)
+    });
+    // Without one, the computer was too slow each time.
+    left.unwrap()
+}
+
 fn notes(home: &Path) -> Notes {
     Notes::within(home.join(".opsfloor/codex-hook"))
 }
@@ -73,9 +99,8 @@ fn notes(home: &Path) -> Notes {
 fn a_note_holds_ids_and_a_moment_and_no_text() {
     let home = tempfile::tempdir().unwrap();
     let before = Timestamp::now().as_millisecond();
-    let (process, output) = run(home.path(), &a_prompt("SECRET-0"));
+    let process = leaves_a_note(home.path(), || run(home.path(), &a_prompt("SECRET-0")));
     let after = Timestamp::now().as_millisecond();
-    assert_silent_success(&output);
 
     let made = notes(home.path()).read().unwrap();
     let [note] = made.as_slice() else {
@@ -103,19 +128,20 @@ fn a_note_holds_ids_and_a_moment_and_no_text() {
 #[test]
 fn it_hears_codex_through_a_shell() {
     let home = tempfile::tempdir().unwrap();
-    let mut shell;
-    if cfg!(windows) {
-        shell = Command::new("powershell.exe");
-        // The lines that Codex itself puts behind a hook. The path is quoted here alone, since a checkout may be anywhere.
-        shell.args(["-NoProfile", "-Command"]).arg(format!(
-            "& '{PROGRAM}'\nif ($?) {{ exit 0 }}\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\nexit 1"
-        ));
-    } else {
-        shell = Command::new("sh");
-        shell.args(["-c", &format!("'{PROGRAM}'")]);
-    }
-    let (_, output) = give(start_by(shell, home.path()), &a_prompt("SECRET-0"));
-    assert_silent_success(&output);
+    leaves_a_note(home.path(), || {
+        let mut shell;
+        if cfg!(windows) {
+            shell = Command::new("powershell.exe");
+            // The lines that Codex itself puts behind a hook. The path is quoted here alone, since a checkout may be anywhere.
+            shell.args(["-NoProfile", "-Command"]).arg(format!(
+                "& '{PROGRAM}'\nif ($?) {{ exit 0 }}\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\nexit 1"
+            ));
+        } else {
+            shell = Command::new("sh");
+            shell.args(["-c", &format!("'{PROGRAM}'")]);
+        }
+        give(start_by(shell, home.path()), &a_prompt("SECRET-0"))
+    });
     let made = notes(home.path()).read().unwrap();
     assert_eq!(made.len(), 1);
     assert_eq!(made[0].thread().to_string(), SUBAGENT);
@@ -146,14 +172,14 @@ fn a_new_turn_takes_the_place_of_the_last_one() {
         )
     };
     let read = || -> Vec<Note> { notes(home.path()).read().unwrap() };
-    assert_silent_success(&run(home.path(), &turn(TURN)).1);
+    leaves_a_note(home.path(), || run(home.path(), &turn(TURN)));
     let first = read();
     assert_eq!(first.len(), 1);
     // Two notes of one millisecond have no order, so the first one is let grow old.
     while Timestamp::now().as_millisecond() <= first[0].at.as_millisecond() {
         thread::sleep(Duration::from_millis(1));
     }
-    assert_silent_success(&run(home.path(), &turn(SUBAGENT)).1);
+    leaves_a_note(home.path(), || run(home.path(), &turn(SUBAGENT)));
     let second = read();
     assert_eq!(second.len(), 1);
     assert_eq!(second[0].kind, Kind::Turn);
@@ -162,10 +188,28 @@ fn a_new_turn_takes_the_place_of_the_last_one() {
 
 #[test]
 fn a_very_long_command_changes_nothing() {
+    let input = a_prompt(&"x".repeat(4_000_000));
     let home = tempfile::tempdir().unwrap();
-    let (_, output) = run(home.path(), &a_prompt(&"x".repeat(4_000_000)));
-    assert_silent_success(&output);
+    leaves_a_note(home.path(), || run(home.path(), &input));
     assert_eq!(notes(home.path()).read().unwrap().len(), 1);
+}
+
+/// On a busy computer the input comes late, or in parts. The pause stands for that, and is twice the limit that once lost a note.
+#[test]
+fn an_input_that_comes_slowly_still_leaves_its_note() {
+    let input = a_prompt("SECRET-0");
+    let home = tempfile::tempdir().unwrap();
+    leaves_a_note(home.path(), || {
+        let mut program = start(home.path());
+        let (first, rest) = input.split_at(input.len() / 2);
+        let pipe = program.stdin.as_mut().unwrap();
+        drop(pipe.write_all(first.as_bytes()));
+        thread::sleep(Duration::from_secs(1));
+        give(program, rest)
+    });
+    let made = notes(home.path()).read().unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].thread().to_string(), SUBAGENT);
 }
 
 #[test]
@@ -187,29 +231,39 @@ fn it_ends_well_when_the_folder_cannot_be_made() {
 /// Codex keeps the pipe open and sends nothing, or stops in the middle.
 #[test]
 fn it_ends_by_itself_when_the_input_never_ends() {
-    let home = tempfile::tempdir().unwrap();
-    for begun in ["", r#"{"session_id":"#] {
-        let mut program = start(home.path());
-        let mut input = program.stdin.take().unwrap();
-        input.write_all(begun.as_bytes()).unwrap();
+    // After 5 seconds Codex would stop it, by our entry. A busy computer adds to the program's own limit, so one try in time is enough.
+    let in_time = (0..TRIES).any(|_| {
+        let home = tempfile::tempdir().unwrap();
         let since = Instant::now();
-        let output = program.wait_with_output().unwrap();
-        // The program gives itself half a second, and a busy computer adds to that. After five Codex would stop it, by our entry.
-        assert!(since.elapsed() < Duration::from_secs(5));
-        assert_silent_success(&output);
-        drop(input);
-    }
-    assert_eq!(walk(home.path()), []);
+        // Both at the same moment, since each takes the whole limit.
+        let programs = ["", r#"{"session_id":"#].map(|begun| {
+            let mut program = start(home.path());
+            let mut input = program.stdin.take().unwrap();
+            drop(input.write_all(begun.as_bytes()));
+            (program, input)
+        });
+        for (program, input) in programs {
+            assert_silent_success(&program.wait_with_output().unwrap());
+            drop(input);
+        }
+        assert_eq!(walk(home.path()), []);
+        since.elapsed() < Duration::from_secs(5)
+    });
+    assert!(in_time);
 }
 
 /// The note is there although Codex never closes the pipe.
 #[test]
 fn it_needs_no_end_of_the_input() {
     let home = tempfile::tempdir().unwrap();
-    let mut program = start(home.path());
-    let mut input = program.stdin.take().unwrap();
-    input.write_all(a_prompt("SECRET-0").as_bytes()).unwrap();
-    assert_silent_success(&program.wait_with_output().unwrap());
-    drop(input);
+    leaves_a_note(home.path(), || {
+        let mut program = start(home.path());
+        let mut input = program.stdin.take().unwrap();
+        drop(input.write_all(a_prompt("SECRET-0").as_bytes()));
+        let process = program.id();
+        let output = program.wait_with_output().unwrap();
+        drop(input);
+        (process, output)
+    });
     assert_eq!(notes(home.path()).read().unwrap().len(), 1);
 }

@@ -16,8 +16,12 @@ use std::{
 use jiff::Timestamp;
 use opsfloor_codex_hook::{Note, Notes};
 
-/// The most that Codex ever waits for us. It takes some milliseconds, unless the input or the disk hangs.
-const LIMIT: Duration = Duration::from_millis(500);
+/// The most that the program takes. It needs some milliseconds, so only an input or a disk that hangs ever gets here.
+///
+/// It MUST be long enough for a slow computer: at the limit there is no note, and then OpsFloor stays calm while a person is asked. Half
+/// a second was too short for a debug build and a command of 4 MB on busy cores. It MUST also end before Codex stops the hook, which is
+/// after 5 seconds by our entry in `hooks.json`, and on Windows the start of PowerShell is in those.
+const LIMIT: Duration = Duration::from_secs(3);
 
 fn main() -> ExitCode {
     let at = Timestamp::now();
