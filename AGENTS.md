@@ -57,7 +57,9 @@ order, and the rules above say what each result has to look like.
 6. **Write the staffing plan** on the epic's card.
 7. **Write the AWS resource plan** there too, sized from what the last sprint measured.
 8. **Read it all once more against the demo:** each step of it MUST have a story that makes it work.
-9. **Show Terry the plan, and stop.** It says what he has to decide. No story MAY start before he says so.
+9. **Move the cards:** the epic to In Progress, and every story under it to Ready For Work, the demo too. Terry, 2026-12-30: "the epic needs to be in In Progress and all epic
+   stories need to be in RFW".
+10. **Show Terry the plan, and stop.** It says what he has to decide. No story MAY start before he says so.
 
 ## The development host
 
