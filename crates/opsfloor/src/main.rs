@@ -9,9 +9,12 @@
 //! 3. It starts the sources and the API, and puts the guard around everything, the page too ([`page`]).
 //! 4. It lets the browser in ([`browser`]).
 //!
+//! With `--silence` or `--speak` it starts nothing. It tells the one that runs already, which has to be a [`drill`].
+//!
 //! At its end it gives the pages a moment, drops their connections, and then waits for the sources, each with a limit.
 
 mod browser;
+mod drill;
 mod folders;
 mod options;
 mod page;
@@ -34,6 +37,7 @@ use tracing::warn;
 use tracing_subscriber::EnvFilter;
 
 use crate::{
+    drill::order::{self, Order},
     options::{Asked, Options},
     say::{Clock, say, say_wrong},
 };
@@ -54,6 +58,7 @@ fn main() -> ExitCode {
     panic::set_hook(Box::new(|panic| say_wrong(&say::of_a_panic(panic))));
     let options = match options::read(env::args_os().skip(1)) {
         Ok(Asked::Start(options)) => options,
+        Ok(Asked::Tell(port, orders)) => return tell(port, &orders),
         Ok(Asked::Help) => {
             say(options::HELP);
             return ExitCode::SUCCESS;
@@ -75,6 +80,20 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(why) => {
             say_wrong(&format!("OpsFloor cannot run. {}", say::with_causes(&*why)));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Tells the `OpsFloor` that runs already, and says how that went.
+fn tell(port: u16, orders: &[Order]) -> ExitCode {
+    match order::give(port, orders) {
+        Ok(()) => {
+            say(&order::given(orders));
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            say_wrong(&say::with_causes(&why));
             ExitCode::FAILURE
         }
     }
@@ -107,8 +126,16 @@ async fn serve(options: &Options) -> Result<Ending, Box<dyn Error>> {
     let address = guard.address();
 
     let claude = folders::of_claude()?;
-    let (api, ending) = opsfloor_api::start(sources(&claude));
     let (pages, paths) = page::router(page);
+    let (api, ending, sources) = if options.is_drill {
+        let drill = drill::of(sources(&claude));
+        let (api, ending) = opsfloor_api::start_drill(drill.sources);
+        (api.merge(drill.orders), ending, drill.names)
+    } else {
+        // Nothing stands between the sources and the API, so nothing can silence one.
+        let (api, ending) = opsfloor_api::start(sources(&claude));
+        (api, ending, Vec::new())
+    };
     let service = guard.around(api.merge(pages), paths)?;
 
     let stop = told_to_stop()?;
@@ -132,12 +159,15 @@ async fn serve(options: &Options) -> Result<Ending, Box<dyn Error>> {
         );
     }
     if !claude.is_dir() {
-        // The page says that no agent runs, which looks as if all were well.
+        // The page says that this computer does not report, and cannot say why.
         lines.push(format!(
             "Claude Code has no folder at {}. So OpsFloor sees none of its agents until there is one. If yours is elsewhere, name it in \
              CLAUDE_CONFIG_DIR and start OpsFloor again.",
             claude.display()
         ));
+    }
+    if options.is_drill {
+        lines.push(order::how(&env::current_exe()?, port, &sources));
     }
     say(&lines.join("\n"));
     if options.opens_browser

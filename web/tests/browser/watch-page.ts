@@ -98,14 +98,7 @@ await page.addInitScript(() => {
     const rows = [
       ...document.querySelectorAll<HTMLElement>("[data-agent]"),
     ].map((row) => {
-      let depth = 0;
-      for (
-        let above = row.closest("ul")?.parentElement?.closest("ul");
-        above;
-        above = above.parentElement?.closest("ul")
-      ) {
-        depth += 1;
-      }
+      const depth = Number(row.getAttribute("aria-level") ?? "1") - 1;
       const commands = /\d+ commands?/u.exec(
         words(row.querySelector(".details")),
       );

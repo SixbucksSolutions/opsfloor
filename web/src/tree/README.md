@@ -1,0 +1,63 @@
+# The tree
+
+RFC 2119 keywords; the capitals are load-bearing. For whoever works on the left side of the page. What holds for the whole page is in
+[the page's README](../../README.md).
+
+## What is where
+
+| File | What it does |
+|---|---|
+| `tree.ts` | Puts each agent under the one that started it, orders those beside each other, and makes rows of it |
+| `pieces.ts`, `CutText.svelte` | Cut a title where it says the same as its neighbors |
+| `folds.svelte.ts` | Remembers what a person has folded |
+| `stillness.svelte.ts` | Says when no row may move, because somebody points at the tree |
+| `Tree.svelte` | The list, the keyboard, and the machines that do not report |
+| `AgentRow.svelte` | A row's place, its color and its branch |
+| `AgentCells.svelte`, `Unshown.svelte` | What a row says, and what stands there when that cannot be drawn |
+| `story.test.ts` | The tree at every moment of the made-up story, open and folded |
+
+## What a row shows
+
+- **Yellow** is a row that needs a person, or a folded branch that has such a row in it. The folded one says how many.
+- **A folded branch says how many are in it,** and then what matters most: who needs a person, or else who is unknown, or else who works. One that hides
+  somebody unknown has the dashed edge of doubt, so that it does not look calm.
+- **Working is bold, with a green edge. Idle is neither.** News alone changes nothing else, and nothing moves or blinks because of it.
+- **The project is there only when it is not that of the row above it in the tree,** since it is nearly always the same.
+- **A title is cut in what its neighbors have too,** a card's title as well. Each word that tells it from one beside it stays, or of a long word the number, and each
+  cut has its "…".
+- **What a folded branch says stands under its status,** and never in the line of its name, which would lose its end to it.
+- **Nothing MAY rest on how wide a letter is,** since each machine has its own fonts. `tree.test.ts` in `tests/browser` reads what is really in view, at many
+  widths, with wider and narrower letters. A new layout SHOULD be tried there, right before and after each width at which it changes.
+- **The count of commands is in words and opens nothing,** since the API has no more than the count. A row that waits, in a window that is very narrow, has it in the tooltip alone.
+
+## The order
+
+- **At the top** the agents of one project stand together, in the order of the projects' names.
+- **Under one agent** the sessions come first, and then the subagents, which come and go. Each group is in the order of the titles, where 10 comes after 9.
+- **What an agent does MUST NOT change the order.** A new title does.
+
+## What is folded
+
+- **A branch that nobody has folded is open,** a new one too.
+- **It is kept by the ID of the agent at its top,** in the browser's `localStorage`, under `opsfloor.folded`. So it holds after a reload, and when the agent leaves and
+  comes back. A session has a new ID after `/clear`, and its branch is then new.
+- **An agent that nobody has seen for 90 days is forgotten.** One that is in the list never is. At most 1000 are kept.
+- **When the storage is full, blocked or holds nonsense,** the tree still folds, and forgets it with the next reload.
+- **Two tabs share it.**
+
+## What moves, and when
+
+- **While the pointer moves over the tree, and for 4 seconds after that, every row stays where it is,** for 10 seconds at the most. What a row says is still from the last
+  news, and so is what a folded branch says of those in it, somebody new too. One that has left says "Ended", and one that is new comes afterwards. The light and the header have it at once.
+- **The list is flat,** and `aria-level` says how deep a row is. So a row that gets another place keeps its element, and the keyboard its place.
+- **When the row with the focus leaves,** the next one gets the focus, or else the one before. When its branch is folded in another tab, the folded row gets it.
+
+## The keyboard
+
+| Key | What it does |
+|---|---|
+| Up, Down, Home, End | Go from row to row |
+| Right | Opens a folded branch, or goes to the first row in an open one |
+| Left | Folds an open branch, or goes to the row above in the tree |
+| Enter | Opens the agent's chat, as "Open" does |
+| Tab | Goes on to the links |
