@@ -14,6 +14,7 @@
       ".yml": "yaml",
       ".yaml": "yaml",
       ".json": "json",
+      ".jsonc": "jsonc",
       ".toml": "toml",
       ".md": "markdown"
     },

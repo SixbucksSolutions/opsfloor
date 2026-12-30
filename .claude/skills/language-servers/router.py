@@ -48,6 +48,7 @@ MANY = 20  # Files changed at once, above which a server is started anew
 REPORT = 4  # Seconds that a server has to report on a file that it was told of
 SKIPPED = {".git", "target", "node_modules", "__pycache__", ".venv", "dist"}
 ERROR, MODIFIED = -32803, -32801  # LSP's RequestFailed, and ContentModified, after which one asks again
+ROUTER = "opsfloor"  # What the router's own words name as their source
 CHECKERS = {"rustc", "clippy"}  # What a mistake of rust-analyzer's check names as its source
 CANCELLED = -32802  # LSP's ServerCancelled, after which one asks for diagnostics again
 
@@ -221,6 +222,9 @@ class Server:
         if stream and not stream.is_closing():
             stream.write(frame(message))
 
+    def cannot_load(self) -> str:
+        return f"The {self.language.name} server could not load this checkout: {self.problem}"
+
     def in_use(self) -> bool:
         loading = not self.loaded.is_set() and time.monotonic() - self.began < self.router.limits["answer"]
         return bool(self.questions or loading or self.working or self.unreported)
@@ -334,7 +338,12 @@ class Server:
                 self.checked(begins=begins)
             self.router.report()
         elif method == "experimental/serverStatus":
-            self.problem = (params.get("message") or "unknown") if params.get("health") == "error" else None
+            problem = (params.get("message") or "unknown") if params.get("health") == "error" else None
+            if problem != self.problem:
+                self.problem = problem
+                for path in self.router.edited_files(self):
+                    self.router.publish(self, path)
+                self.router.report()
             if params["quiescent"]:
                 self.now_loaded()
             else:
@@ -545,14 +554,32 @@ class Router:
         sys.stdout.buffer.write(frame(message))
         sys.stdout.buffer.flush()
 
-    def publish(self, server: Server, path: str, diagnostics: list[Message]) -> None:
+    def edited_files(self, server: Server) -> list[str]:
+        return [path for path in self.documents[server.language.name, server.root] if path not in self.quiet]
+
+    def publish(self, server: Server, path: str, diagnostics: list[Message] | None = None) -> None:
         """Shows the client the mistakes of a file, and keeps them for hook.py.
+
+        Without any given, it is what the server said last. A server that could not load the checkout says little or
+        nothing of a file, so the reason comes first.
 
         Errors go first, since Claude Code shows ten of a file, and those on lines that the last commit does not have
         before the others."""
         self.reports[path] = {one: said for one, said in self.reports[path].items() if one in self.all}
-        self.reports[path][server] = diagnostics
+        if diagnostics is not None:
+            self.reports[path][server] = diagnostics
         diagnostics = [one for said in self.reports[path].values() for one in said]
+        if server.problem:
+            start, words = {"line": 0, "character": 0}, " ".join(server.cannot_load().split())
+            diagnostics.insert(
+                0,
+                {
+                    "range": {"start": start, "end": start},
+                    "severity": servers.ERROR,
+                    "source": ROUTER,
+                    "message": words,
+                },
+            )
         lines = [line.strip() for line in (server.texts.get(path) or read(path) or "").splitlines()]
         old: set[str] = committed(path, server.root) if diagnostics else set()
         found: list[tuple[int, bool, int, Message, list[Any]]] = []
@@ -560,14 +587,15 @@ class Router:
             number, severity = one["range"]["start"]["line"], one.get("severity", 1)
             line, words = "".join(lines[number : number + 1]), " ".join(one["message"].split())
             kind = "Error" if severity == servers.ERROR else "Warning"
+            before = line in old and one.get("source") != ROUTER
             found.append(
                 (
                     severity,
-                    line in old,
+                    before,
                     len(found),
                     one,
                     [
-                        line not in old,
+                        not before,
                         f"{number + 1}: {kind}: {words} ({one.get('source', server.language.name)})",
                         f"{words} {line}",
                     ],
@@ -680,6 +708,8 @@ class Router:
             server = self.server_for(uri, edited=True)
             if server.loaded.is_set():
                 server.sync()
+            if server.problem:
+                self.publish(server, to_path(uri) or "")
             self.report()
         except Refused as why:
             language = self.languages.get(os.path.splitext(uri)[1].lower())
@@ -692,7 +722,7 @@ class Router:
                         {
                             "range": {"start": start, "end": start},
                             "severity": servers.WARNING,
-                            "source": "opsfloor",
+                            "source": ROUTER,
                             "message": str(why),
                         }
                     ],
@@ -713,9 +743,7 @@ class Router:
                     server.questions.add(task)
                     await server.loaded.wait()
                     if server.problem:
-                        raise Refused(
-                            f"The {server.language.name} server could not load this checkout: {server.problem}"
-                        )
+                        raise Refused(server.cannot_load())
                     if server.offers.get(OFFERS[method]) in (None, False):  # An empty object is an offer
                         raise Refused(f"The {server.language.name} server does not offer {method}")
                     try:

@@ -18,7 +18,7 @@ at commit `7f0e79649a68314a2ecf2cb160379366c2989b0f`, on 2026-12-29. That is its
 uv run .claude/skills/language-servers/install.py
 ```
 
-- **It needs** uv, Node with npm, and rustup. It MAY be run again at any time. `--check` only says what is missing.
+- **It needs** uv, Node with npm, and rustup. It MAY be run again at any time, and removes what a run that was killed has left. `--check` only says what is missing.
 - **It takes** about 160 MB in `~/.local/share/opsfloor-dev-tools`, and more in rustup's toolchain. `OPSFLOOR_DEV_TOOLS` names another folder,
   and MUST then be set for the sessions too.
 - **The repository's folder MUST be trusted in Claude Code,** by its question at the first session there. Without that the plugin is left out,
@@ -46,17 +46,21 @@ tests MUST pass with it, and each computer needs `install.py` again.
   not say so.
 - **The web project's packages MUST be installed in each worktree.** Until then, each import of a package is reported as a mistake. The servers
   start anew by themselves after `npm ci`.
-- **Rust's mistakes come partly from `cargo check`** of the crate that was edited, and not of another crate that the edit breaks. It writes to
+- **Rust's mistakes come partly from `cargo check` of the whole workspace,** so that a crate that the edit breaks is reported too. While a crate
+  is broken, Cargo does not check those that use it, and what stands in them is reported again once it is mended. The check writes to
   `target/rust-analyzer`, so that a build does not wait for it. With `CARGO_TARGET_DIR` set for the session, it is in there instead.
+- **With a broken `Cargo.toml`** nothing in Rust can be checked. Each edited file then says so, with the reason, until it is mended.
 - **A worktree has servers of its own.** Claude Code keeps a plugin's server in the folder where the session began. So `router.py` starts one
   for each language and checkout, at the first edit of a file or question there. An answer has what is on disk at that moment.
 - **A subagent** is shown the mistakes by the plugin's hooks, since Claude Code shows them to the main session alone: at each edit what has come
   so far, and at its end what still stands. So it hears of an edit's mistake at its next edit, or when it ends. A mistake on a line that the last commit has too is shown once, and named as such.
 - **A file that only a shell command has changed** is not reported on. Answers do have its new text.
 - **With a server missing,** a session is told so once for each language, with the command above.
-- **Memory, measured on 2026-12-29:** a session that uses all seven languages takes about 1.8 GiB, of which Rust has 1.2, and up to 2.4 GiB while
-  Cargo builds the crates for the first time. Two such sessions together took 3.5 GiB. The project had 89 crates, with axum and SQLite, and
-  hardly any code of its own. A server that nobody has used for 10 minutes is ended. A session that neither edits nor asks starts none.
+- **Memory, measured on 2026-12-29** with the workspace of `#0046` and its 201 crates: a session that uses all seven languages takes about 2.4 GiB,
+  of which Rust has 1.4 to 1.5, and up to 2.7 GiB while Cargo builds the crates for the first time. Two such sessions together took 4.8 GiB. A server that nobody has used for 10 minutes is ended. A session that neither edits nor asks starts none.
+- **An edit or a question in another checkout runs code of that checkout.** For Rust it is each `build.rs` and procedural macro, and for TypeScript
+  the content mapper that its `tsconfig.json` names. The trust that Claude Code asks for covers the folder where the session began, and not
+  that other checkout. So an agent MUST NOT edit or ask in a checkout whose code nobody has looked at, such as a stranger's pull request.
 - **To turn it off** for one session: `claude --settings '{"enabledPlugins":{"language-servers@skills-dir":false}}'`.
 - **To see what happens,** set `OPSFLOOR_LSP_LOG` to a file for the session.
 

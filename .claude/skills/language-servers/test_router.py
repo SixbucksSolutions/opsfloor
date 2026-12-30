@@ -800,7 +800,9 @@ for number in range(3, 1000):  # More answers than the pipe holds, so that one i
         client.process.send_signal(signal.SIGCONT)
         client.process.wait(WAIT)
         client.end()
-        self.assertEqual((self.left(), len(self.servers())), ([], 2))
+        self.assertEqual(self.left(), [])
+        # The question may come before the end is seen. Its server is started then, and ended with the others.
+        self.assertIn(len(self.servers()), (2, 3))
 
     def test_the_client_says_goodbye(self):
         client = self.begin()
@@ -1017,6 +1019,29 @@ class Hooks(RouterTest):
         self.hook(root / "a.one")
         (root / "a.one").write_text("Text")
         self.assertIsNone(self.hook(event="SubagentStop"))
+
+    def test_an_edit_is_told_why_there_is_no_report_until_it_has_loaded(self):
+        root, load = self.checkout(one="Text"), self.folder / "load"
+        load.write_text("No manifest")
+        client = self.router(status=True, load=str(load))
+        why = "The One server could not load this checkout: No manifest"
+        self.edit(client, root / "a.one", "D1 Bad")
+        self.assertTrue(self.until(lambda: (1, why) in (client.diagnostics(uri(root / "a.one"), 1) or [])))
+        self.assertTrue(self.reported("No manifest"))
+        self.assertIn(why, self.hook(root / "a.one"))
+        self.edit(client, root / "b.one", "Text")
+        self.assertTrue(self.until(lambda: client.diagnostics(uri(root / "b.one"), 1) == [(1, why)]))
+        load.write_text("")
+        self.edit(client, root / "b.one", "RELOAD")
+        for name, right in (("a.one", [(1, "Bad")]), ("b.one", [])):
+            self.assertTrue(self.until(lambda name=name, right=right: self.last(client, root / name) == right))
+
+    def last(self, client, path, seconds=0.3):
+        """The last of the reports that come, until none does for a while."""
+        found = None
+        while (one := client.diagnostics(uri(path), seconds)) is not None:
+            found = one
+        return found
 
     def test_no_router_or_a_broken_report(self):
         root = self.checkout(one="Text")
@@ -1250,6 +1275,63 @@ class Real(RouterTest):
             reports.append(found)
         self.assertIn("mismatched types", reports[0][-1])
         self.assertEqual({len(one) for one in reports[1]}, {0}, reports[1])
+
+    def standing(self):
+        """What hook.py would find once nothing is under way: each mistake as the name of its file and its words."""
+        report, since = {}, time.monotonic()
+        while time.monotonic() - since < 1.5:
+            time.sleep(0.1)
+            report = json.loads((FOLDER / "report.json").read_text())
+            if report["busy"]:
+                since = time.monotonic()
+        return [f"{pathlib.Path(path).name} {one[1]}" for path, (_, found) in report["files"].items() for one in found]
+
+    def test_what_stands_in_one_rust_crate_outlives_an_edit_in_another(self):
+        crate = '[package]\nname = "{}"\nversion = "0.1.0"\nedition = "2024"\n'
+        root, client = self.project(
+            {
+                "Cargo.toml": '[workspace]\nmembers = ["one", "two", "user"]\nresolver = "3"\n',
+                "one/Cargo.toml": crate.format("one"),
+                "one/src/one.rs": "pub fn one(name: String) -> String {\n    name\n}\n",
+                "one/src/lib.rs": "pub mod one;\n",
+                "two/Cargo.toml": crate.format("two"),
+                "two/src/lib.rs": "pub fn two() -> u8 {\n    2\n}\n",
+                "user/Cargo.toml": crate.format("user") + '\n[dependencies]\none = { path = "../one" }\n',
+                "user/src/lib.rs": "pub fn user() -> String {\n    one::one::one(String::new())\n}\n",
+            }
+        )
+
+        def edit(name, text):
+            (root / name).write_text(text)
+            client.open(root / name)
+            client.edit("Save", uri(root / name))
+
+        good = (root / "one/src/one.rs").read_text()
+        # From the compiler alone.
+        edit("one/src/one.rs", good.replace("    name\n", "    drop(name);\n    name\n"))
+        for wait in (0.2, 0.7, 0):  # Into the check that is under way, twice, and once nothing is
+            time.sleep(wait) if wait else self.standing()
+            edit("two/src/lib.rs", f"pub fn two() -> u8 {{\n    {int(wait * 10)}\n}}\n")
+        self.assertIn("one.rs 3: Error: use of moved value", " ".join(self.standing()))
+        edit("two/src/new.rs", "pub fn three() {}\n")  # In no crate yet
+        self.assertIn("one.rs 3: Error: use of moved value", " ".join(self.standing()))
+        edit("one/src/one.rs", good.replace("name: String", "name: u8").replace("    name\n", "    name.to_string()\n"))
+        found = " ".join(self.standing())
+        self.assertIn("lib.rs 2: Error: mismatched types", found)  # In the crate that uses it
+        self.assertNotIn("moved", found)
+        edit("one/src/one.rs", good)
+        self.assertEqual(self.standing(), [])
+
+    def test_a_broken_cargo_toml(self):
+        root, client = self.project(RUST)
+        path, manifest = root / "src/lib.rs", root / "Cargo.toml"
+        good = manifest.read_text()
+        manifest.write_text(good.replace("edition =", "edition = ="))
+        client.open(path)
+        why = "The Rust server could not load this checkout"
+        self.reported(client, path, lambda found: any(why in words for _, words in found))
+        manifest.write_text(good)
+        self.reported(client, path, lambda found: not found)
 
     def test_typescript(self):
         root, client = self.project(WEB)

@@ -104,11 +104,12 @@ def script(tool: str, path: str, *arguments: str) -> Installed:
     return {"argv": ("node", path, *arguments), "needs": path}
 
 
-# rust-analyzer finds about half of the mistakes by itself. The rest comes from `cargo check` of the crate at each edit,
-# in target/rust-analyzer of the checkout, so that it and a session's own cargo do not wait for each other.
+# rust-analyzer finds about half of the mistakes by itself. The rest comes from `cargo check` of the whole workspace at each
+# edit, in target/rust-analyzer of the checkout, so that it and a session's own cargo do not wait for each other.
+# "check.workspace" MUST stay on, as it is by default. With a check of the edited crate alone, an edit in one crate ends the
+# check of another, and what that one had found is gone while it still stands.
 RUST = {
     "cargo": {"targetDir": True},
-    "check": {"workspace": False},
     "cachePriming": {"enable": False},
     "files": {"watcher": "server"},
     "workspace": {"symbol": {"search": {"kind": "all_symbols"}}},
@@ -166,10 +167,10 @@ LANGUAGES = [
     Language(
         "JSON",
         "json",
-        (".json",),
+        (".json", ".jsonc"),
         **script("node-servers", "vscode-json-languageserver/bin/vscode-json-languageserver", "--stdio"),
         # These may have comments, which their tools read past, and an exemption from a rule has to say why beside it.
-        other_ids={"tsconfig*.json": "jsonc", ".oxlintrc.json": "jsonc"},
+        other_ids={"tsconfig*.json": "jsonc", "*.jsonc": "jsonc"},
         options={"provideFormatter": False},
         settings={"json": {"validate": {"enable": True}}},
     ),

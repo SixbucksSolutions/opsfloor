@@ -8,7 +8,8 @@ RFC 2119 keywords; the capitals are load-bearing.
 
     uv run .claude/skills/language-servers/install.py [--check]
 
-- It is safe to run at any time. What is there already is left alone, and a run beside another one does no harm.
+- It is safe to run at any time. What is there already is left alone. A run waits for another one, and removes what one
+  that was killed has left behind.
 - It goes on when a server fails, says which one did and why, and ends with exit 1.
 - --check gets nothing. It says what is missing, and ends with exit 1 when something is.
 - The servers run on Linux alone, as router.py does. On another system it says so and ends well, so that the set-up of a
@@ -23,6 +24,7 @@ RFC 2119 keywords; the capitals are load-bearing.
 """
 
 import argparse
+import contextlib
 import hashlib
 import os
 import pathlib
@@ -32,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+from collections.abc import Generator
 
 HERE = pathlib.Path(__file__).resolve().parent
 GITHUB = "https://github.com/{}/releases/download/{}"
@@ -117,17 +120,30 @@ def npm(tool: str, into: pathlib.Path) -> None:
     run("npm", "ci", "--prefix", str(whole), *options)
 
 
-def get(tool: str) -> None:
+@contextlib.contextmanager
+def alone() -> Generator[None]:
+    """Holds the folder for this run. The system lets go of the lock when a run ends in any way, so what is unfinished in
+    the folder once it is held belongs to nobody."""
+    import fcntl  # Not there on Windows, where nothing is installed
+
     tools_folder().mkdir(parents=True, exist_ok=True)
+    with (tools_folder() / ".lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("Waiting for another run of this installer.", flush=True)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        for left in (one for tool in (*TOOLS, *PACKAGES) for one in tools_folder().glob(f".{tool}-*")):
+            shutil.rmtree(left, ignore_errors=True)
+        yield
+
+
+def get(tool: str) -> None:
     with tempfile.TemporaryDirectory(prefix=f".{tool}-", dir=tools_folder()) as beside:
         into = pathlib.Path(beside)
         (npm if tool in PACKAGES else download)(tool, into)
         os.sync()  # Else a power cut could leave a folder with its final name and empty files
-        try:
-            (into / "whole").rename(place(tool))
-        except OSError:
-            if not place(tool).is_dir():  # Another run that got there first is no error
-                raise
+        (into / "whole").rename(place(tool))
 
 
 def rust_missing() -> list[str]:
@@ -142,6 +158,11 @@ def main() -> int:
     if sys.platform != "linux" or machine() not in ("aarch64", "x86_64"):
         print("The language servers run on Linux alone, on aarch64 and x86_64. Nothing was installed.")
         return 0
+    with contextlib.nullcontext() if check else alone():
+        return see_to_all(check=check)
+
+
+def see_to_all(*, check: bool) -> int:
     lacking: list[str] = []
     for tool in (*TOOLS, *PACKAGES):
         if place(tool).is_dir():
