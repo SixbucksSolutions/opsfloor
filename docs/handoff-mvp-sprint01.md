@@ -1,12 +1,12 @@
 # Handoff: MVPSprint01
 
-RFC 2119 keywords; the capitals are load-bearing. Written on 2026-12-29 by the architect, for the architect who starts the sprint with an empty
-memory. **It says what is true now and what to do first.** The rules are in [AGENTS.md](../AGENTS.md), and what each story has to do is on its card.
+RFC 2119 keywords; the capitals are load-bearing. Written on 2026-12-29 by the architect, for the architect and the keeper who start the sprint with an
+empty memory. **It says what is true now and what to do first.** The rules are in [AGENTS.md](../AGENTS.md), and what each story has to do is on its card.
 When this page and a card differ, the card is right.
 
 ## Where we are
 
-- **Sprint 01 is laid out, and no story has started.** There is no code yet.
+- **Sprint 01 is laid out.** When this was written, no story had started and there was no code.
 - **The goal:** one live page that lists every Claude agent on the laptop, with its status, the moment it changes. It ends when Terry passes
   `#0029`, MVPDemo01.
 - **The plan is on `#0028`:** the turns, the staffing and the AWS resources. Read it whole before you start anybody.
@@ -24,16 +24,32 @@ Every story of a turn starts at the same moment, and every story of a turn block
 | T03 | `#0051` one running program | 3 |
 | T04 | `#0029`, Terry's demo | None new |
 
+## Who does what
+
+Since 2026-12-29 there are two sessions, as in agentspace and Xpired. They talk by `SendMessage`. What matters also goes on a card.
+
+| | The architect | The keeper |
+|---|---|---|
+| **Where** | The agentspace host, in `/data/opsfloor-git-repo/opsfloor` | Terry's laptop |
+| **Runs at** | Opus/high | Sonnet/medium |
+| **Owns** | The design, the cards, the briefs, the reviews and the merges | The lease, everything that needs the laptop, and the board watcher |
+| **Starts** | Each session on the host: `#0046`, `#0052` | Each session on the laptop: `#0002`, `#0047`, with the architect's brief |
+| **Asks agentspace's keeper** | Never by itself | On the architect's request, or Terry's word |
+
+- **The keeper MUST NOT archive, delete or stop the architect's session,** and MUST NOT let the lease end while there is work. It renews in time.
+- **The keeper MUST raise each dev lead that it starts to Opus/high,** and confirm it with `get_session`, since a session starts at its
+  starter's model and effort. The first prompt MUST say: start no work and end your turn, unless you run on the latest Opus.
+- **The keeper MUST pass on what Terry does on the board** to the architect at once. The watcher runs on the laptop alone.
+- **The architect reads and writes cards from the host,** with `localswim`. This was tried on 2026-12-29.
+
 ## Before T01 starts
 
-1. **Terry has to say that it starts.** Until then "don't build yet" holds.
-2. **The Claude app needs an SSH connection to our host,** and had none on 2026-12-29. Terry adds it once: host
-   `host-001.opsfloor.project.agentspace`, folder `/data/opsfloor-git-repo/opsfloor`. Without it no session can be started there. Check with
-   `list_start_targets`.
-3. **Check the lease** with `agentspace lease list`. After an hour without work the host is taken back. Then take a new one, with the line in
-   AGENTS.md. The disk, the clone and the sign-ins are still there.
-4. **Arm the board watcher,** `watch.ps1 -Board opsfloor -Reader opsfloor`, and again each time that it expires.
-5. **Check your own model and effort:** Opus/high. A session that you start gets yours at most. Confirm each dev lead's with `get_session`.
+Terry said on 2026-12-29 that work on the sprint starts with the architect's session on the host.
+
+1. **The architect** starts `#0046` and `#0052` on the host, and sends the keeper the briefs for `#0002` and `#0047`.
+2. **The keeper** arms the watcher, `watch.ps1 -Board opsfloor -Reader opsfloor`, and again each time that it expires. It checks the lease with
+   `agentspace lease list`, and takes a new one with the line in AGENTS.md if the old one is gone.
+3. **`#0002` and `#0047` MAY start later than the other two,** when the keeper is not up yet. No other story of T01 waits for them.
 
 ## How T01 runs
 
@@ -41,11 +57,11 @@ Every story of a turn starts at the same moment, and every story of a turn block
   starts on the pull request, and that has not seen the lead's reasons. The models are on the cards.
 - **Where:** `#0046` and `#0052` run on the host. `#0002` and `#0047` run on the laptop, and `#0047` also makes recordings on the host. Each session
   has a worktree of its own.
-- **Each story is a branch and a pull request.** The architect merges it when its reviewer has passed it. Terry has been offered this and
-  answered it by starting the sprint. The Git part of AGENTS.md still says that it was not asked: correct it then.
+- **Each story is a branch and a pull request.** The architect merges it when its reviewer has passed it.
 - **Move a card to In Progress when its story starts.** An agent's move to Ready For Review was refused on 2026-12-29. Do not work around that.
 - **Builds on the host go into memory:** `CARGO_TARGET_DIR` in `/dev/shm`, one folder for each worktree. It has 62 GiB, and is empty after a stop.
 - **Measure in T01,** and write it on `#0028`: cores, memory and build times. If more than 64 GiB is in use, T02's lease asks for 256.
+- **T02 starts when all of T01 is merged,** and T03 when all of T02 is. The sprint stops at `#0029`, which is Terry's.
 
 **Files that two stories could both change.** Say it in the briefs:
 
@@ -60,8 +76,8 @@ Every story of a turn starts at the same moment, and every story of a turn block
 - **`#0002`:** a few clicks in the Claude app. Ask once, with the exact steps.
 - **`#0052`:** to trust the repository's folder in Claude Code on the host. The plugin is left out without that.
 - **`#0047`:** a yes, before anybody reads the Claude app's own data folder. He stopped one such read on 2026-12-29.
-- **The Windows test host of T02:** OpsFloor is approved for `linux/arm64` alone. agentspace's keeper adds `windows/amd64` on Terry's word. Ask for
-  it during T01, so that T02 does not wait.
+- **The Windows test host of T02:** OpsFloor is approved for `linux/arm64` alone. agentspace's keeper adds `windows/amd64` on Terry's word. Our
+  keeper asks for it during T01, once Terry has said yes, so that T02 does not wait.
 
 ## What we know that is easy to get wrong
 
@@ -78,5 +94,4 @@ Every story of a turn starts at the same moment, and every story of a turn block
 ## Not decided
 
 - [ADR 0012](adr/0012-latest-stable-versions.md), latest stable versions, is only proposed. Exact pins are needed either way.
-- The plan names a keeper, Sonnet/medium, who holds the host. Nobody has started one, so the architect on the laptop holds the lease.
 - `#0001` and `#0003` are finished and still in Backlog. They are Terry's to move.

@@ -56,6 +56,14 @@ agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --m
 - **The disk MUST be asked for at 64 GiB until it is too small.** It can grow and never shrink.
 - **What cannot be made again MUST be pushed.** agentspace keeps no copy of a project's data.
 
+## Architect and keeper
+
+- **The architect runs on the development host, at Opus/high.** It owns the design, the cards, the reviews and the merges, and starts every
+  session on the host.
+- **The keeper runs on Terry's laptop, at Sonnet/medium.** It holds the lease, does what needs the laptop, and starts every session there.
+- **The keeper MUST NOT archive, delete or stop the architect's session.**
+- [The handoff of sprint 01](docs/handoff-mvp-sprint01.md) has the details.
+
 ## Rules for the design
 
 - **Look before you build.** Terry often finds that a tool he has can already do it. Check the existing tools first, and say what
@@ -96,5 +104,6 @@ agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --m
 
 ## Git
 
-- **`main` is the only long-lived branch.** The first commits, which are documents alone, go to it directly. Whether later work
-  needs pull requests is Terry's to say, and has not been asked.
+- **`main` is the only long-lived branch.**
+- **Each story is a branch and a pull request, since sprint 01.** A fresh reviewer MUST pass it, and then the architect merges it.
+- **Documents alone MAY go to `main` directly,** by the architect.
