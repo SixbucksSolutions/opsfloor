@@ -1,0 +1,185 @@
+# OpsFloor's Rust workspace. RFC 2119 keywords; the capitals are load-bearing.
+#
+# One crate for each story under crates/, so that stories built side by side change no file of each other. A new crate joins by
+# its folder alone. A story SHOULD NOT change this file: what it needs is named below already, and an exemption from a rule
+# stands beside the code it is for.
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+repository = "https://github.com/SixbucksSolutions/opsfloor"
+rust-version = "1.101"
+version = "0.1.0"
+
+# Pinned exactly, at the latest stable release that is at least 3 days old (docs/adr/0012). Looked up on 2026-12-29.
+[workspace.dependencies]
+opsfloor-api = { path = "crates/opsfloor-api" }
+opsfloor-claude = { path = "crates/opsfloor-claude" }
+opsfloor-claude-details = { path = "crates/opsfloor-claude-details" }
+opsfloor-claude-sessions = { path = "crates/opsfloor-claude-sessions" }
+opsfloor-core = { path = "crates/opsfloor-core" }
+opsfloor-guard = { path = "crates/opsfloor-guard" }
+
+axum = "=0.8.9"
+axum-extra = { version = "=0.12.7", features = ["cookie"] }
+futures = "=0.3.34"
+getrandom = "=0.4.4"
+http = "=1.6.0"
+http-body-util = "=0.1.5"
+jiff = { version = "=1.1.1", features = ["serde"] }
+notify = "=9.0.1"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "stream"] }  # 0.13.6 came out on 2026-12-29
+rust-embed = "=8.14.0"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+subtle = "=2.6.1"
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system"] }
+tempfile = "=3.27.0"
+thiserror = "=2.0.24"  # 2.0.27 came out on 2026-12-28
+tokio = { version = "=1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }  # 1.55.1 came out on 2026-12-27
+tokio-stream = { version = "=0.1.19", features = ["sync"] }
+tower = { version = "=0.5.3", features = ["util"] }
+tower-http = { version = "=0.7.1", features = ["set-header", "trace"] }
+tracing = "=0.1.45"
+tracing-subscriber = { version = "=0.3.24", features = ["env-filter"] }
+utoipa = { version = "=6.0.0", features = ["uuid"] }
+uuid = { version = "=1.30.0", features = ["serde", "v5"] }
+
+[profile.release]
+# A sum that does not fit is a mistake. Stop there, and do not go on with a wrong number.
+overflow-checks = true
+
+# Every finished rule of the compiler and of Clippy is on (docs/adr/0010). A rule is off here only when what it finds is no mistake,
+# and with the reason beside it. Several come from agentspace and Xpired, which found the same in far more code: they are off from the
+# start, so that five stories do not all have to change this file.
+#
+# An exemption in the code is `#[expect(<rule>, reason = "<why it is right here>")]`, on the smallest thing that holds it.
+#
+# These are the compiler's rules that are off until somebody names them.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+absolute_paths_not_starting_with_crate = "warn"
+ambiguous_negative_literals = "warn"
+closure_returning_async_block = "warn"
+dead_code_pub_in_binary = "warn"
+deprecated_in_future = "warn"
+deprecated_safe_2024 = "warn"
+deref_into_dyn_supertrait = "warn"
+edition_2024_expr_fragment_specifier = "warn"
+elided_lifetimes_in_paths = "warn"
+explicit_outlives_requirements = "warn"
+ffi_unwind_calls = "warn"
+if_let_rescope = "warn"
+impl_trait_overcaptures = "warn"
+impl_trait_redundant_captures = "warn"
+keyword_idents_2018 = "warn"
+keyword_idents_2024 = "warn"
+let_underscore_drop = "warn"
+linker_info = "warn"
+macro_use_extern_crate = "warn"
+meta_variable_misuse = "warn"
+missing_copy_implementations = "warn"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+missing_unsafe_on_extern = "warn"
+non_ascii_idents = "warn"
+raw_borrows_via_references = "warn"
+redundant_imports = "warn"
+redundant_lifetimes = "warn"
+rust_2021_incompatible_closure_captures = "warn"
+rust_2021_incompatible_or_patterns = "warn"
+rust_2021_prefixes_incompatible_syntax = "warn"
+rust_2021_prelude_collisions = "warn"
+rust_2024_guarded_string_incompatible_syntax = "warn"
+rust_2024_incompatible_pat = "warn"
+rust_2024_prelude_collisions = "warn"
+single_use_lifetimes = "warn"
+tail_expr_drop_order = "warn"
+trivial_numeric_casts = "warn"
+unit_bindings = "warn"
+unnameable_types = "warn"
+unreachable_pub = "warn"
+unsafe_attr_outside_unsafe = "warn"
+unsafe_op_in_unsafe_fn = "warn"
+unstable_features = "warn"
+unused_crate_dependencies = "warn"
+unused_extern_crates = "warn"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+unused_macro_rules = "warn"
+unused_qualifications = "warn"
+variant_size_differences = "warn"
+# What must not be passed over says so with `must_use`. The rest that it finds is `insert`, `reset` and builders.
+unused_results = "allow"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+cargo = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+restriction = { level = "warn", priority = -1 }
+# It forbids what is done here: the whole group on, and each rule that is off by its name.
+blanket_clippy_restriction_lints = "allow"
+
+# Each asks for the opposite of another rule, or of how Rust is written.
+implicit_return = "allow"
+mod_module_files = "allow"
+pub_with_shorthand = "allow"
+question_mark_used = "allow"
+self_named_module_files = "allow"
+semicolon_inside_block = "allow"
+semicolon_outside_block = "allow"
+separated_literal_suffix = "allow"
+unseparated_literal_suffix = "allow"
+
+# For a library that strangers use. Ours are used by us alone.
+cargo_common_metadata = "allow"
+exhaustive_enums = "allow"
+exhaustive_structs = "allow"
+missing_inline_in_public_items = "allow"
+missing_trait_methods = "allow"
+std_instead_of_alloc = "allow"
+std_instead_of_core = "allow"
+
+# Taken care of in another way.
+arithmetic_side_effects = "allow"  # A release stops at a sum that does not fit, too: see `overflow-checks`
+default_numeric_fallback = "allow"  # A plain number is an i32, and the compiler checks the rest
+integer_division = "allow"  # Whole numbers are divided on purpose
+integer_division_remainder_used = "allow"  # It is about secrets, and #0050 compares those with `subtle`
+multiple_crate_versions = "allow"  # Our libraries choose theirs
+tests_outside_test_module = "allow"  # The files in `tests` hold nothing else
+
+# Taste. None of what they find is a mistake.
+absolute_paths = "allow"
+arbitrary_source_item_ordering = "allow"  # What belongs together stands together
+assert_is_empty = "allow"
+cognitive_complexity = "allow"
+else_if_without_else = "allow"
+field_scoped_visibility_modifiers = "allow"
+if_then_some_else_none = "allow"
+impl_trait_in_params = "allow"
+inline_modules = "allow"
+let_underscore_untyped = "allow"
+min_ident_chars = "allow"
+missing_assert_message = "allow"  # The test's name says it
+missing_docs_in_private_items = "allow"  # A clear name often says enough. What others use has its documentation: `missing_docs`
+module_name_repetitions = "allow"
+multiple_inherent_impl = "allow"
+must_use_without_reason = "allow"
+pattern_type_mismatch = "allow"
+pub_use = "allow"
+renamed_function_params = "allow"
+rest_pattern_accessible_field = "allow"
+return_and_then = "allow"
+shadow_reuse = "allow"
+shadow_same = "allow"
+shadow_unrelated = "allow"
+similar_names = "allow"
+single_call_fn = "allow"
+single_char_lifetime_names = "allow"
+struct_field_names = "allow"
+too_many_lines = "allow"
+wildcard_enum_match_arm = "allow"  # "Anything else" is right for a variant that comes later too

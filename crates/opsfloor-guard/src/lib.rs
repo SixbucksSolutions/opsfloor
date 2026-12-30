@@ -1,0 +1,11 @@
+//! The guard before the API, which lets in only OpsFloor's own page.
+//!
+//! `#0050` fills this crate. It is a layer around any `axum::Router`, so it needs nothing of the API's crate. What it refuses gets an
+//! [`opsfloor_core::description::Problem`].
+
+// Until the story uses them, so that every story finds its libraries in the lock file, and none has to change it. Cargo reports a
+// dependency that nobody uses. The story removes this block, and from Cargo.toml what it did not need.
+use {
+    axum as _, axum_extra as _, getrandom as _, http as _, opsfloor_core as _, subtle as _,
+    thiserror as _, tower as _, tower_http as _, tracing as _,
+};

@@ -1,0 +1,90 @@
+# How the parts meet
+
+RFC 2119 keywords; the capitals are load-bearing. For whoever builds a part of OpsFloor. It says where each part has its place, what the parts say
+to each other, and why it is that way. The types themselves are in [`crates/opsfloor-core`](../crates/opsfloor-core/src/lib.rs), each with its
+own explanation, and `cargo doc --open` shows them.
+
+## A place for each part
+
+| Place | What it holds | Whose |
+|---|---|---|
+| `crates/opsfloor-core` | The shared types, the interface of a source, the floor, the fake source | `#0046` |
+| `crates/opsfloor-claude` | How an agent of Claude Code is named, for the two sources that read its records | `#0046` |
+| `crates/opsfloor-claude-sessions` | The source that knows what each session does | `#0006` |
+| `crates/opsfloor-claude-details` | The source that knows what a session runs on, and its subagents | `#0048` |
+| `crates/opsfloor-api` | The API, and the clock of the floor | `#0008` |
+| `crates/opsfloor-guard` | The guard before the API | `#0050` |
+| `crates/opsfloor` | The program that puts all of it together | `#0051` |
+| `web/` | The page | `#0049` |
+| `tools/`, `.githooks/`, and the settings at the root | The commands, the checks and the hook | `#0046` |
+
+- **A story SHOULD change only its own place.** A new crate joins the workspace by its folder alone.
+- **A library that a story needs is in the root's `Cargo.toml` already, at an exact version.** Each empty crate names those that its story can be
+  seen to need. The story removes that block, and what it did not use.
+- **An exemption from a rule stands beside the code that it is for,** and not in the root's list.
+- **A change of `opsfloor-core` while others build on it** goes to the architect first.
+
+## From a source to the page
+
+1. **A source reports** what it knows: everything at its start, then each agent that changed or is gone, and a heartbeat at least every 15 seconds.
+2. **The floor keeps** what each source said, makes one agent of it, and says what is different now.
+3. **The API owns the floor.** It hands in the reports, and sends each event to every open page.
+4. **The page gets everything first,** on each connection, and then each change. So a page that comes back needs nothing from before.
+
+## Two sources, one agent
+
+A Claude session is seen by two sources. One knows its status, the other its title, model, effort, subagents and commands.
+
+- **An agent's ID is made from its lab and the lab's own ID.** So both sources name the same agent, on every machine and after every start, and
+  neither has to know of the other. Both MUST name it with the functions in `opsfloor-claude`.
+- **A source always reports all that it knows about an agent, and never a part.** The floor keeps what each source said apart. So neither can
+  overwrite the other, and a source takes something back by leaving it out.
+- **An agent is on the list once a source states its status.** What another source said before that waits. So the order does not matter, and a
+  title that is still in the records does not bring back a session that has ended.
+- **Two sources SHOULD NOT state the same field.** If they do, one that reports beats a silent one, and then the first name in the alphabet wins.
+  For a parent, what a person set beats what OpsFloor knows, and that beats the lab's record.
+- **A subagent leaves with its session.** When a session's program is killed, the source that sees its subagents may not know it.
+- **A field that no source states is `null`.**
+
+## Silence
+
+- **The floor notices it, and the API calls the floor at the right moment.** The floor says when that is, so nothing asks on a timer. A source
+  never has to notice that it is silent itself.
+- **After 45 seconds without a report, a source's agents are `unknown`.** Only those whose status it stated: a session keeps its status when the
+  source of its title hangs. Its number of commands turns `null`, since an old count would be a guess. An old title stays.
+- **A machine says whether all of its sources report.** Without that, an empty list would look calm while nobody is watching.
+- **A source that starts again reports everything first.** Who is not in it has ended meanwhile.
+- **Time is measured with a clock that nobody can set.** The one that people read is only shown.
+
+## The fake source
+
+`opsfloor_core::fake` has made-up agents, for tests and for the page.
+
+- **`FakeSource::scripted`** does a list of steps, and **`FakeSource::directed`** does what a test tells it: report, wait, go silent.
+- **`story()`** is one story told by two sources, always the same. It has two labs, a subagent, an agent that waits, one that comes and leaves,
+  HTML in a title, and a source that goes silent. Its table of moments is in the code.
+- **`record()`** runs any sources with a clock that takes no time, and gives every event that a page would have got. A test of a real source can
+  use it too.
+- **`web/src/api/fake-events.json`** is that story as the page gets it, each event with its moment. So the page can be built before the API is there.
+
+## Generated files
+
+`npm run generate` makes three files from the Rust types. Nobody SHOULD change them by hand, and the check fails when they are old.
+
+| File | What it is |
+|---|---|
+| `api/openapi.json` | The API's description |
+| `web/src/api/types.ts` | The page's types, made from that description |
+| `web/src/api/fake-events.json` | The story of the fake source |
+
+- **When two branches both changed a shared type, these files collide.** Take either side, and run `npm run generate`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `npm run setup` | Sets up a fresh clone, and turns the hook on |
+| `npm run check` | Runs every check. On a person's computer it also formats. `npm run check -- --list` names them |
+| `npm run generate` | Makes the generated files |
+
+They need Node, `uv`, and `rustup`. The versions are in `.node-version` and `rust-toolchain.toml`.

@@ -1,0 +1,15 @@
+[package]
+name = "opsfloor-claude"
+description = "What every reader of Claude Code's records shares: how its agents are named"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+[dependencies]
+opsfloor-core.workspace = true
+
+[lints]
+workspace = true

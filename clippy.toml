@@ -1,0 +1,12 @@
+# A test stops at a surprise, and that is what it is for.
+allow-dbg-in-tests = false
+allow-expect-in-tests = true
+allow-indexing-slicing-in-tests = true
+allow-panic-in-tests = true
+allow-print-in-tests = true
+allow-unwrap-in-tests = true
+# Our crates are used by us alone.
+avoid-breaking-exported-api = false
+cargo-ignore-publish = true
+# Names that look like code and are none.
+doc-valid-idents = ["OpsFloor", ".."]
