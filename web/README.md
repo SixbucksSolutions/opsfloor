@@ -29,6 +29,10 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
   MUST have the color of its row.
 - **An entry of the light that calls no longer has `data-gone` in the place of `data-call`,** with the same ID. It is there until the list closes up, so that nothing else comes under the pointer meanwhile. Where
   its source went silent, it says "May still need you".
+- **`data-missed` is for the tests too.** It marks the words about the chats whose prompts OpsFloor would miss.
+- **In a window so low that a call and the words below it do not both fit, all of the light scrolls,** and not only its list. Nothing moves while somebody is there. Once nobody has touched
+  the page for 30 seconds and no pointer rests on the light, it goes back to its top, so that the next call has its whole number in view.
+- **`src/tree/latest-models.ts` MUST be corrected when a lab ships a new version of a model.** The page leaves out the version of those in that list alone.
 
 ## Work on it
 
@@ -65,8 +69,8 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
   npm run check
   ```
 
-- **`OPSFLOOR_SCREENSHOTS=<folder> npm run test:browser`** also takes pictures of the page, with made-up agents. Those of the light go into the folder `light` in it. The folder MUST be empty at the start,
-  since the tests count the pictures.
+- **`OPSFLOOR_SCREENSHOTS=<folder> npm run test:browser`** also takes pictures of the page, with made-up agents. Those of the light go into `<folder>-light` beside it, and those of the tree into
+  `<folder>-tree`. All three MUST be empty at the start, since the tests count the pictures.
 
 - **Node on Windows cannot find `opsfloor.localhost`,** and the browser can. So a test there that needs the page's address MUST let the page fetch, with `page.evaluate`.
 

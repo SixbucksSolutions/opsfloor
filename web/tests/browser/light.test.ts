@@ -4,7 +4,7 @@ import { access, mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import type { Locator, Page } from "playwright-core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Light } from "../../src/api/types.ts";
 import {
   agent,
@@ -38,9 +38,12 @@ import {
   row,
   type Setup,
   see,
+  soon,
 } from "./setup.ts";
 
 const screenshots = process.env["OPSFLOOR_SCREENSHOTS"] ?? "";
+/** Beside those of the page as a whole, which counts what is in its folder. */
+const pictures = `${screenshots}-light`;
 
 /** A moment of the made-up story for each picture, in seconds. */
 const moments = {
@@ -71,8 +74,7 @@ async function takePicture(
   await page.locator("[data-light] h2").waitFor();
   const kind = different.forcedColors === undefined ? "" : "-forced-colors";
   const file = path.join(
-    screenshots,
-    "light",
+    pictures,
     `${name}-${colorScheme}-${width}${kind}.png`,
   );
   await page.screenshot({ path: file });
@@ -85,7 +87,7 @@ async function shrink(files: readonly string[], to: string): Promise<void> {
     bypassCSP: true,
     viewport: { width: 900, height: 700 },
   });
-  const pictures = await Promise.all(
+  const encoded = await Promise.all(
     files.map(async (file) => readFile(file, "base64")),
   );
   await page.setContent('<body style="background:#777;margin:8px"></body>');
@@ -113,7 +115,7 @@ async function shrink(files: readonly string[], to: string): Promise<void> {
       small.style.margin = "8px";
       document.body.append(small, large);
     }
-  }, pictures);
+  }, encoded);
   await page.screenshot({ path: to, fullPage: true });
 }
 
@@ -303,7 +305,7 @@ async function areInView(page: Page, within: Locator): Promise<boolean> {
 /** Waits until the words are there, and each that needs no scrolling is in view: how many, what to do, and which are the first two. */
 async function seeMissed(page: Page, chatCount: number): Promise<string> {
   const words = missed(page).locator("h3, p, li:nth-child(-n + 2), small");
-  await vi.waitFor(async () => {
+  await soon(async () => {
     await expect(missed(page).locator("bdi").count()).resolves.toBe(chatCount);
     await expect(areInView(page, words)).resolves.toBe(true);
   });
@@ -335,7 +337,7 @@ async function readAll(
 ): Promise<Set<string>> {
   /** What the page says after the step. */
   const after = async (last: string): Promise<string> =>
-    vi.waitFor(async () => {
+    soon(async () => {
       const more = await moreOf(page);
       expect(more).not.toBe(last);
       return more;
@@ -394,7 +396,7 @@ async function takeSheet(
     for (const count of [0, 1, 12]) {
       standIn.send(lit({ ...state, prompts_unseen: firstChats(count) }));
       await shows(page, state.state).waitFor();
-      await vi.waitFor(async () => {
+      await soon(async () => {
         await expect(missed(page).locator("bdi").count()).resolves.toBe(count);
       });
       const shot = await part(page, "light").screenshot();
@@ -411,7 +413,7 @@ async function takeSheet(
   );
   const name = `missed-${colorScheme}-${width}.png`;
   await sheet.locator("body").screenshot({
-    path: path.join(screenshots, "light", name),
+    path: path.join(pictures, name),
   });
 }
 
@@ -499,7 +501,7 @@ describe("The light in a browser", () => {
     standIn.send(lit({ prompts_unseen: firstChats(12) }));
     await shows(page, "calm").waitFor();
     await page.clock.runFor(3100);
-    await vi.waitFor(async () => {
+    await soon(async () => {
       await expect(namesInView(page)).resolves.toHaveLength(12);
     });
     await expect(moreOf(page)).resolves.toBe("");
@@ -586,7 +588,7 @@ describe("The light in a browser", () => {
       for (const first of [0, 1, 3, 12]) {
         const start = { calls: calls.slice(0, 1) };
         standIn.send(lit({ ...start, prompts_unseen: firstChats(first) }));
-        await vi.waitFor(async () => {
+        await soon(async () => {
           await expect(missed(page).locator("li").count()).resolves.toBe(first);
         });
         await whole.evaluate((one) => {
@@ -598,7 +600,7 @@ describe("The light in a browser", () => {
         await page.mouse.move(x + width / 2, y + height / 2);
         for (const next of news) {
           standIn.send(lit(next));
-          await vi.waitFor(async () => {
+          await soon(async () => {
             await expect(missed(page).locator("li").count()).resolves.toBe(
               next.prompts_unseen.length,
             );
@@ -647,16 +649,60 @@ describe("The light in a browser", () => {
     const { y } = await placeOf(sign(page));
     await entry(page, "1").getByRole("link").hover();
     await page.mouse.wheel(0, 300);
-    await vi.waitFor(async () => {
+    await soon(async () => {
       await expect(placeOf(sign(page))).resolves.not.toMatchObject({ y });
     });
     standIn.send(lit({ calls: [call("1")] }));
     await missed(page).waitFor({ state: "detached" });
     await page.mouse.move(5, 5);
     await page.clock.runFor(31_000);
-    await vi.waitFor(async () => {
+    await soon(async () => {
       await expect(placeOf(sign(page))).resolves.toMatchObject({ y });
     });
+  });
+
+  it("A low window that was scrolled shows the whole number of the next call, once nobody is there", async () => {
+    const { page, standIn } = await open({
+      time: "2026-01-01T12:05:00Z",
+      viewport: { width: 1600, height: 420 },
+      floor: [
+        at(laptop()),
+        ...all(chats),
+        lit({ calls: [call("1")], prompts_unseen: firstChats(12) }),
+      ],
+    });
+    await missed(page).locator("h3").waitFor();
+    const whole = page.locator("[data-light]");
+    const { y } = await placeOf(sign(page));
+    await whole.hover();
+    const scrolled = await whole.evaluate((one) => {
+      one.scrollTop = one.scrollHeight;
+      return one.scrollTop;
+    });
+    expect(scrolled).toBeGreaterThan(0);
+    // The page has to hear of it first, or the clock would be ahead of that.
+    await page.waitForFunction(
+      () =>
+        document.querySelector<HTMLElement>("[data-light] .rest")?.style
+          .minBlockSize !== "",
+    );
+    // While the pointer rests on it nothing moves, however long that takes.
+    await page.clock.runFor(61_000);
+    await expect(placeOf(sign(page))).resolves.toMatchObject({
+      y: y - scrolled,
+    });
+    await page.mouse.move(5, 5);
+    await page.clock.runFor(31_000);
+    await soon(async () => {
+      await expect(placeOf(sign(page))).resolves.toMatchObject({ y });
+    });
+    const calls = [call("1"), call("2")];
+    standIn.send(lit({ calls, prompts_unseen: firstChats(12) }));
+    await entry(page, "2").waitFor();
+    const number = await placeOf(page.locator("[data-light] .mark"));
+    const banner = await placeOf(page.getByRole("banner"));
+    expect(number.y).toBeGreaterThanOrEqual(banner.y + banner.height);
+    expect(number.y + number.height).toBeLessThanOrEqual(420);
   });
 
   it("In a low window the call comes first", async () => {
@@ -695,7 +741,7 @@ describe("The light in a browser", () => {
       const before = await placeOf(entry(page, "7"));
       for (const count of [0, 5, 1, 0]) {
         standIn.send(lit({ calls, prompts_unseen: firstChats(count) }));
-        await vi.waitFor(async () => {
+        await soon(async () => {
           const names = await missed(page).locator("bdi").count();
           expect(names).toBe(count);
         });
@@ -871,7 +917,7 @@ describe("The light in a browser", () => {
       ]) {
         standIn.send(lit(news));
         await shows(page, news.state).waitFor();
-        await vi.waitFor(async () => {
+        await soon(async () => {
           await expect(
             page.locator("[data-light] [data-call]").count(),
           ).resolves.toBe(news.calls.length);
@@ -1589,8 +1635,7 @@ describe("The light in a browser", () => {
   it.runIf(screenshots !== "")(
     "Pictures for the card",
     async () => {
-      const folder = path.join(screenshots, "light");
-      await mkdir(folder, { recursive: true });
+      await mkdir(pictures, { recursive: true });
       const names = ["calm", "on", "not-known", "on-and-maybe-more"] as const;
       for (const width of [1600, 1000, 400]) {
         const files: string[] = [];
@@ -1599,7 +1644,7 @@ describe("The light in a browser", () => {
             files.push(await takePicture(name, colorScheme, width));
           }
         }
-        await shrink(files, path.join(folder, `five-percent-${width}.png`));
+        await shrink(files, path.join(pictures, `five-percent-${width}.png`));
       }
       for (const name of names) {
         await takePicture(name, "dark", 1600, { forcedColors: "active" });
@@ -1620,14 +1665,14 @@ describe("The light in a browser", () => {
         const way = sign(page).getByRole("button");
         await way.waitFor();
         const name = `out-of-view-light-${width}.png`;
-        await page.screenshot({ path: path.join(folder, name) });
+        await page.screenshot({ path: path.join(pictures, name) });
       }
       for (const width of [1600, 1000, 400]) {
         for (const colorScheme of schemes) {
           await takeSheet(colorScheme, width);
         }
       }
-      await expect(readdir(folder)).resolves.toHaveLength(40);
+      await expect(readdir(pictures)).resolves.toHaveLength(40);
     },
     120_000,
   );

@@ -203,6 +203,15 @@ export async function see(...locators: readonly Locator[]): Promise<boolean> {
   return true;
 }
 
+/**
+ * Waits until this holds, and gives what it gives. Vitest's own limit is one second. On GitHub's Windows a test once ran out of it before the first look at
+ * the page had ended. Such a look takes 0.04 seconds there, and took 0.11 at the most of 60 times (measured on 2026-12-30), with 0.002 of it in the page. So
+ * the computer most likely stood still. This limit is below that of a whole test, so that a failure still says what did not hold.
+ */
+export const soon = async <Given>(
+  holds: () => Given | Promise<Given>,
+): Promise<Given> => vi.waitFor(holds, { timeout: 20_000 });
+
 export const exactly = (within: Locator, text: string): Locator =>
   within.getByText(text, { exact: true });
 

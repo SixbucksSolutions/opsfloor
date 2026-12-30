@@ -10,27 +10,33 @@ interface Model {
   readonly version: string;
 }
 
-const isNumber = (part: string): boolean => /^\d+(?:\.\d+)*$/u.test(part);
+/** Without the size of the context at the end, as in `[1m]`. Any other word in brackets can be another model, so it stays. */
+const withoutSize = (name: string): string =>
+  name.toLowerCase().replace(/\[\d+[km]\]$/u, "");
+
+const aFamily = "(?<family>[a-z]+)";
+/** No part of it has three digits or begins with a 0, as those of a date can. */
+const aVersion = String.raw`(?<version>[1-9]\d?(?:\.\d{1,2})*(?:-(?:0|[1-9]\d?))?)`;
+const shapes = [`${aFamily}-${aVersion}`, `${aVersion}-${aFamily}`].map(
+  (rest) => new RegExp(`^(?<brand>[a-z]+)-${rest}$`, "u"),
+);
 
 /**
  * The parts of a name such as `claude-opus-5-6` or `gpt-6.3-astra`, or nothing when it is not made of these three alone. A word more, as in
- * `gpt-6-astra-mini`, can be another model, so nobody guesses. The date of a build and the size of the context, as in `[1m]`, are no other model.
+ * `gpt-6-astra-mini`, can be another model, so nobody guesses, and a date with dashes is as good as such a word. The date of a build in eight digits
+ * and the size of the context are no other model.
  */
 function partsOf(name: string): Model | undefined {
-  const parts = name
-    .toLowerCase()
-    .replace(/\[\w+\]$/u, "")
-    .replace(/-\d{8}$/u, "")
-    .split("-");
-  const [brand, family, ...others] = parts.filter((part) => !isNumber(part));
-  const version = parts.filter((part) => isNumber(part)).join(".");
-  return brand === undefined ||
-    family === undefined ||
-    !/^[a-z]+$/u.test(family) ||
-    others.length > 0 ||
-    version === ""
+  const bare = withoutSize(name).replace(/-\d{8}$/u, "");
+  const found = shapes
+    .map((shape) => shape.exec(bare))
+    .find((match) => match !== null);
+  const parts: Readonly<Record<string, string | undefined>> =
+    found?.groups ?? {};
+  const { brand, family, version } = parts;
+  return brand === undefined || family === undefined || version === undefined
     ? undefined
-    : { brand, family, version };
+    : { brand, family, version: version.replace("-", ".") };
 }
 
 /** Whether a version came after another one. 5.10 came after 5.9, and 5.0 is the same as 5. */
@@ -99,7 +105,7 @@ export function shortName(
   model: string,
   newest: Newest,
 ): string | undefined {
-  const alone = model.toLowerCase().replace(/\[\w+\]$/u, "");
+  const alone = withoutSize(model);
   if (listedNewest.has(keyOf(lab, alone))) {
     return `${capital(alone)} ?`;
   }

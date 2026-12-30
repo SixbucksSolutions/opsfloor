@@ -5,7 +5,7 @@
     reason = "A test stops at a surprise. Clippy knows that of the tests, and not of what they share"
 )]
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use jiff::Timestamp;
 use opsfloor_core::{
@@ -215,6 +215,27 @@ async fn the_story_has_every_speed_and_every_light_with_and_without_unseen_promp
     ] {
         assert_eq!(speed_of(name), Some(speed), "{name}");
     }
+}
+
+/// The page can say nothing of a version that is not there, so each name is as its lab writes it.
+#[tokio::test(start_paused = true)]
+async fn every_model_of_the_story_has_a_version() {
+    let models: BTreeSet<_> = play_story()
+        .await
+        .into_iter()
+        .filter_map(|recorded| match recorded.event {
+            Event::Agent { agent } => agent.model,
+            _ => None,
+        })
+        .collect();
+    let expected = [
+        "claude-haiku-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
+        "gpt-6.1-sol",
+        "gpt-6.3-astra",
+    ];
+    assert!(models.iter().eq(expected.iter()), "{models:?}");
 }
 
 #[tokio::test(start_paused = true)]

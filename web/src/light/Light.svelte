@@ -109,10 +109,11 @@
         : "";
     }
   }
-  /** Lets go of that, so that all of the sign is in view again once it fits. */
+  /** Lets go of that, and scrolls back to the top. So the next call does not come while its number is cut in half. */
   function fitWhole(): void {
-    if (rest !== undefined) {
+    if (whole !== undefined && rest !== undefined) {
       rest.style.minBlockSize = "";
+      whole.scrollTop = 0;
       holdWhole();
     }
   }

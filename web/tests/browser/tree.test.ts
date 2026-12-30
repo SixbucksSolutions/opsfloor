@@ -4,7 +4,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import type { Locator, Page } from "playwright-core";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import type { Agent, Event } from "../../src/api/types.ts";
 import {
   agent,
@@ -38,6 +38,7 @@ import {
   row,
   see,
   stands,
+  soon,
 } from "./setup.ts";
 import type { StandIn } from "../stand-in.ts";
 
@@ -272,7 +273,7 @@ const linesOf = async (page: Page): Promise<string[]> =>
 
 /** Waits until these are the rows. */
 async function shows(page: Page, ...lines: readonly string[]): Promise<void> {
-  await vi.waitFor(async () => {
+  await soon(async () => {
     await expect(linesOf(page)).resolves.toStrictEqual(lines);
   });
 }
@@ -651,7 +652,7 @@ type Layout = Awaited<ReturnType<typeof layout>>;
 /** Folds these as another tab does, and waits until nothing moves. */
 async function beginWith(page: Page, folded: readonly string[]): Promise<void> {
   await foldOnly(page, folded);
-  await vi.waitFor(async () => {
+  await soon(async () => {
     await expect(row(page, "b").count()).resolves.toBe(1 - folded.length);
     await expect(moving(page)).resolves.toBe(0);
   });
@@ -736,7 +737,7 @@ async function allSay(
   agents: readonly Agent[],
   word: string,
 ): Promise<void> {
-  await vi.waitFor(async () => {
+  await soon(async () => {
     const said = await Promise.all(
       agents.map(async ({ id }) =>
         row(page, id).locator(".word").textContent(),
@@ -829,6 +830,7 @@ describe("The tree in a browser", () => {
     const top = row(page, keeper);
     const first = row(page, architect);
     const second = row(page, lead);
+    const third = row(page, reader);
     await shows(page, keeper, ` ${architect}`, `  ${lead}`, `   ${reader}`);
     await expect(
       see(
@@ -836,11 +838,12 @@ describe("The tree in a browser", () => {
         exactly(first, "Lighthouse architect"),
         exactly(first, "Unknown"),
         exactly(first, "Runs 2 commands"),
-        exactly(first, "Opus ?/high"),
+        exactly(first, "Opus/high"),
         exactly(second, "Lamp dev lead"),
         exactly(second, "Unknown"),
         exactly(second, "#0007"),
-        exactly(second, "Astra ?/high"),
+        exactly(second, "Astra/high"),
+        exactly(third, "Sol 6.1/low"),
       ),
     ).resolves.toBe(true);
     await expect(isBrokenInto(page)).resolves.toBe(false);
@@ -1077,7 +1080,7 @@ describe("The tree in a browser", () => {
         const shown = part(page, "tree")
           .locator(".model bdi")
           .getByText(sign, { exact: true });
-        await vi.waitFor(async () => {
+        await soon(async () => {
           await expect(shown.count()).resolves.toBe(busyFloor.length);
         });
         await expect(layout(page)).resolves.toStrictEqual(before);
@@ -1297,7 +1300,7 @@ describe("The tree in a browser", () => {
         [null, "Speed not known"],
       ] as const) {
         standIn.send(is(agent("one", { speed })));
-        await vi.waitFor(async () => {
+        await soon(async () => {
           await expect(cell.getAttribute("title")).resolves.toBe(
             `opus/high, ${whole}`,
           );
@@ -1320,7 +1323,7 @@ describe("The tree in a browser", () => {
     },
   );
 
-  it("A screen reader gets the short name, the mark, and the lab's own name", async () => {
+  it("A screen reader gets the short name, the speed, and the lab's own name, each once", async () => {
     const { page } = await open({
       viewport: { width: 1000, height: 900 },
       floor: [at(laptop()), ...all(modelFloor)],
@@ -1336,11 +1339,20 @@ describe("The tree in a browser", () => {
       ]);
     expect(cells).toContainEqual([
       "Ultrafast Astra 6.2/persistent",
-      "gpt-6.2-astra/persistent, Ultrafast",
+      "gpt-6.2-astra",
     ]);
     expect(cells).toContainEqual([
       "Luna 5.6/medium Speed not known",
-      "gpt-5.6-luna/medium, Speed not known",
+      "gpt-5.6-luna",
+    ]);
+    // Here the row has the lab's own name itself.
+    expect(cells).toContainEqual([
+      "gpt-6.3-astra-mini/medium Speed not known",
+      undefined,
+    ]);
+    expect(cells).toContainEqual([
+      "Fast gpt-6.3-astra-preview-large/medium",
+      undefined,
     ]);
   });
 
@@ -1354,7 +1366,7 @@ describe("The tree in a browser", () => {
     await exactly(row(page, "new"), "Opus 99/high").waitFor();
     await expect(name.textContent()).resolves.toBe("Opus 5.6/high");
     standIn.send(left("new"));
-    await vi.waitFor(async () => {
+    await soon(async () => {
       await expect(row(page, "new").count()).resolves.toBe(0);
     });
     await expect(name.textContent()).resolves.toBe("Opus 5.6/high");
@@ -1584,7 +1596,7 @@ describe("The tree in a browser", () => {
       expect(lengths.length).toBeGreaterThan(0);
       expect(jumpsOf(there, await layout(page))).toStrictEqual([]);
       await goOn(page);
-      await vi.waitFor(async () => {
+      await soon(async () => {
         await expect(moving(page)).resolves.toBe(0);
         await expect(layout(page)).resolves.toStrictEqual(before);
       });
@@ -1609,7 +1621,7 @@ describe("The tree in a browser", () => {
     standIn.send(left("d"), is(agent("g", { title: "G", parent: "a" })));
     await shows(page, "a", " b", " f", " g", "e");
     await goOn(page);
-    await vi.waitFor(async () => {
+    await soon(async () => {
       await expect(moving(page)).resolves.toBe(0);
     });
     await shows(page, "a", " b", " f", " g", "e");
@@ -1791,7 +1803,7 @@ describe("The tree in a browser", () => {
     await expect(focused(page)).resolves.toBe("A d");
     // The link goes away, and its row has the focus.
     standIn.send(is(agent("d", { ...fourth, title: "AA", open_url: null })));
-    await vi.waitFor(async () => {
+    await soon(async () => {
       await expect(focused(page)).resolves.toBe("DIV d");
     });
     // The row goes away, and the next one has it, and then the one before.
@@ -1963,7 +1975,7 @@ describe("The tree in a browser", () => {
       viewport: { width: 400, height: 900 },
       floor: [at(laptop()), ...all([...chain, ...flat])],
     });
-    await vi.waitFor(async () => {
+    await soon(async () => {
       await expect(linesOf(page)).resolves.toHaveLength(200);
     });
     await expect(row(page, "c99").getAttribute("aria-level")).resolves.toBe(
