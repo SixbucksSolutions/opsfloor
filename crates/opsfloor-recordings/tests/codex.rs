@@ -137,6 +137,18 @@ fn a_planted_piece_of_private_data_is_found() {
             )),
         ),
         ("allowed", "", "file", json!("auth.json")),
+        (
+            "allowed",
+            "/line",
+            "timestamp",
+            json!("2026-12-30T10:00:00.4155550123Z"),
+        ),
+        (
+            "allowed",
+            "/line",
+            "timestamp",
+            json!("2026-12-30T10:00:00.mquillZ"),
+        ),
         // A word that nobody has read, a wide number, a yes where none belongs
         ("allowed", "/line/payload", "originator", json!("mquill")),
         ("allowed", "/line", "ordinal", json!(4_155_550_123_u64)),
@@ -442,6 +454,8 @@ fn who_answers_a_prompt_shows_in_two_fields_and_in_the_reviewers_thread() {
         ("asks-anyway", "untrusted", "auto_review", 1),
         ("reviewed", "on-request", "auto_review", 0),
         ("refused", "on-request", "auto_review", 0),
+        ("subagent-asks-anyway", "untrusted", "auto_review", 1),
+        ("subagent-reviewed", "on-request", "auto_review", 0),
         // Nobody is there who could answer
         ("exec", "on-request", "user", 0),
     ] {
@@ -464,7 +478,7 @@ fn who_answers_a_prompt_shows_in_two_fields_and_in_the_reviewers_thread() {
         let is_reviewer = |line: &Line| line.json["payload"]["thread_source"] == "guardian_review";
         assert_eq!(
             all.iter().any(is_reviewer),
-            ["reviewed", "refused"].contains(&name),
+            ["reviewed", "refused", "subagent-reviewed"].contains(&name),
             "{name}"
         );
     }
@@ -549,6 +563,42 @@ fn the_reviewer_has_a_thread_of_its_own_and_keeps_it() {
 fn turn_of(line: &Line) -> String {
     let id = line.json.pointer("/payload/turn_id").unwrap();
     id.as_str().unwrap().to_owned()
+}
+
+#[test]
+fn a_prompt_of_a_subagent_is_told_by_the_same_signs() {
+    let all = lines(&load("subagent-reviewed").unwrap());
+    let source = |line: &Line| line.json["payload"]["thread_source"].clone();
+    let head = |wanted: &str| {
+        let heads = of_kind(&all, "session_meta");
+        heads
+            .into_iter()
+            .find(|line| source(line) == wanted)
+            .unwrap()
+    };
+    let (subagent, reviewer) = (head("subagent"), head("guardian_review"));
+    // The reviewer's parent is the thread that waits, and not the chat at the top
+    assert_eq!(
+        reviewer.json["payload"]["parent_thread_id"],
+        subagent.json["payload"]["id"]
+    );
+    let decided = of_kind(&all, "event_msg/raw_response_completed");
+    assert!(decided.iter().any(|line| line.file == subagent.file));
+
+    let events = load("subagent-asks-anyway").unwrap();
+    let all = lines(&events);
+    let subagent = of_kind(&all, "session_meta")
+        .into_iter()
+        .find(|line| source(line) == "subagent")
+        .unwrap();
+    let waits: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.change {
+            Change::Asked { thread } => Some(thread.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(waits, [subagent.json["payload"]["id"].as_str().unwrap()]);
 }
 
 /// The turns of a thread's file that have begun, and those that have come to an end of some kind.
@@ -666,6 +716,55 @@ fn a_question_ends_the_turn_or_waits() {
             .iter()
             .all(|line| line.ms >= step(&events, "answer"))
     );
+}
+
+#[test]
+fn no_line_that_ends_a_question_names_it() {
+    const MESSAGE: &str = "event_msg/item_completed/UserMessage";
+    for (name, end) in [
+        ("question", Some(MESSAGE)),
+        ("question-ignored", Some(MESSAGE)),
+        ("question-steered", Some(MESSAGE)),
+        ("question-stopped", Some("event_msg/turn_aborted")),
+        ("question-closed", None),
+    ] {
+        let all = lines(&load(name).unwrap());
+        let asked = all
+            .iter()
+            .position(|line| line.json["payload"]["item"]["delivery"] == "async")
+            .unwrap();
+        // It has the ID of a call whose name is always the same
+        let (before, after) = all.split_at(asked + 1);
+        let question = before.last().unwrap();
+        let id = question.json["payload"]["item"]["id"].as_str().unwrap();
+        let is_call = |line: &Line| {
+            let call = &line.json["payload"];
+            call["name"] == "request_user_input_async" && call["call_id"] == id
+        };
+        assert!(before.iter().any(is_call), "{name}");
+        // After it, only the output of that call names it, and comes at once
+        let naming: Vec<_> = after
+            .iter()
+            .filter(|line| line.json.to_string().contains(id))
+            .collect();
+        let [output] = naming[..] else {
+            panic!("Not one line names the question in {name}");
+        };
+        assert_eq!(output.kind, "response_item/function_call_output", "{name}");
+        assert!(output.ms < question.ms + 1000, "{name}");
+
+        let ended = after
+            .iter()
+            .find(|line| [MESSAGE, "event_msg/turn_aborted"].contains(&line.kind.as_str()));
+        assert_eq!(ended.map(|line| line.kind.as_str()), end, "{name}");
+        // An answer into a turn that still runs starts no new one
+        let turns = of_kind(after, TURN).len();
+        assert_eq!(
+            turns,
+            usize::from(["question", "question-ignored"].contains(&name)),
+            "{name}"
+        );
+    }
 }
 
 #[test]

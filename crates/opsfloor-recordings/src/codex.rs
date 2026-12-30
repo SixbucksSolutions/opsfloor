@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 pub const FOLDER: &str = "codex/linux";
 
 /// The chats that there are recordings of.
-pub const NAMES: [&str; 18] = [
+pub const NAMES: [&str; 24] = [
     "allowed",
     "allowed-soon",
     "asks-anyway",
@@ -29,6 +29,10 @@ pub const NAMES: [&str; 18] = [
     "interrupted",
     "killed",
     "question",
+    "question-closed",
+    "question-ignored",
+    "question-steered",
+    "question-stopped",
     "question-waits",
     "refused",
     "renamed",
@@ -36,6 +40,8 @@ pub const NAMES: [&str; 18] = [
     "reviewed",
     "standard",
     "subagent-asks",
+    "subagent-asks-anyway",
+    "subagent-reviewed",
     "subagents",
 ];
 
@@ -503,12 +509,12 @@ fn is_made_up_uuid(text: &str) -> bool {
     text.starts_with(schema::UUID.0) && schema::is_made_up_id(text)
 }
 
-/// The form of [`crate::schema`], or the same with nine digits behind the second.
+/// The form of [`crate::schema`], or the same with one to nine digits behind the second: Codex leaves out zeros at the end.
 fn is_time(text: &str) -> bool {
     let short = text.strip_suffix('Z').and_then(|rest| {
-        let (start, more) = rest.split_at_checked(23)?;
-        (more.is_empty() || (more.len() == 6 && more.bytes().all(|byte| byte.is_ascii_digit())))
-            .then(|| format!("{start}Z"))
+        let (start, more) = rest.split_once('.')?;
+        ((1..=9).contains(&more.len()) && more.bytes().all(|byte| byte.is_ascii_digit()))
+            .then(|| format!("{start}.000Z"))
     });
     short.is_some_and(|short| schema::fits(schema::Rule::Time, &short))
 }

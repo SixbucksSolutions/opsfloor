@@ -194,7 +194,7 @@ The cleaner keeps all three fields, for whoever records such a chat.
 
 ## Codex
 
-What Codex writes under `~/.codex` while a chat runs: eighteen throwaway chats, recorded on Linux. All of it was **tried** on 2026-12-30 with Codex 0.180.0,
+What Codex writes under `~/.codex` while a chat runs: twenty-four throwaway chats, recorded on Linux. All of it was **tried** on 2026-12-30 with Codex 0.180.0,
 unless a line says otherwise. The files are not documented, so a new version can change them. `tests/codex.rs` shows most of what is said here on the recordings.
 
 ### In short, for Codex
@@ -230,14 +230,14 @@ unless a line says otherwise. The files are not documented, so a new version can
 | `approval_policy` | `approvals_reviewer` | Who answers | Shown by |
 |---|---|---|---|
 | `untrusted` | `user` | The person | `allowed`, `denied` |
-| `untrusted` | `auto_review` | **The person all the same** | `asks-anyway` |
-| `on-request` | `auto_review` | The automatic reviewer. The person is never asked, also when it refuses | `reviewed`, `refused` |
+| `untrusted` | `auto_review` | **The person all the same** | `asks-anyway`, `subagent-asks-anyway` |
+| `on-request` | `auto_review` | The automatic reviewer. The person is never asked, also when it refuses | `reviewed`, `refused`, `subagent-reviewed` |
 | `on-request` | `user` | The person: tried twice by hand, and in no recording. With `codex exec` nobody is there, and the prompt is refused at once | `exec` |
 | `never` | `user` | Nobody is asked | `subagents` |
 
 **These two fields are no proof.** In these chats nobody switched the reviewer. Another session of OpsFloor tried that on 2026-12-30, and after a switch
-`approvals_reviewer` was wrong in both directions ([what was found](../../docs/existing-tools.md)). The better sign is the reviewer's own thread: in `reviewed` and `refused` a turn of
-it begins within 0.04 s of the call, and in the chats where the person is asked there is no such thread, also not in `asks-anyway`.
+`approvals_reviewer` was wrong in both directions ([what was found](../../docs/existing-tools.md)). The better sign is the reviewer's own thread: in `reviewed`, `refused` and `subagent-reviewed` a
+turn of it begins within 0.04 s of the call, and in the chats where the person is asked there is no such thread, also not in `asks-anyway`.
 
 **While a prompt waits, nothing is written** but one `token_count` right after the call. So the file looks the same while a command that needs no permission runs.
 
@@ -254,13 +254,35 @@ measured where between 3 and 70 s it lies.
 
 **What the reviewer does:**
 
-- **It is a thread of its own,** with `thread_source: guardian_review`, and the chat is its parent. Its file and its turn begin within 0.04 s of the call.
-- **It keeps that thread** for later reviews of the same chat, with a new turn for each. Its lock is there since the chat's start, before it has a file.
+- **It is a thread of its own,** with `thread_source: guardian_review`, and its parent is the thread that waits: the chat, or the subagent in `subagent-reviewed`. Its file and its turn begin within 0.04 s of the call.
+- **It keeps that thread** for later reviews of the same chat, with a new turn for each. Its lock is there since the start of the thread that it reviews, before it has a file, and also when it never gets one.
 - **The chat's file says when it has decided:** `raw_response_completed` with a field `guardian`. It does not say what was decided.
 - **When it allows,** the end of the command and the output follow. **When it refuses, only the output does:** there is no `CommandExecution` at all.
 - **It never hands the decision to the person as a prompt.** After a refusal the agent asks in plain words, and the turn ends as any other. We found no way to
   bring about a review that ends in a prompt.
 - **It can refuse again after the person's yes,** as in `refused`. In one more run, which is not kept, it then allowed the same command.
+
+### Is a question to the person open?
+
+With the newer models, a question does not hold up the turn. The turn ends, the thread is idle, and the question is still open.
+
+- **It can be told without its text:** a call with the name `request_user_input_async`, and right behind it an `AgentMessage` with `delivery: async`, the list
+  `questions`, and the `call_id` of that call as its `id`.
+- **The output of the call is no answer.** It comes within 0.1 s, and says only that the question was shown.
+- **No line that ends a question names it,** and one end leaves no line at all:
+
+| What the person does | What is on file | Shown by |
+|---|---|---|
+| **Answers** | An item `UserMessage`, with a new turn around it | `question` |
+| **Writes about something else** | Exactly the same | `question-ignored` |
+| **Answers while the turn still runs** | An item `UserMessage` in the same turn. **No `task_started`** | `question-steered` |
+| **Stops the turn that asked** | `turn_aborted`, with the `turn_id` of that turn | `question-stopped` |
+| **Closes the program** | **Nothing.** The lock is free. When the chat is opened again, there is still no line | `question-closed` |
+
+The messages were sent through Codex's server, which has no request for an answer to such a question. How the app and the terminal send one is not tried. A
+subagent's work is started by an `agent_message`, and not by a `UserMessage` (`subagents`).
+
+An older model asks with a call that waits inside the turn. Its end is `retained_context/verified_answer`, which does name the call (`question-waits`).
 
 ### The recordings of Codex, line by line
 
@@ -281,6 +303,10 @@ On closing, the lock's file goes, and then the program.
 | `reviewed` | 4 the reviewer's lock. 20 the call. 21, 22 the reviewer's thread and turn. 36 it has decided. 37 its turn ends. 38 the command's end. 45 the chat's turn ends | It never needed me. The second thread is no work of its own |
 | `refused` | 22 the call. 24, 25 the reviewer's thread and turn. 36 decided. **42 the output, and no end of a command.** 48 the turn ends. 50 the person says yes. 58 the second call. 61 the same reviewer's second turn. 68 refused again. 73 the output. 80 the turn ends | After 48 it has asked me something in plain words, and no field says so. No command ran |
 | `question` | 21 the call `request_user_input_async`. **22 an answer with `delivery: async` and `questions`.** 24 the output, at once. 30 the turn ends. 32 the person answers with a prompt. 44 the turn ends | From 22 to 32 a question is open, though the thread is idle. After 44 all is done |
+| `question-ignored` | 19 the call `request_user_input_async`. 20 the question. 22 the output. 28 the turn ends. 30 the person writes about something else. 37 that message. 43 the turn ends | From 20 to 30 a question is open. After that it was passed over, and nothing says so |
+| `question-closed` | 23 the call. 24 the question. 26 the output. 32 the turn ends. 34 closed. 37, 38 a new program resumes the chat. 39 the lock. **No line of the thread's file after 32** | From 24 a question is open, to the end. It was never answered |
+| `question-stopped` | 23 the call. 24 the question. 28 the agent starts a command. 30 interrupted. 35 `turn_aborted`. 38 the command's end, when the program closes | I stopped it, and its question with it |
+| `question-steered` | 19 the call. 20 the question. 24 the agent starts a command. 26 the person answers. 27 the output of the command so far. **30 the message, in the same turn.** 33 the command's end. 41 the turn ends | From 20 to 26 a question is open while it works. After 41 it is done |
 | `question-waits` | 12 an older model, `gpt-5.6-luna`, in the mode `plan`. 26 the call, an `exec` like any other. 27, 28 the server says that it waits for an answer. 30 answered. 32 `retained_context/verified_answer`. 39 the turn ends | From 26 to 30 it needs me. On file it looks like a command that runs |
 | `interrupted` | 19 the call. 21 interrupted. 22 the output. 26 `turn_aborted`. 27 the next prompt. 40 its turn ends. **43 the end of the first command, when the program closes** | After 26 it is idle. Its command ran on until 42 |
 | `killed` | 5 the turn. 19 the call that starts a subagent. 21, 22 its lock and file. 44 its command's call. 46 killed. 48, 49 both locks are free, and **their files stay.** 50, 51 a new program resumes the chat. 52 the lock is taken. 53 the subagent's lock goes. 56 a new turn. 69 it ends | After 46 nothing runs, and the turn 5 never ended. After 69 it is done, and the subagent is dead |
@@ -288,6 +314,8 @@ On closing, the lock's file goes, and then the program.
 | `renamed` | 22 named. 26 the name in `session_index.jsonl`. 27 new model, effort and speed. 28 the new settings, at once. 35 `turn_context`, with the next turn. 40 named again. 46 the second name | It has the second name, `gpt-6.1-terra`, medium and standard speed |
 | `subagents` | 19 the call. 21, 22 a subagent, as a copy of the chat until 36. 42 its own first turn. 56, 57 one under it, as a copy until 81. 91 its own first turn. 97, 101 both run a command. 103, 108 these end. 120 the inner one's turn ends, 128 the outer one's, 140 the chat's. 141 a second prompt. 150, 151 **the outer one works again, in the same thread.** 165, 178 both turns end. 180 the inner one's lock is free | Three threads, one below the other, and all are done |
 | `subagent-asks` | 20, 21 a subagent, as a copy until 35. 41 its own first turn. 57 its call. **59, 60 the server says that the subagent waits,** and not the chat. 61 allowed. 63 the command's end. 71 the subagent's turn ends, 82 the chat's | From 57 to 61 the subagent needs me |
+| `subagent-asks-anyway` | 13, 14 the reviewer is set, with `untrusted`. 21, 26 a subagent, with no copy. 46 its call. 48, 49 the server says that the subagent waits. 50 allowed. 52 the command's end. 66 the subagent's turn ends, 71 the chat's | From 46 to 50 the subagent needs me, though a reviewer is set |
+| `subagent-reviewed` | 4 the lock of the chat's reviewer, which never gets a file. 22 a command of the chat that needs no permission. 30, 31 a subagent, as a copy until 51. 58 the lock of its own reviewer. 74 its call. **75, 76 the reviewer's thread and turn, with the subagent as parent.** 90 decided. 96 the command's end. 104 the subagent's turn ends, 115 the chat's | It never needed me. Of the four threads, two are agents of mine |
 | `exec` | 1 `codex exec` starts. 4 its `source` is `exec`. 18 the call. 20 the command has `failed` within 0.04 s, with no exit code. 27 the turn ends. 28 the lock goes | It could not ask me, did not run the command, and is done |
 | `compressed` | 24 the turn ends. 29 the file is made 30 days old. 30 another program starts. **31 the thread's `.jsonl` is replaced by a `.jsonl.zst`.** 34, 35 a third one resumes the chat. 37 the `.jsonl` is back | It is an old chat that is done, all the way |
 
@@ -296,7 +324,8 @@ On closing, the lock's file goes, and then the program.
 - **The first `session_meta` is the thread's own, and a second one is not.** A copied history starts with the parent's `session_meta`, has its open turn, and closes
   it with a `turn_aborted` that nobody asked for. `subagent_history_start_ordinal` in the first line is the `ordinal` of the first line that is not copied.
   Without that field, as in `killed`, nothing is copied.
-- **A thread that is idle can have an open question.** With the newer models (`gpt-6-luna`, `gpt-6.2-sol` and `gpt-6.3-astra` were tried by hand) a question ends the turn.
+- **A thread that is idle can have an open question,** as said above. `gpt-6.2-sol` and `gpt-6.3-astra` did the same by hand.
+- **`updated_at` in `session_index.jsonl` has up to nine digits behind the second,** and leaves out zeros at the end. One of five had eight.
 - **A turn without an end is only alive while its lock is held.** After a kill, the lock's file stays, and only the lock itself is gone.
 - **A lock that is held says that the thread is open, not that it works.** An idle thread has it too.
 - **`/proc/locks` can leave out a lock that is held.** That happened in 47 of 1.3 million looks, while `/proc/<pid>/fdinfo` had it each time. So a reader
@@ -341,9 +370,9 @@ cargo run --bin clean -- codex <raw folder> allowed
 ```
 
 The recorder needs a Codex that is signed in, and never opens `auth.json`. It reads the threads of its own program alone, and Codex keeps those as any other chat.
-Whether a model does as it is asked is up to the model: the recorder stops with a message when a prompt, a command or a refusal does not come. It cannot see
+Whether a model does as it is asked is up to the model: the recorder stops with a message when a prompt, a question, a command or a refusal does not come. It cannot see
 everything, so whoever records again MUST compare the lines with the table above.
 
-**Not tried:** Windows and macOS, the Codex app and a terminal, a person who types while a turn runs, memory that is made smaller, a copy of a chat (`fork`),
-`apply_patch`, a search in the web and tools of an MCP server. Lines of a kind that only those write are not in the closed list. A real reader MUST pass over a kind
-that it does not know, and MUST NOT stop at it.
+**Not tried:** Windows and macOS, the Codex app and a terminal, a person who types while a turn runs without an open question, memory that is made smaller, a copy
+of a chat (`fork`), an archived chat, `apply_patch`, a search in the web, tools of an MCP server, two open questions at once, and a question of a subagent. Lines of a
+kind that only those write are not in the closed list. A real reader MUST pass over a kind that it does not know, and MUST NOT stop at it.

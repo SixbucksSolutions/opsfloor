@@ -22,7 +22,7 @@ pub enum Rule {
     Folder,
     /// A file in the folder of Codex, with a made-up ID.
     File,
-    /// A moment, such as `2026-12-30T10:00:00.000Z`. Codex writes three digits behind the second in some places, and nine in others.
+    /// A moment, such as `2026-12-30T10:00:00.000Z`. Codex writes three digits behind the second in some places, and up to nine in others.
     Time,
     /// A version, such as `0.180.0`.
     Version,
@@ -72,6 +72,7 @@ pub const EVENTS: &[(&str, Fields)] = &[
                 "rename",
                 "resume",
                 "settings",
+                "steer",
             ]),
         )],
     ),

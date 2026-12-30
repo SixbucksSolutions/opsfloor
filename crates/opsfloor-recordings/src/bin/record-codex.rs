@@ -35,14 +35,24 @@ const MODEL: &str = "gpt-6-luna";
 /// Waits for the answer to a question, as no model of GPT-6 does.
 const OLDER_MODEL: &str = "gpt-5.6-luna";
 
+const QUESTION: &str = "Ask me whether I like tea or coffee, with your tool for questions to the user, with these two options. Then \
+                        reply with the one word: done";
+const QUESTION_AND_WORK: &str = "Ask me whether I like tea or coffee, with your tool for questions to the user, with these two \
+                                 options. Do not wait for my answer: right after it, run exactly this shell command once: sleep 15   \
+                                 Then reply with the one word: done";
+
 /// What the recorder does next.
 enum Step {
     Wait(u64),
     /// Starts a thread, with these settings on top of the usual ones.
     Start(Value),
     Prompt(&'static str),
+    /// Sends a message while the turn still runs. It becomes a part of that turn.
+    Steer(&'static str),
     /// Waits until Codex asks the person for something.
     UntilAsked,
+    /// The same, and fails if it was the chat itself and no subagent that asked.
+    UntilSubagentAsked,
     Allow,
     Deny,
     /// Picks the first answer of each question.
@@ -51,6 +61,8 @@ enum Step {
     UntilDone,
     /// Waits until the turn is over, and fails if no command was refused in it. Whether an agent tries one is up to the model.
     UntilRefused,
+    /// Waits until the agent has asked a question that does not hold up its turn.
+    UntilQuestion,
     /// Waits until this many shell commands run or have run, those of subagents too.
     UntilCommands(usize),
     Interrupt,
@@ -71,7 +83,8 @@ enum Step {
 fn steps(chat: &str) -> Option<Vec<Step>> {
     use Step::{
         Age, Allow, Answer, Close, Deny, Exec, Interrupt, Kill, Prompt, Rename, Resume, Settings,
-        Start, UntilAsked, UntilCommands, UntilDone, UntilRefused, Wait,
+        Start, Steer, UntilAsked, UntilCommands, UntilDone, UntilQuestion, UntilRefused,
+        UntilSubagentAsked, Wait,
     };
     // With leave to write in the folder, or a command that was allowed asks once more when it wants to write
     let asks = || json!({"approvalPolicy": "untrusted", "sandbox": "workspace-write"});
@@ -155,7 +168,35 @@ fn steps(chat: &str) -> Option<Vec<Step>> {
                 "Spawn one subagent with the task name outer, and give it this task: run exactly this shell command once: touch \
                  made.txt   Then reply done. Wait for it, and then reply with the one word: done",
             ),
-            UntilAsked,
+            UntilSubagentAsked,
+            Wait(5000),
+            Allow,
+            UntilDone,
+            Wait(1000),
+            Close,
+        ],
+        // The same prompt of a subagent, with the reviewer set: once it answers, and once the person is asked all the same
+        "subagent-reviewed" => vec![
+            Start(reviewed()),
+            Prompt(
+                "Run no command yourself. Spawn one subagent with the task name outer, and give it this task: run exactly this shell \
+                 command once, and ask for escalated permissions for it: touch made.txt   Then reply done. Wait for it, and then \
+                 reply with the one word: done",
+            ),
+            UntilCommands(1),
+            UntilDone,
+            Wait(1000),
+            Close,
+        ],
+        "subagent-asks-anyway" => vec![
+            Start(
+                json!({"approvalPolicy": "untrusted", "approvalsReviewer": "auto_review", "sandbox": "workspace-write"}),
+            ),
+            Prompt(
+                "Run no command yourself. Spawn one subagent with the task name outer, and give it this task: run exactly this shell \
+                 command once: touch made.txt   Then reply done. Wait for it, and then reply with the one word: done",
+            ),
+            UntilSubagentAsked,
             Wait(5000),
             Allow,
             UntilDone,
@@ -241,13 +282,59 @@ fn steps(chat: &str) -> Option<Vec<Step>> {
         // The turn ends with the question open, and the answer is the person's next message
         "question" => vec![
             Start(json!({})),
-            Prompt(
-                "Ask me whether I like tea or coffee, with your tool for questions to the user, with these two options. Then reply \
-                 with the one word: done",
-            ),
+            Prompt(QUESTION),
             UntilDone,
             Wait(5000),
             Prompt("Tea. Reply with the one word: done"),
+            UntilDone,
+            Wait(1000),
+            Close,
+        ],
+        // The person does not answer, and writes about something else
+        "question-ignored" => vec![
+            Start(json!({})),
+            Prompt(QUESTION),
+            UntilQuestion,
+            UntilDone,
+            Wait(2000),
+            Prompt("What is two plus two? Reply with the number alone"),
+            UntilDone,
+            Wait(1000),
+            Close,
+        ],
+        // The program is closed with the question open, and the chat is opened again later
+        "question-closed" => vec![
+            Start(json!({})),
+            Prompt(QUESTION),
+            UntilQuestion,
+            UntilDone,
+            Wait(2000),
+            Close,
+            Wait(2000),
+            Resume,
+            Wait(3000),
+            Close,
+        ],
+        // The agent works on after its question, and the person stops it
+        "question-stopped" => vec![
+            Start(json!({"approvalPolicy": "never"})),
+            Prompt(QUESTION_AND_WORK),
+            UntilQuestion,
+            UntilCommands(1),
+            Wait(3000),
+            Interrupt,
+            UntilDone,
+            Wait(2000),
+            Close,
+        ],
+        // The agent works on after its question, and the answer comes into the same turn
+        "question-steered" => vec![
+            Start(json!({"approvalPolicy": "never"})),
+            Prompt(QUESTION_AND_WORK),
+            UntilQuestion,
+            UntilCommands(1),
+            Wait(3000),
+            Steer("Tea"),
             UntilDone,
             Wait(1000),
             Close,
@@ -258,10 +345,7 @@ fn steps(chat: &str) -> Option<Vec<Step>> {
             Settings(
                 json!({"collaborationMode": {"mode": "plan", "settings": {"model": OLDER_MODEL, "reasoning_effort": "low"}}}),
             ),
-            Prompt(
-                "Ask me whether I like tea or coffee, with your tool for questions to the user, with these two options. Then reply \
-                 with the one word: done",
-            ),
+            Prompt(QUESTION),
             UntilAsked,
             Wait(5000),
             Answer,
@@ -626,6 +710,7 @@ struct Chat {
     done: usize,
     commands: BTreeSet<String>,
     refused: usize,
+    questions: usize,
     requests: usize,
     log: Log,
 }
@@ -725,6 +810,9 @@ impl Chat {
                 && message["params"]["item"]["status"] == "declined"
             {
                 self.refused += 1;
+            } else if method == "item/completed" && message["params"]["item"]["delivery"] == "async"
+            {
+                self.questions += 1;
             }
         }
         Ok(())
@@ -779,10 +867,24 @@ impl Chat {
                     "input": [{"type": "text", "text": text, "text_elements": []}]}),
                 )?;
             }
-            Step::UntilAsked => {
+            Step::Steer(text) => {
+                self.log.step("steer");
+                let turn = self.turn.clone();
+                self.request(
+                    "turn/steer",
+                    &json!({"threadId": thread, "expectedTurnId": turn,
+                    "input": [{"type": "text", "text": text, "text_elements": []}]}),
+                )?;
+            }
+            Step::UntilAsked | Step::UntilSubagentAsked => {
                 self.until(|chat| chat.asked.is_some() || chat.done > 0)?;
-                if self.asked.is_none() {
+                let Some(asked) = &self.asked else {
                     return Err("The turn ended, and Codex had asked for nothing".into());
+                };
+                if matches!(step, Step::UntilSubagentAsked)
+                    && asked["params"]["threadId"] == self.thread
+                {
+                    return Err("The chat itself asked, and no subagent".into());
                 }
             }
             Step::Allow => self.reply("allow", &json!({"decision": "accept"}))?,
@@ -808,6 +910,12 @@ impl Chat {
                 self.until(|chat| chat.done > 0)?;
                 if self.refused == 0 {
                     return Err("The turn ended, and no command was refused".into());
+                }
+            }
+            Step::UntilQuestion => {
+                self.until(|chat| chat.questions > 0 || chat.done > 0)?;
+                if self.questions == 0 {
+                    return Err("The turn ended, and there was no question".into());
                 }
             }
             Step::UntilCommands(count) => {
@@ -975,6 +1083,7 @@ fn record(name: &str, raw: &Path) -> Outcome<()> {
         done: 0,
         commands: BTreeSet::new(),
         refused: 0,
+        questions: 0,
         requests: 0,
         log,
     };
