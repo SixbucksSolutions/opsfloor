@@ -149,6 +149,7 @@ The floor needs two things of `opsfloor-codex-live` and `opsfloor-codex-hook`, w
 | **The same, and Codex's reviewer answers** (`Approver::Reviewer`) | `working` while the reviewer still decides, and `waiting` when its turn is over and the prompt is still open: it can pass a prompt on to Terry. `#0084` tries what is on file then, and that beats this row |
 | **Nobody answers** (`Approver::Nobody`), as under `codex exec` | Never `waiting` for `permission` |
 
+- **When nobody knows who answers** (`approver` is `None`), it counts as a person's. A light that is on for nothing is better than a calm one while Terry is needed.
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
 - **`waiting` can last until an allowed command has ended,** since nothing on file says earlier that it was allowed.
 
