@@ -15,7 +15,7 @@ Each run leaves one empty file in `~/.opsfloor/codex-hook`, and its name says ev
 1798643165414.asks.<chat>.<subagent, or ->.<turn, or ->.<process>.note
 ```
 
-- **The first part is the moment,** in milliseconds since 1970, when Codex started the hook.
+- **The first part is the moment when our program began,** in milliseconds since 1970. Codex started the hook a little earlier, since a shell comes first.
 - **The second is the kind:** `asks` for `PermissionRequest`, `turn` for `UserPromptSubmit`, `subagent` for `SubagentStart`.
 - **No text can get into it.** Everything but the moment, the kind and the process has to be a UUID, or it is left out. A test compares the whole name, and gives the program an input with a mark in every text.
 - **An empty file is there at once or not at all,** so nobody reads half a note, and a watch on the folder tells of each note once.
@@ -23,15 +23,25 @@ Each run leaves one empty file in `~/.opsfloor/codex-hook`, and its name says ev
 ## What Codex can count on
 
 - **The program always ends with success and prints nothing,** so Codex goes on as if it were not there.
-- **It gives itself half a second at the most,** also when Codex never closes the pipe or the disk hangs. Tests hold it to that for the pipe.
+- **It gives itself half a second at the most,** also when Codex never closes the pipe. A test holds it below five seconds there, which is when Codex would stop it by our entry in `hooks.json`. The limit covers the
+  disk too, and no test shows that.
 - **When it is missing, Codex notes a failed hook and asks as always,** tried.
 
-How long it takes, from its start until Codex would go on. Codex itself measured 1 to 15 ms in real chats on Linux.
+How long it takes, from its start until Codex would go on. Measured on 2026-12-30 with 20 runs in each way: the middle one, and the longest in brackets. Linux is the development host with 32 cores, and Windows the
+test host, a Windows Server with 16.
 
-| How it is started, 20 runs each | Linux |
-|---|---|
-| **Directly** | 0.6 ms |
-| **Through a shell, as Codex does** | 1.0 ms |
+| How it is started | Linux | Windows |
+|---|---|---|
+| **Directly** | 0.6 ms (0.7) | 6.5 ms (49) |
+| **In `sh`** | 1.0 ms (1.0) | |
+| **In PowerShell 7.7.1** | | 218 ms (319) |
+| **In Windows PowerShell 5.1** | | 144 ms (165) |
+| **In `cmd`** | | 16 ms (27) |
+| **Directly, at the start of a turn, beside 1000 notes** | 1.1 ms (1.2) | 9.0 ms (15) |
+
+**On Windows, nearly all of it is PowerShell's own start.** Codex runs each hook in it, and nothing in our program can change that. It takes the PowerShell that the Codex app names, then PowerShell 7,
+and Windows PowerShell 5.1 only when it finds neither (read in its source, 0.180.0). The app's own was not measured. Codex itself measured 1 to 15 ms in real chats on Linux. No real chat has run
+this program on Windows yet.
 
 ```text
 cargo run --release -p opsfloor-codex-hook --example as-codex -- <path of the built program>
@@ -41,8 +51,10 @@ cargo run --release -p opsfloor-codex-hook --example as-codex -- <path of the bu
 
 `Notes::of_this_user()` knows the folder, `folder()` is what to watch, and `read()` gives every note, the oldest first. A folder that is not there means that the hook has never run for this user.
 
-**A reader MUST NOT delete a note.** The program does that itself when a turn starts: it takes away the notes of that thread's earlier turns, and all that are older than 30 days. So there is about one
-note for each thread of the last 30 days. A note that is gone is over.
+**A reader MUST NOT delete a note.** The program does that itself when a turn starts: it takes away the notes of that thread's earlier turns, and all that are older than 30 days. What stays, for up to 30
+days, is every prompt of a chat's latest turn, and every prompt of a subagent, since its later turns run no hook that would clear them.
+
+**A reader MUST NOT take an `asks` note for an open prompt just because it is there.** Most of them were answered long ago, and [when a wait is over](#when-a-wait-is-over) says how to know. A note that is gone is over.
 
 ### Who answers
 
@@ -63,6 +75,12 @@ So this rule holds, and it was right in each of those cases:
 
 - **The reviewer's thread** has `{"subagent": {"other": "guardian"}}` as its `source`, and in `parent_thread_id` the thread that asked. For a subagent's prompt that is the subagent, and not the chat.
 - **"Open at that moment" is needed for two prompts at once.** While the reviewer works on one, Codex has the next one reviewed by a copy that leaves no file.
+- **The order is Codex's own, and no luck of the timing** (read): it waits until every hook for `PermissionRequest` has ended, and only then calls the reviewer or the person. So the reviewer's turn never starts
+  before the note's moment. An entry with `"async": true` would lose that, so ours MUST NOT have it.
+- **A slow hook of somebody else can use up the second.** Codex waits for that one too, and until then the prompt looks like a call.
+- **No note is matched to one turn of the reviewer.** The hook gets no ID of the command, and the rule needs none.
+- **One exception is known, and the rule gets it wrong** (read, not tried): the reviewer can begin its turn and then hand the prompt to the person, when its input is too large (`InputBudgetExceeded` in
+  `ext/guardian-reviewer/src/completion.rs`). By the rule that is no call, so the light stays calm while the chat waits. The likely sign is a turn of the reviewer that ended without a verdict, while the call is still open.
 - **The end of the reviewer's turn does not end the note.** A command that it allowed ran for 9 seconds after that, and nobody was needed.
 
 ### When a wait is over

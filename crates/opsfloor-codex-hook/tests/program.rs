@@ -31,8 +31,14 @@ fn a_prompt(command: &str) -> String {
     )
 }
 
+const PROGRAM: &str = env!("CARGO_BIN_EXE_opsfloor-codex-hook");
+
 fn start(home: &Path) -> Child {
-    Command::new(env!("CARGO_BIN_EXE_opsfloor-codex-hook"))
+    start_by(Command::new(PROGRAM), home)
+}
+
+fn start_by(mut command: Command, home: &Path) -> Child {
+    command
         .env("HOME", home)
         .env("USERPROFILE", home)
         .stdin(Stdio::piped())
@@ -42,9 +48,12 @@ fn start(home: &Path) -> Child {
         .unwrap()
 }
 
-/// Gives it the input and closes the pipe. A program that has ended does not read, and that is no mistake.
 fn run(home: &Path, input: &str) -> (u32, Output) {
-    let mut program = start(home);
+    give(start(home), input)
+}
+
+/// Gives it the input and closes the pipe. A program that has ended does not read, and that is no mistake.
+fn give(mut program: Child, input: &str) -> (u32, Output) {
     let process = program.id();
     drop(program.stdin.take().unwrap().write_all(input.as_bytes()));
     (process, program.wait_with_output().unwrap())
@@ -87,6 +96,29 @@ fn a_note_holds_ids_and_a_moment_and_no_text() {
             (name, Some(Vec::new())),
         ]
     );
+}
+
+/// Codex starts a hook in PowerShell on Windows, and in this user's shell elsewhere (read in its source at 0.180.0). The input has to
+/// get through that shell.
+#[test]
+fn it_hears_codex_through_a_shell() {
+    let home = tempfile::tempdir().unwrap();
+    let mut shell;
+    if cfg!(windows) {
+        shell = Command::new("powershell.exe");
+        // The lines that Codex itself puts behind a hook. The path is quoted here alone, since a checkout may be anywhere.
+        shell.args(["-NoProfile", "-Command"]).arg(format!(
+            "& '{PROGRAM}'\nif ($?) {{ exit 0 }}\nif ($LASTEXITCODE) {{ exit $LASTEXITCODE }}\nexit 1"
+        ));
+    } else {
+        shell = Command::new("sh");
+        shell.args(["-c", &format!("'{PROGRAM}'")]);
+    }
+    let (_, output) = give(start_by(shell, home.path()), &a_prompt("SECRET-0"));
+    assert_silent_success(&output);
+    let made = notes(home.path()).read().unwrap();
+    assert_eq!(made.len(), 1);
+    assert_eq!(made[0].thread().to_string(), SUBAGENT);
 }
 
 /// Every folder and file below a folder, with what is in the files.
@@ -162,8 +194,8 @@ fn it_ends_by_itself_when_the_input_never_ends() {
         input.write_all(begun.as_bytes()).unwrap();
         let since = Instant::now();
         let output = program.wait_with_output().unwrap();
-        // The program gives itself half a second. A busy computer adds to that.
-        assert!(since.elapsed() < Duration::from_secs(20));
+        // The program gives itself half a second, and a busy computer adds to that. After five Codex would stop it, by our entry.
+        assert!(since.elapsed() < Duration::from_secs(5));
         assert_silent_success(&output);
         drop(input);
     }

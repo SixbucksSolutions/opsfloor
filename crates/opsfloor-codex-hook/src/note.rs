@@ -1,6 +1,10 @@
 //! One note, and the name of its file.
 
-use std::{fmt, io, str::FromStr as _};
+use std::{
+    fmt,
+    io::{self, BufRead as _, BufReader},
+    str::FromStr as _,
+};
 
 use jiff::Timestamp;
 use serde::Deserialize;
@@ -11,6 +15,9 @@ const END: &str = "note";
 
 /// Stands for an ID that Codex did not give.
 const NONE: &str = "-";
+
+/// The byte order mark of UTF-8, which some programs on Windows put in front of a text. JSON has no place for it.
+const MARK: &[u8] = b"\xEF\xBB\xBF";
 
 /// What Codex was about to do.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -49,7 +56,7 @@ impl Kind {
 /// What one run of the hook tells.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Note {
-    /// When Codex started the hook, to the millisecond. Codex asks only after the hook has ended.
+    /// When our program began, to the millisecond. Codex calls its reviewer or the person only after the hook has ended.
     pub at: Timestamp,
     /// What Codex was about to do.
     pub kind: Kind,
@@ -87,6 +94,10 @@ impl Note {
     /// It stops at the end of the JSON value, so it does not matter whether Codex closes the pipe.
     #[must_use]
     pub fn hear(input: impl io::Read, at: Timestamp, process: u32) -> Option<Self> {
+        let mut input = BufReader::new(input);
+        if input.fill_buf().ok()?.starts_with(MARK) {
+            input.consume(MARK.len());
+        }
         let mut json = serde_json::Deserializer::from_reader(input);
         let input = Input::deserialize(&mut json).ok()?;
         let id = |text: Option<String>| Uuid::try_parse(&text?).ok();
@@ -183,6 +194,14 @@ mod tests {
             assert_eq!(note.thread().to_string(), CHAT);
             assert_eq!(Note::from_name(&note.to_string()), Some(note));
         }
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_passed_over() {
+        let input = format!(r#"{{"session_id":"{CHAT}","hook_event_name":"PermissionRequest"}}"#);
+        let note = hear(&input);
+        assert!(note.is_some());
+        assert_eq!(hear(&format!("\u{feff}{input}")), note);
     }
 
     #[test]
