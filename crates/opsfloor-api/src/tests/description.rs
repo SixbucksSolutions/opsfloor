@@ -16,7 +16,7 @@ use opsfloor_core::{
     source::{AgentKind, Facts, Parent, Report, Source, SourceInfo, SourceSite, State},
 };
 use serde_json::{Value, from_slice, from_str, json};
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
 use super::{
     calls, cards,
@@ -331,9 +331,12 @@ async fn the_answers_are_as_described_and_nothing_described_is_missing() {
     on_other.tell(snapshot(Vec::new()));
     on_boards.tell(cards(every_card()));
     let mut kinds = BTreeSet::new();
+    // For all of them together, since a heartbeat comes every 10 seconds, however many kinds are missing.
+    let until = Instant::now() + Duration::from_secs(20);
     while kinds.len() < 6 {
-        let text = timeout(Duration::from_secs(20), page.next_text()).await;
-        let event: Value = from_str(&text.unwrap().unwrap()).unwrap();
+        let text = timeout_at(until, page.next_text()).await;
+        let text = text.unwrap_or_else(|_late| panic!("Only these came: {kinds:?}"));
+        let event: Value = from_str(&text.unwrap()).unwrap();
         description.check(&events, &event);
         let kind = event["type"].as_str().unwrap();
         kinds.insert(kind.to_owned());

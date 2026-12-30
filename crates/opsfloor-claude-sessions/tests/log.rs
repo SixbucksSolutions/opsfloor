@@ -1,5 +1,5 @@
 //! What the log says when running sessions may be missing. It is in a program of its own, since a log is one for all tests of a
-//! program.
+//! program. A test here MAY have one for its own thread, on which the source then runs too.
 
 use std::{fs, process, time::Duration};
 
@@ -47,6 +47,49 @@ async fn a_start_that_does_not_fit_is_said_once_and_without_private_text() {
         1,
         "{said}"
     );
+    let folder = home.path().to_str().unwrap();
+    for private in ["ecret", folder] {
+        assert!(!said.contains(private), "{said}");
+    }
+}
+
+#[tokio::test]
+async fn the_file_that_nobody_can_name_is_said_once_so_that_somebody_can_find_it() {
+    let home = tempfile::tempdir().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let log = elsewhere.path().join("log");
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(fs::File::create(&log).unwrap())
+        .finish();
+    let _logs = tracing::subscriber::set_default(subscriber);
+    let sessions = home.path().join("sessions");
+    fs::create_dir_all(&sessions).unwrap();
+    let name = format!("{}.json", process::id());
+    let half = r#"{"sessionId": "secret-id", "cwd": "/secret-fol"#;
+    fs::write(sessions.join(&name), half).unwrap();
+
+    let source = ClaudeSessions::new(laptop(), home.path())
+        .with_list("opsfloor-no-such-command", Vec::new());
+    let (sender, incoming) = reports();
+    let reporter = Reporter::new(source.info().id, sender);
+    let running = tokio::spawn(Box::new(source).run(reporter));
+    let said = || fs::read_to_string(&log).unwrap();
+    timeout(Duration::from_secs(30), async {
+        while !said().contains("cannot be read") {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    // It is written anew, and nobody can read it then either.
+    fs::write(sessions.join(&name), half).unwrap();
+    sleep(SETTLES_WITHIN * 3).await;
+    assert!(incoming.is_empty());
+    running.abort();
+
+    let said = said();
+    assert_eq!(said.matches(&name).count(), 1, "{said}");
     let folder = home.path().to_str().unwrap();
     for private in ["ecret", folder] {
         assert!(!said.contains(private), "{said}");

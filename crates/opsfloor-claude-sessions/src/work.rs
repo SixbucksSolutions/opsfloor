@@ -17,7 +17,7 @@ use tracing::{info, warn};
 use crate::{
     CLOSES_WITHIN,
     error::CannotWatch,
-    folder::{Notice, Watch},
+    folder::{Notice, Watch, file_name},
     list::{ListCommand, Listed},
     sessions::Sessions,
 };
@@ -58,26 +58,29 @@ async fn go(
     let mut told = BTreeMap::new();
     // Until its first report, and after it could not see. What it says next is everything.
     let mut is_silent = true;
-    let mut is_warned = false;
+    // The files that the log has named already.
+    let mut warned = BTreeSet::new();
     let mut is_time = false;
 
     let mut answers = JoinSet::new();
     ask(&mut sessions, list.as_ref(), &mut answers);
     loop {
         // A list that lacks a session would look calm. So then nothing is said, and no heartbeat sent.
-        if sessions.has_unnamed() {
+        let unnamed = sessions.unnamed();
+        if !unnamed.is_empty() {
             is_silent = true;
-            if !is_warned {
-                is_warned = true;
+            for &pid in unnamed.difference(&warned) {
                 warn!(
-                    "A status file of a running process cannot be read, and nobody can name its session. So nothing is reported \
+                    file = file_name(pid),
+                    "The status file of a running process cannot be read, and nobody can name its session. So nothing is reported \
                      until it can"
                 );
             }
+            warned.extend(unnamed);
         }
         if !is_silent || !sessions.may_have_unnamed() {
-            if is_warned {
-                is_warned = false;
+            if !warned.is_empty() {
+                warned.clear();
                 info!("Every session of a running process can be named again");
             }
             let facts = sessions.facts();

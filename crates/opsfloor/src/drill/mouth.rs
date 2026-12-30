@@ -127,9 +127,12 @@ impl Speaker {
         if !self.owes {
             return None;
         }
-        // It may have said already that something is over. Without that, the page would show it for a moment more.
-        while let Ok(report) = self.said.try_recv() {
-            self.keep(&report.report);
+        // It may have said already that something is over. Without that, the page would show it for a moment more. Only what lies there now is
+        // read, since a source with a thread of its own can write as fast as this reads.
+        for _ in 0..self.said.len() {
+            if let Ok(report) = self.said.try_recv() {
+                self.keep(&report.report);
+            }
         }
         // A source that hangs MUST NOT look alive because a silence ended. So one that is late speaks for itself first.
         let heard = self.heard?;

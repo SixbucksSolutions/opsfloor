@@ -1,6 +1,10 @@
-//! The whole program, started as a person starts it: with the page, the guard, the API and both sources.
+//! The whole program, started as a person starts it: with the page, the guard, the API and every source.
 //!
 //! It gets folders of its own, so it sees no chat of this computer and touches no file of the person's `OpsFloor`.
+//!
+//! **No test here may reach the person's localswim,** whose cards are real. So the program gets an environment that is empty but for what
+//! [`Place::other_window`] names. Neither the address nor the token is in it, and the program has no other way to either. Every test MUST start the
+//! program with that, and `the_cards` shows that it holds.
 
 #![expect(
     clippy::unwrap_used,
@@ -8,8 +12,15 @@
     reason = "A test stops at a surprise. Clippy knows that of the tests, and not of what they share"
 )]
 
+#[expect(dead_code, reason = "The tests of the source need more of it")]
+#[path = "../../opsfloor-localswim/src/tests/made_up.rs"]
+mod made_up;
+#[path = "../../opsfloor-localswim/examples/made-up-localswim/named.rs"]
+mod named;
+
 use std::{
     cell::Cell,
+    ffi::OsString,
     fs,
     io::{self, BufRead as _, BufReader, Read as _},
     net::{Ipv4Addr, TcpListener},
@@ -19,6 +30,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use opsfloor_localswim::Credential;
 use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -28,6 +40,8 @@ struct Place {
     folder: TempDir,
     /// It can change at a start: see [`Self::start_with`].
     port: Cell<u16>,
+    /// What leads the program to a made-up localswim. Nothing does, unless a test says so.
+    localswim: Vec<(&'static str, OsString)>,
 }
 
 /// A port that nobody has right now. It is free again right after this, so another program can take it before ours does.
@@ -41,7 +55,11 @@ impl Place {
         let folder = TempDir::new().unwrap();
         fs::create_dir_all(folder.path().join("claude/sessions")).unwrap();
         let port = Cell::new(free_port());
-        Self { folder, port }
+        Self {
+            folder,
+            port,
+            localswim: Vec::new(),
+        }
     }
 
     /// The program, as it is started.
@@ -55,6 +73,8 @@ impl Place {
     fn other_window(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_opsfloor"));
         command
+            // Nothing that this computer's own has: see above.
+            .env_clear()
             .args(["--port", &self.port.get().to_string()])
             // Where the guard's folder is, on Windows and elsewhere.
             .env("LOCALAPPDATA", self.folder.path())
@@ -62,9 +82,12 @@ impl Place {
             .env("CLAUDE_CONFIG_DIR", self.folder.path().join("claude"))
             // So that it does not find the command `claude`, which knows the real chats.
             .env("PATH", "")
-            .env_remove("RUST_LOG")
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+            .stderr(Stdio::piped())
+            .envs(self.localswim.iter().cloned());
+        // Without it, Windows gives a program no network.
+        #[cfg(windows)]
+        command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
         command
     }
 
@@ -528,6 +551,7 @@ mod the_drill {
         let why = place.tell_in_vain(&SILENCE);
         assert!(why.contains("has not run OpsFloor"), "{why}");
         let first = place.start_with(&["--drill"]);
+        let port = place.port.get();
         let names = sources(&place);
         let orders: Vec<_> = names.iter().flat_map(|name| ["--silence", name]).collect();
         place.tell(&orders);
@@ -536,6 +560,8 @@ mod the_drill {
         assert!(why.contains("does not answer"), "{why}");
 
         let program = place.start();
+        // At another port it would have another folder, and so it could know nothing of the first one anyway.
+        assert_eq!(place.port.get(), port, "Another program took the port");
         let cookie = program.open(&place.secret()).await;
         assert!(!program.is_drill(&cookie).await);
         place.chat(&json!({ "status": "busy", "name": "Lamp" }));
@@ -591,6 +617,137 @@ mod the_drill {
             .until(&cookie, |agents| is(agents, "idle", "Desk"))
             .await;
         assert!(program.reports(&cookie).await);
+    }
+}
+
+/// The source of cards in the program, with a made-up localswim or with none.
+mod the_cards {
+    use std::{env, sync::Arc};
+
+    use super::{
+        Command, Duration, Instant, Place, Program, TempDir, Value, json,
+        made_up::{AGENT, MadeUp, World},
+        named,
+    };
+
+    const LINK: &str = "claude://claude.ai/epitaxy/local_a-1";
+
+    impl Program {
+        async fn light(&self, cookie: &str) -> Value {
+            let answer = self.get("/api/v1/light").header("cookie", cookie);
+            answer.send().await.unwrap().json().await.unwrap()
+        }
+
+        /// Gives the first light that is right.
+        async fn light_until(&self, cookie: &str, is_right: impl Fn(&Value) -> bool) -> Value {
+            let began = Instant::now();
+            loop {
+                let light = self.light(cookie).await;
+                if is_right(&light) {
+                    return light;
+                }
+                assert!(began.elapsed() < Duration::from_secs(10), "{light}");
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        }
+    }
+
+    /// A localswim with a token that Windows takes too.
+    async fn made_up(world: World) -> Arc<MadeUp> {
+        let localswim = MadeUp::start(world).await;
+        localswim.start_again(named::TOKEN).await;
+        localswim
+    }
+
+    #[tokio::test]
+    async fn a_card_calls_with_its_agent_and_is_answered() {
+        let mut world = World::default();
+        world.add_board("One");
+        world.add_card("One", "Lamp", "doing");
+        world.comment("One", 1, AGENT, &format!("Signed: {LINK}"));
+        let localswim = made_up(world).await;
+        let mut place = Place::new();
+        place.localswim = named::name(place.folder.path(), &localswim.credential());
+        let program = place.start();
+        let cookie = program.open(&place.secret()).await;
+        place.chat(&json!({ "status": "busy", "hostSessionId": "local_a-1" }));
+        program
+            .until(
+                &cookie,
+                |agents| matches!(agents, [one] if one["ticket"]["number"] == "#0001"),
+            )
+            .await;
+        program
+            .light_until(&cookie, |light| light["state"] == "calm")
+            .await;
+
+        localswim.change(|world| {
+            let call = format!("Needs Terry: Pick a name.\nSigned: {LINK}");
+            world.comment("One", 1, AGENT, &call);
+            world.move_card("One", 1, "any-name");
+        });
+        let light = program
+            .light_until(&cookie, |light| light["state"] == "on")
+            .await;
+        let agent = &program.agents(&cookie).await[0]["id"];
+        assert_eq!(light["calls"].as_array().unwrap().len(), 1, "{light}");
+        assert_eq!(&light["calls"][0]["agent"], agent);
+        assert_eq!(light["calls"][0]["what"], "Pick a name.");
+        assert_eq!(light["calls"][0]["answer_url"], LINK);
+
+        localswim.change(|world| world.move_card("One", 1, "doing"));
+        program
+            .light_until(&cookie, |light| light["state"] == "calm")
+            .await;
+    }
+
+    #[tokio::test]
+    async fn without_localswim_the_agents_are_there_and_the_light_cannot_tell() {
+        let place = Place::new();
+        let program = place.start();
+        let cookie = program.open(&place.secret()).await;
+        place.chat(&json!({ "status": "busy" }));
+        program
+            .until(
+                &cookie,
+                |agents| matches!(agents, [one] if one["status"] == "working"),
+            )
+            .await;
+        assert!(program.reports(&cookie).await);
+        let light = program.light(&cookie).await;
+        assert_eq!(light["state"], "unknown");
+        assert_eq!(light["gaps"].as_array().unwrap().len(), 1, "{light}");
+        assert_eq!(light["gaps"][0]["watched"], "cards");
+    }
+
+    /// A test runs once more, on a computer that has a localswim of its own, as an agent's host and the person's laptop do.
+    #[tokio::test]
+    async fn the_localswim_of_this_computer_is_never_asked() {
+        let own = made_up(World::default()).await;
+        let folder = TempDir::new().unwrap();
+        let mut again = Command::new(env::current_exe().unwrap());
+        again
+            .args(["--exact", "it_has_every_source"])
+            .envs(named::name(folder.path(), &own.credential()));
+        let output = tokio::task::spawn_blocking(move || again.output().unwrap())
+            .await
+            .unwrap();
+        let said = String::from_utf8(output.stdout).unwrap();
+        assert!(said.contains("1 passed"), "{said}");
+        assert_eq!(own.asked(), [""; 0]);
+
+        // A program that is told of it does ask, so the silence above says something.
+        let mut place = Place::new();
+        place.localswim = named::name(place.folder.path(), &own.credential());
+        let _program = place.start();
+        let began = Instant::now();
+        while own.asked().is_empty() {
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "It is never asked"
+            );
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
     }
 }
 

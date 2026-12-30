@@ -32,6 +32,7 @@ use opsfloor_core::{
     source::{Source, SourceSite},
 };
 use opsfloor_guard::Guard;
+use opsfloor_localswim::Localswim;
 use tokio::{net::TcpListener, runtime::Builder, sync::watch, task::JoinSet, time::timeout};
 use tracing::warn;
 use tracing_subscriber::EnvFilter;
@@ -209,7 +210,8 @@ async fn serve_one(
         .await
 }
 
-/// Both readers of what Claude Code writes on this computer.
+/// Both readers of what Claude Code writes on this computer, and the one of the cards. That one needs no localswim to be there: until it is, the
+/// light says that it cannot tell.
 fn sources(claude: &Path) -> Vec<Box<dyn Source>> {
     let site = SourceSite {
         id: SiteId::new("laptop"),
@@ -219,6 +221,7 @@ fn sources(claude: &Path) -> Vec<Box<dyn Source>> {
     vec![
         Box::new(ClaudeSessions::new(site.clone(), claude)),
         Box::new(ClaudeDetails::new(claude.to_owned(), site)),
+        Box::new(Localswim::new()),
     ]
 }
 

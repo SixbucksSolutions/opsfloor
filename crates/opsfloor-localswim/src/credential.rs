@@ -95,8 +95,9 @@ impl Credential {
         Self::from_environment()
     }
 
-    /// Without a slash at the end.
-    pub(crate) fn base(&self) -> &str {
+    /// Where localswim is, without a slash at the end.
+    #[must_use]
+    pub fn base(&self) -> &str {
         &self.base
     }
 
