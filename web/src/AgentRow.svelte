@@ -72,7 +72,7 @@
       <bdi>{agent.project ?? "Project not known"}</bdi>
     </div>
     <div
-      class={["model", { missing: agent.model === null }]}
+      class={["model", { missing: typeof agent.model !== "string" }]}
       title={modelWords(agent)}
     >
       <bdi>{modelWords(agent)}</bdi>

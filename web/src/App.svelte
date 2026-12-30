@@ -53,8 +53,13 @@
     </p>
     <p class="counts">
       {#if isOld && agents.size > 0}<span>Last known:</span>{/if}
-      {#each countsOf(agents.values()) as { status, count } (status)}
-        <span class={status}>{count} {status}</span>
+      {#each countsOf(agents.values()) as { status, count }, place (status)}
+        {#if place > 0}<span class="separator">,</span>{/if}<span
+          class={status}
+        >
+          {count}
+          {status}
+        </span>
       {/each}
     </p>
   </header>
@@ -150,6 +155,8 @@
     font-size: 100%;
     font-variant-numeric: tabular-nums;
     line-height: 1.35;
+    /* The header lies over the list. Without this, the browser would put a link that is reached with the keyboard under it. */
+    scroll-padding-block-start: 6rem;
   }
 
   @media (prefers-color-scheme: dark) {
@@ -230,6 +237,13 @@
 
   .counts > span {
     margin-inline-end: 0.75rem;
+  }
+
+  /* For a screen reader, which knows nothing of the gap that a person sees. */
+  .counts > .separator {
+    clip-path: inset(50%);
+    margin: 0;
+    position: absolute;
   }
 
   /* As its row looks. */

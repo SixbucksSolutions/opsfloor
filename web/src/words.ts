@@ -45,16 +45,16 @@ export function countsOf(
     .filter(({ count }) => count > 0);
 }
 
+/** A newer OpsFloor could leave out a model or an effort. That is the same as one that is not known. */
 export function modelWords({
   model,
   effort,
 }: Pick<Agent, "effort" | "model">): string {
-  if (model === null) {
-    return effort === null
-      ? "Model not known"
-      : `Model not known, effort ${effort}`;
+  const hasEffort = typeof effort === "string";
+  if (typeof model !== "string") {
+    return hasEffort ? `Model not known, effort ${effort}` : "Model not known";
   }
-  return effort === null ? model : `${model}/${effort}`;
+  return hasEffort ? `${model}/${effort}` : model;
 }
 
 function two(value: number): string {

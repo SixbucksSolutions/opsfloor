@@ -389,6 +389,18 @@ function faintTexts(): string[] {
     .map(({ element, least }) => `${least.toFixed(1)}: ${element.textContent}`);
 }
 
+/** The name of the chosen link, if the header lies over it. It runs in the page. */
+function coveredLink(): string[] {
+  const link = document.activeElement;
+  const header = document.querySelector("header");
+  if (link === null || header === null) {
+    return ["There is no header"];
+  }
+  const { top } = link.getBoundingClientRect();
+  const isCovered = top < header.getBoundingClientRect().bottom;
+  return isCovered ? [link.getAttribute("aria-label") ?? "No link"] : [];
+}
+
 /** One agent for each line of a long list, and the last one waits. */
 const longList: readonly Agent[] = [
   ...Array.from({ length: 39 }, (_, place) =>
@@ -956,6 +968,68 @@ describe("The page in a browser", () => {
     await expect(page.getByRole("status").textContent()).resolves.toBe(
       "Not live",
     );
+  });
+
+  it.for([400, 860, 1600])(
+    "Stepping back with the keyboard never hides a link under the header, at %i pixels",
+    async (width) => {
+      const linked = linking(
+        "link",
+        Array.from({ length: 49 }, () => "https://example.com/made-up"),
+      );
+      const { page } = await open({
+        viewport: { width, height: 900 },
+        floor: [at(laptop()), ...all(linked)],
+      });
+      await row(page, "link-48").waitFor();
+      await page.getByRole("link").last().focus();
+      const hidden: string[] = [];
+      for (const _ of linked) {
+        hidden.push(...(await page.evaluate(coveredLink)));
+        await page.keyboard.press("Shift+Tab");
+      }
+      expect(hidden).toStrictEqual([]);
+      // It went all the way up, so each link was looked at.
+      await expect(
+        page.evaluate(() => document.activeElement?.tagName),
+      ).resolves.toBe("BODY");
+    },
+  );
+
+  it("A screen reader gets the counts apart from each other", async () => {
+    const { page, stop } = await open({
+      losesConnection: true,
+      floor: [at(laptop()), ...all(busyFloor)],
+    });
+    await row(page, "silent").waitFor();
+    const counts = "2 waiting , 2 working , 2 idle , 1 unknown , 1 ended";
+    const banner = page.getByRole("banner");
+    await expect(banner.ariaSnapshot()).resolves.toContain(
+      `paragraph: ${counts}`,
+    );
+    await stop();
+    await page.getByText("OpsFloor does not answer.").waitFor();
+    await expect(banner.ariaSnapshot()).resolves.toContain(
+      `Last known: ${counts}`,
+    );
+  });
+
+  it("A model or an effort that is left out is shown as not known", async () => {
+    const nothing = { model: undefined, effort: undefined };
+    const { page } = await open({
+      floor: [
+        at(laptop()),
+        fromTheFuture(agent("neither"), nothing),
+        fromTheFuture(agent("model"), { effort: undefined }),
+      ],
+    });
+    await row(page, "model").waitFor();
+    const model = row(page, "neither").locator(".model");
+    await expect(model.textContent()).resolves.toBe("Model not known");
+    await expect(model.getAttribute("class")).resolves.toMatch(/missing/u);
+    await expect(
+      row(page, "model").locator(".model").textContent(),
+    ).resolves.toBe("opus");
   });
 
   it("The page asks only for its own files, its news and its agents", async () => {
