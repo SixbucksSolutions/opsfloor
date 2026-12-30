@@ -184,6 +184,11 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
   `is_over` before the first one gave a moment:
   1. `asks_a_person_since(asking, note, threads)`, with all threads that are known. `None` means that the reviewer answers it.
   2. `can_wait_for` and `is_over` with the moment that it gave.
+- **A review can outlive the turn that asked,** when a script in the background did. When it fails for good, Codex asks the person in the turn that runs at that moment, under the ID of the one before, and asks nobody when none runs. So step 2 looks at the
+  turn that is open now, and not at the one that the note names. Tried on 2026-12-30 with 0.180.0 on Linux: a turn that had begun 0.2 seconds or more before the review's end was asked in 9 of 9 chats, a few milliseconds after that end. When no turn ran at the
+  end, nobody was asked in 8 of 8, also when the next turn began only 8 ms later.
+- **Known gap: a very long command can be asked in the next turn, although its review failed before that turn began.** Codex reads the whole command before it looks which turn runs, and for one of around a megabyte that took 0.5 to 0.7 seconds. When the old turn ended
+  and the next one began in that time, the light was calm for the whole wait (tried on 2026-12-30 with 0.180.0 on Linux). A rule for it would make the light yellow for nothing with every shorter command, for up to 20 seconds in our tries.
 - **So the answer for a note can change until the reviewer's turn has ended:** first the reviewer answers it, and then the person has to. A source MUST go through the steps again after each read of the reviewer's file, and MUST NOT drop a note while the reviewer answers it.
 - **Another review of the same thread that was open at the note's time and did not fail still counts.** Nothing on file says which of the two the note belongs to.
 - **The reviewer has a thread and a file of its own,** with the source `guardian` and the waiting thread as its parent. That is the subagent's own thread when a subagent asks. So the source MUST read those threads too, and MUST NOT report them.
