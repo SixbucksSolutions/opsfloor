@@ -436,7 +436,7 @@ const END: &str = "event_msg/task_complete";
 const SETTINGS: &str = "event_msg/thread_settings_applied";
 
 #[test]
-fn who_answers_a_prompt_is_in_two_fields() {
+fn who_answers_a_prompt_shows_in_two_fields_and_in_the_reviewers_thread() {
     for (name, policy, reviewer, prompts) in [
         ("allowed", "untrusted", "user", 1),
         ("asks-anyway", "untrusted", "auto_review", 1),
@@ -461,6 +461,12 @@ fn who_answers_a_prompt_is_in_two_fields() {
             assert_eq!(fields["approvals_reviewer"], reviewer, "{name}");
         }
         assert_eq!(asked(&events), prompts, "{name}");
+        let is_reviewer = |line: &Line| line.json["payload"]["thread_source"] == "guardian_review";
+        assert_eq!(
+            all.iter().any(is_reviewer),
+            ["reviewed", "refused"].contains(&name),
+            "{name}"
+        );
     }
 }
 

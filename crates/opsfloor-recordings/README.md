@@ -202,7 +202,8 @@ unless a line says otherwise. The files are not documented, so a new version can
 - **There is no status file.** What a thread does has to be read from its own file, `sessions/<year>/<month>/<day>/rollout-<time>-<thread>.jsonl`.
 - **Whether a program has the thread open** is in a lock: `thread-writer-locks/<thread>.lock`.
 - **A turn runs from `task_started` to `task_complete` or `turn_aborted`** with the same `turn_id`. A killed turn has neither, ever.
-- **No line says that a prompt waits for a person.** What the file has is a call without an output, and two fields that say who would answer a prompt.
+- **No line says that a prompt waits for a person.** What the file has is a call without an output, and two fields that name who answers
+  prompts, and that can be out of date.
 - **A subagent is a thread with its own file,** and that file can begin with a copy of its parent's history.
 - **The name of a thread is in `session_index.jsonl` alone.**
 
@@ -233,6 +234,10 @@ unless a line says otherwise. The files are not documented, so a new version can
 | `on-request` | `auto_review` | The automatic reviewer. The person is never asked, also when it refuses | `reviewed`, `refused` |
 | `on-request` | `user` | The person: tried twice by hand, and in no recording. With `codex exec` nobody is there, and the prompt is refused at once | `exec` |
 | `never` | `user` | Nobody is asked | `subagents` |
+
+**These two fields are no proof.** In these chats nobody switched the reviewer. Another session of OpsFloor tried that on 2026-12-30, and after a switch
+`approvals_reviewer` was wrong in both directions ([what was found](../../docs/existing-tools.md)). The better sign is the reviewer's own thread: in `reviewed` and `refused` a turn of
+it begins within 0.04 s of the call, and in the chats where the person is asked there is no such thread, also not in `asks-anyway`.
 
 **While a prompt waits, nothing is written** but one `token_count` right after the call. So the file looks the same while a command that needs no permission runs.
 
