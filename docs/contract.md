@@ -193,7 +193,7 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 - **`approvals_reviewer` in the file MUST NOT be used.** After a switch it was wrong in both directions.
 - **`codex exec` answers by itself** (`answers_itself`), so such a thread never waits for permission.
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
-- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
+- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. Our own hook gives up after half a second and leaves no note then, so a slow machine can miss a prompt with a very long command: seen once on 2026-12-30, in the test with 4 MB on GitHub's Windows. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
 - **A prompt is over with the output of the call in which Codex asked,** and at the latest with the turn that was open when it was asked. While a person is asked, Codex holds back the output of each `exec` and `wait` of that thread (read in its
   source at 0.180.0, and tried on 2026-12-30 on Linux). So such an output that comes after the prompt says that nothing waits anymore. It comes at once after a denial. After a yes it comes when the command has ended, or when the call gives
   back what it has so far: 30 seconds after an `exec` began and 10 seconds after a `wait` did, unless the model asks for another time (read).
