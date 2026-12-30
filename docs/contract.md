@@ -186,7 +186,13 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 - **`codex exec` answers by itself** (`answers_itself`), so such a thread never waits for permission.
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
 - **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
-- **`waiting` can last until an allowed command has ended,** since nothing on file says earlier that it was allowed.
+- **A prompt is over with the output of the call in which Codex asked,** and at the latest with the turn. That is often long before an allowed command ends: while a prompt of a thread waits for a person, Codex holds back the
+  output of each `exec` and `wait` of that thread (read in its source at 0.180.0, and tried on 2026-12-30 on Linux). So such an output that comes after the prompt says that nothing waits anymore. It comes at once after
+  a denial. After a yes it comes when the command has ended, or when the call gives back what it has so far, which is 10 seconds after it began unless the model asks for another time (read).
+- **An output does not count that can have been on its way before the prompt was shown,** so `Reader::is_over` goes by these: the output of another call that was open at the same moment ends nothing alone, nor one within half a second
+  after the note, since Codex shows the prompt only when the hook has ended. Nor does one in another thread's file, such as a subagent's: each thread holds back its own.
+- **What cannot be told:** with two prompts side by side in one call, nothing on file says that the first one was answered until both are. Even the end of the first command is written only then (tried). So both stay open until the last
+  answer, and the agent does wait until then. When the answer comes and the call goes on for long, `waiting` lasts until its output.
 
 ### A question to a person
 
@@ -194,9 +200,10 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 
 | The model | A question is open from | Until the first of these in the same file |
 |---|---|---|
-| **A newer one,** which asks and goes on or ends its turn | Its `AgentMessage` with the `delivery` `async`. The question's ID is the `call_id` | A later `UserMessage`, or a `turn_aborted` of the turn that asked |
+| **A newer one,** which asks and goes on or ends its turn | Its `AgentMessage` with the `delivery` `async` and a list `questions` that is not empty. The question's ID is the `call_id` | A later `UserMessage`, or a `turn_aborted` of the turn that asked |
 | **An older one,** which waits inside its turn | The call that asks | The call's output, or the end of its turn. A next turn's beginning is that end too, when none is on file |
 
+- **`delivery` alone is no question.** A second tool, `send_message_to_user_async`, writes the same kind of line for a message that wants no answer, and that one has no `questions` (read in Codex's source at 0.180.0 on 2026-12-30, not tried).
 - **Known gap: OpsFloor does not see an older model's question,** and shows the agent as `working`. The file has an `exec` call like any other, and only the text of its input names the question
   tool. A reader MUST NOT search a command's text for that name: a command that only mentions it would be a false call. The GPT-6 models, the present ones, ask in the way that the reader sees.
   So `#0085` leaves the second row out. It stands here for a day when Codex marks such a question.

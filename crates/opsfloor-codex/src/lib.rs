@@ -8,7 +8,7 @@
 //! | Part | Does | Whose |
 //! |---|---|---|
 //! | [`Thread`](thread::Thread) | Holds what the lines of one thread say, and makes the facts of an agent from it | `#0082` |
-//! | [`Reader`](read::Reader) | Reads one thread's file, a piece at a time, and gives its [`Thread`](thread::Thread) | `#0085` fills [`read::open`] |
+//! | [`Reader`](read::Reader) | Reads one thread's file, a piece at a time, and gives its [`Thread`](thread::Thread) | `#0085` |
 //! | [`Opening`](opening::Opening) | Says which turns are over because their thread was opened again | `#0082` |
 //! | [`names`](names::names) | Reads the names that threads were given, which are in another file | `#0082` |
 //! | `opsfloor-codex-threads` | Watches all threads, opens a [`Reader`](read::Reader) for each, and reports | `#0007` |
@@ -42,9 +42,6 @@ pub fn link(thread_id: &str) -> String {
     format!("codex://threads/{thread_id}")
 }
 
-// Until `#0085` uses them, so that it finds its libraries in the lock file. That story removes this block, and from Cargo.toml what it did not
-// need. That changes `Cargo.lock` too, which is committed with it. Cargo reports only some of the dependencies that nobody uses, so the list
-// SHOULD be read once more by hand.
+// Only the tests in `tests` use them
 #[cfg(test)]
-use {opsfloor_recordings as _, tempfile as _, tracing_subscriber as _};
-use {ruzstd as _, serde as _, tracing as _};
+use opsfloor_recordings as _;

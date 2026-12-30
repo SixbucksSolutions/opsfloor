@@ -34,11 +34,23 @@ Files are named from `~/.claude`. "The chat's file" is `projects/<folder>/<sessi
 | **Title, a second place** | The chat's file, lines `ai-title` and `custom-title`. The `custom-title` won over the older `ai-title` | When it is made. A `derived` one is never there | Yes | `alone` |
 | **Model** | The chat's file, lines `assistant`: `message.model` | With the first answer, 1.8 to 3.9 s after the start here | Yes, and it shows **only with the next answer** | `alone` |
 | **Effort** | Same lines: `effort` | Same | Same | `alone` |
+| **Speed** | Same lines: `message.usage.speed` | Same | Same, and only `standard` was seen. See below | **None.** They were made before the cleaner knew it |
 | **Subagent** | The subagent's note. Its ID is in the file's name, and its title is `description` | At its start | `finished: true` is added at its end | `subagents` |
 | **Its parent** | The folder `<session>` is the session. `parentAgentId` in the note is there only when a subagent started it, with `spawnDepth` 2 or more | With the note | No | `subagents` |
 | **Its model** | The note's `model`, as it was asked for: `haiku`. The full name is in the lines of `agent-<id>.jsonl` | The note at once, the lines 0.8 to 1.9 s later | Not in these chats | `subagents` |
 | **Its effort** | `effort` in the lines of `agent-<id>.jsonl` | 0.8 to 1.9 s after its start | Not in these chats | `subagents` |
 | **Count of shell commands** | **No number is recorded.** It has to be counted, see below | | | `subagents`, `ended` |
+
+### The speed of an answer
+
+- **`message.usage.speed` was `standard` in all 9934 lines of real answers** in the chats of our development host, sessions and subagents alike (looked up on 2026-12-30).
+- **One answer stands in up to nine lines,** each with one block of it. All lines of an answer named the same speed.
+- **An answer that Claude Code writes itself** has the model `<synthetic>`, and `null` for its speed. We saw one.
+- **The result of a subagent holds a `usage` too,** as `toolUseResult.usage` in a line `user`. That speed is the subagent's, and not the session's.
+- **Fast mode is not tried.** The API's documentation says that `usage.speed` is `"fast"` or `"standard"`, by the speed at which the request ran (read on 2026-12-30). Claude Code's says that a session in fast mode
+  can go on at standard speed, at a rate limit for example. So the setting says less than the answer.
+- **To try it** takes one chat with `--model claude-opus-5-5 --settings '{"fastMode": true}'`, which sets it for that program alone. On the Anthropic API, subscription plans included, Opus 5.6 has no fast mode, and no page that we read names Haiku for it. **It is paid from the user's usage
+  credits,** so it MUST NOT be run without the user's yes.
 
 ### Who started a chat
 
@@ -163,6 +175,7 @@ a rename. A replay writes the second file, removes it, and writes the note anew.
 
 - **A closed list says what may stay,** in `src/schema.rs`. Each field that is not in it is dropped, so a real line has more fields than ours. That takes out the
   user's instructions and memories, the system prompt, the account and the organization, which are all in a chat's file.
+- **Of the `usage` of an answer, only the speed stays,** and only as `standard`, `fast` or `null`. Any other value stops the cleaner.
 - **Titles, IDs, folders and computer names are made up,** and the same one each time within a recording. Texts and commands are `Text removed`.
 - **The check knows the same list, and a second layer looks for patterns** such as email addresses, tokens and home folders. It says where it found something, and
   never what. It runs with the tests.

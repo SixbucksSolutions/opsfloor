@@ -9,7 +9,8 @@ use std::{
 };
 
 use notify::{NullWatcher, Watcher, WatcherKind};
-use opsfloor_recordings::{Change, Event, load};
+use opsfloor_core::agent::Speed;
+use opsfloor_recordings::{Change, Event, clean, load};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -1231,6 +1232,185 @@ fn an_empty_model_is_no_model() {
         &json!({"type": "assistant", "message": {"model": "", "content": []}}),
     );
     assert_eq!(desk.tree(), ["chat: Lamp, lamp, -, -, 0"]);
+}
+
+// The speed. Fast mode was never tried: it costs usage credits. That it writes `fast` is read in the documentation of the API on
+// 2026-12-30. The lines have the form of real ones with `standard`, of Claude Code 2.1.358.
+
+/// The speed of each agent, by its lab's ID.
+fn speeds(desk: &Desk) -> Vec<(&str, Option<Speed>)> {
+    desk.floor
+        .values()
+        .map(|facts| (facts.key.lab_id.as_str(), facts.speed))
+        .collect()
+}
+
+/// One line of an answer, with all that Claude Code writes about its use.
+fn answer(id: &str, model: &str, block: &Value, speed: &Value) -> Value {
+    json!({"type": "assistant", "timestamp": "2026-12-30T12:00:00.000Z", "effort": "low", "message": {
+        "id": id, "model": model, "role": "assistant", "content": [block], "usage": {
+            "input_tokens": 3, "output_tokens": 12_025_550_143_u64, "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 9, "cache_creation": {"ephemeral_5m_input_tokens": 9, "ephemeral_1h_input_tokens": 0},
+            "iterations": [{"type": "message", "input_tokens": 3, "output_tokens": 7}], "service_tier": "standard",
+            "server_tool_use": {"web_search_requests": 0, "web_fetch_requests": 0}, "inference_geo": SECRET,
+            "speed": speed}}})
+}
+
+/// A made-up recording, as the cleaner gives it: a session in fast mode with a subagent that has none, which then goes on without.
+fn cleaned_speeds() -> Vec<Event> {
+    let chat = "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b";
+    let home = format!("projects/-home-mquill-lamp/{chat}");
+    let file = format!("{home}.jsonl");
+    let agent = format!("{home}/subagents/agent-a1c2e3f4b5d6a7980");
+    let (first, second, third) = ("msg_01", "msg_02", "msg_03");
+    let (opus, haiku) = ("claude-opus-5-5", "claude-haiku-5-5");
+    let (fast, standard) = (json!("fast"), json!("standard"));
+    let said = json!({"type": "text", "text": SECRET});
+    let thought = json!({"type": "thinking", "thinking": SECRET});
+    let call =
+        json!({"type": "tool_use", "id": "toolu_01", "name": "Agent", "input": {"prompt": SECRET}});
+    let line = |line: Value| json!({"event": "append", "file": file, "line": line});
+    let events = [
+        json!({"event": "start", "pid": 12}),
+        json!({"event": "write", "file": "sessions/12.json", "json": {"pid": 12, "sessionId": chat, "cwd": "/home/mquill/lamp",
+            "name": SECRET, "status": "busy", "startedAt": 1_798_632_000_000_u64}}),
+        line(json!({"type": "user", "message": {"role": "user", "content": SECRET}})),
+        // One answer in two lines
+        line(answer(first, opus, &thought, &fast)),
+        line(answer(first, opus, &call, &fast)),
+        json!({"event": "write", "file": format!("{agent}.meta.json"), "json": {"description": SECRET, "model": "haiku"}}),
+        json!({"event": "append", "file": format!("{agent}.jsonl"), "line": answer(second, haiku, &said, &standard)}),
+        json!({"event": "write", "file": format!("{agent}.meta.json"), "json": {"description": SECRET, "finished": true}}),
+        // Here the speed is the subagent's, and it is no answer of the session
+        line(
+            json!({"type": "user", "toolUseResult": {"usage": {"speed": "standard"}}, "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_01", "content": SECRET}]}}),
+        ),
+        line(answer(third, opus, &said, &standard)),
+        line(answer("msg_04", opus, &said, &fast)),
+    ];
+    let mut raw = json!({"folder": "/home/mquill/lamp"}).to_string();
+    for (at, mut event) in events.into_iter().enumerate() {
+        event["ms"] = json!(at);
+        raw.push('\n');
+        raw.push_str(&event.to_string());
+    }
+    let cleaned = clean::recording(false, "alone", &raw).unwrap();
+    for private in [SECRET, "mquill", "12025550143"] {
+        assert!(!cleaned.contains(private), "Still there: {private}");
+    }
+    cleaned
+        .lines()
+        .map(|line| Event::from_json(&serde_json::from_str(line).unwrap()).unwrap())
+        .collect()
+}
+
+#[test]
+fn each_agent_has_the_speed_of_its_own_last_answer() {
+    let (fast, standard) = (Some(Speed::Fast), Some(Speed::Standard));
+    let mut desk = Desk::new();
+    let mut steps = Vec::new();
+    for event in cleaned_speeds() {
+        desk.happen(&event);
+        let now: Vec<Option<Speed>> = speeds(&desk).into_iter().map(|(_, speed)| speed).collect();
+        desk.restart();
+        let anew: Vec<Option<Speed>> = speeds(&desk).into_iter().map(|(_, speed)| speed).collect();
+        assert_eq!(now, anew, "When OpsFloor starts in the middle");
+        steps.push(now);
+    }
+    steps.dedup();
+    assert_eq!(
+        steps,
+        [
+            vec![],
+            vec![None],
+            vec![fast],
+            // The subagent has none until it answers itself
+            vec![fast, None],
+            vec![fast, standard],
+            vec![fast],
+            vec![standard],
+            vec![fast],
+        ]
+    );
+}
+
+#[test]
+fn a_speed_that_nobody_knows_is_none_and_never_standard() {
+    let said = json!({"type": "text", "text": SECRET});
+    let mut desk = Desk::with_session();
+    for known in ["standard", "fast"] {
+        for strange in [
+            json!("warp"),
+            json!("Fast"),
+            json!("priority"),
+            json!("ultrafast"),
+            json!(""),
+            json!(null),
+            json!(1),
+            json!({"fast": true}),
+        ] {
+            desk.say(
+                "chat",
+                &answer("m1", "claude-opus-5-5", &said, &json!(known)),
+            );
+            assert!(speeds(&desk)[0].1.is_some());
+            let reports = desk.say("chat", &answer("m2", "claude-opus-5-5", &said, &strange));
+            assert_eq!(speeds(&desk), [("chat", None)], "{strange}");
+            assert!(!format!("{reports:?}").contains("warp"));
+        }
+    }
+    // An older Claude Code may write no speed at all
+    desk.say(
+        "chat",
+        &answer("m3", "claude-opus-5-5", &said, &json!("fast")),
+    );
+    desk.call("chat", "m4", "t1", "Read", &json!({}));
+    assert_eq!(speeds(&desk), [("chat", None)]);
+}
+
+#[test]
+fn an_answer_that_claude_code_wrote_itself_changes_no_speed() {
+    let said = json!({"type": "text", "text": SECRET});
+    let mut desk = Desk::with_session();
+    // Not before the first real answer either
+    desk.say(
+        "chat",
+        &answer("m0", "<synthetic>", &said, &json!("standard")),
+    );
+    assert_eq!(speeds(&desk), [("chat", None)]);
+    desk.say(
+        "chat",
+        &answer("m1", "claude-opus-5-5", &said, &json!("fast")),
+    );
+    for speed in [json!(null), json!("standard"), json!("warp")] {
+        let reports = desk.say("chat", &answer("m2", "<synthetic>", &said, &speed));
+        assert_eq!(reports, [], "{speed}");
+        assert_eq!(speeds(&desk), [("chat", Some(Speed::Fast))]);
+    }
+}
+
+#[test]
+fn a_new_speed_comes_in_one_report_with_the_model_and_the_effort() {
+    let said = json!({"type": "text", "text": SECRET});
+    let mut desk = Desk::with_session();
+    let mut reports = |id: &str, model: &str, speed: &str| {
+        let line = answer(id, model, &said, &json!(speed));
+        // The answer goes on in more lines, and those bring no news
+        let first = desk.say("chat", &line);
+        assert_eq!(desk.say("chat", &line), []);
+        first
+    };
+    let first = reports("m1", "claude-opus-5-5", "fast");
+    let [Report::Changed(facts)] = first.as_slice() else {
+        panic!("Not one report: {first:?}");
+    };
+    assert_eq!(facts.model.as_deref(), Some("claude-opus-5-5"));
+    assert_eq!(facts.effort.as_deref(), Some("low"));
+    assert_eq!(facts.speed, Some(Speed::Fast));
+    assert_eq!(reports("m2", "claude-opus-5-5", "fast"), []);
+    assert_eq!(reports("m3", "claude-opus-5-5", "standard").len(), 1);
+    assert_eq!(reports("m4", "claude-opus-5-6", "fast").len(), 1);
 }
 
 // Who started whom. The lines are real ones of 2026-12-30, or have their form.

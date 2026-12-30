@@ -6,8 +6,11 @@
   import type { Agent, Call, Site, SiteId } from "../api/types.ts";
   import LabLogo from "../logos/LabLogo.svelte";
   import SiteLogo from "../logos/SiteLogo.svelte";
+  import SpeedMark from "../speed/SpeedMark.svelte";
+  import { speedWords } from "../speed/speeds.ts";
   import { cardLink, safeLink, targetOf } from "../words.ts";
   import CutText from "./CutText.svelte";
+  import type { Newest } from "./models.ts";
   import type { Piece } from "./pieces.ts";
   import StatusMark from "./StatusMark.svelte";
   import type { Row } from "./tree.ts";
@@ -25,6 +28,8 @@
     /** Its calls, if it needs a person. */
     readonly calls: readonly Call[] | undefined;
     readonly sites: ReadonlyMap<SiteId, Site>;
+    /** The newest version of each model that the page knows of. */
+    readonly newestModels: Newest;
     readonly isOld: boolean;
     readonly today: string;
     /** What folds the branch, and what a folded one says. */
@@ -32,8 +37,17 @@
     readonly folded: Snippet;
   }
 
-  const { row, agent, calls, sites, isOld, today, fold, folded }: Props =
-    $props();
+  const {
+    row,
+    agent,
+    calls,
+    sites,
+    newestModels,
+    isOld,
+    today,
+    fold,
+    folded,
+  }: Props = $props();
 
   /** The row has its pieces from when it got its place, and its text can be newer. */
   const piecesFor = (
@@ -67,6 +81,7 @@
       ? undefined
       : (agent.project ?? "Project not known"),
   );
+  const model = $derived(modelWords(agent, newestModels));
   const commands = $derived(commandWords(agent.commands, isOld));
   const facts = $derived(
     [
@@ -156,12 +171,16 @@
     </div>
   </div>
 </div>
-<div class="runs" role="gridcell">
-  <div
-    class={["model", { missing: typeof agent.model !== "string" }]}
-    title={modelWords(agent)}
-  >
-    <bdi>{modelWords(agent)}</bdi>
+<div class="runs" role="gridcell" title={model.whole}>
+  <!-- Its room is there without a mark too, so that every name begins at the same place. -->
+  <div class="speed"><SpeedMark speed={agent.speed} /></div>
+  <div class={["model", model.form]}>
+    <bdi>{model.said}</bdi>
+    <!-- Without a word it would look like standard speed. -->
+    {#if agent.speed === null}
+      <span class="no-speed">{speedWords(null)}</span>
+      <span class="no-speed-short" aria-hidden="true">Speed ?</span>
+    {/if}
   </div>
 </div>
 <div class="open" role="gridcell">
@@ -193,7 +212,7 @@
 
   .status,
   .line,
-  .model,
+  .speed,
   .open {
     block-size: 1.35rem;
     line-height: 1.35rem;
@@ -210,7 +229,6 @@
   .word,
   .since,
   .commands,
-  .model,
   .project,
   .fact,
   .number {
@@ -325,7 +343,65 @@
   }
 
   .runs {
+    display: flex;
+    gap: 0.375rem;
     grid-area: runs;
+  }
+
+  .speed {
+    align-items: center;
+    display: flex;
+    flex: none;
+    inline-size: 1rem;
+  }
+
+  /* It has both lines of the row, so that a long name goes on in the second one. */
+  .model {
+    -webkit-box-orient: vertical;
+    display: -webkit-box;
+    flex: 1;
+    /* On the same line as the title, which has a little more room above it. */
+    inset-block-start: 0.05rem;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    line-height: 1.25rem;
+    max-block-size: 2.5rem;
+    min-inline-size: 0;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    position: relative;
+  }
+
+  .no-speed,
+  .no-speed-short {
+    color: var(--quiet);
+    font-size: 0.8125rem;
+    font-style: normal;
+    white-space: nowrap;
+  }
+
+  /* A lab's own name can be long. */
+  .lab > bdi {
+    font-size: 0.8125rem;
+  }
+
+  .no-speed-short {
+    display: none;
+  }
+
+  /* Under a short name. */
+  .short > .no-speed {
+    display: block;
+  }
+
+  /* A lab's own name can need both lines, and then only the short words have room behind it. */
+  .lab > .no-speed {
+    clip-path: inset(50%);
+    position: absolute;
+  }
+
+  .lab > .no-speed-short {
+    display: inline;
   }
 
   .open {
@@ -355,11 +431,43 @@
       align-self: end;
     }
 
+    .speed,
     .model {
       block-size: 1.2rem;
-      color: var(--quiet);
-      font-size: 0.8125rem;
       line-height: 1.2rem;
+    }
+
+    /* One line, so what has no room in it is cut, and the tooltip has it. */
+    .model {
+      color: var(--quiet);
+      display: flex;
+      font-size: 0.8125rem;
+      gap: 0.375rem;
+      inset-block-start: 0;
+      white-space: nowrap;
+    }
+
+    .model > bdi {
+      min-inline-size: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .no-speed,
+    .no-speed-short {
+      flex: none;
+    }
+  }
+
+  /* Here the words have no room beside a name. Only the eye gets the short ones. */
+  @container (32rem <= width < 68rem) {
+    .no-speed {
+      clip-path: inset(50%);
+      position: absolute;
+    }
+
+    .no-speed-short {
+      display: inline;
     }
   }
 
@@ -370,13 +478,13 @@
 
     .runs {
       grid-column-end: open-end;
-      inline-size: 7.5rem;
+      inline-size: 11.5rem;
       justify-self: end;
     }
 
     /* What the model takes of it, beside what it has under "Open". */
     .work {
-      margin-inline-end: 4.5rem;
+      margin-inline-end: 8.5rem;
     }
   }
 
@@ -407,10 +515,11 @@
 
     .runs {
       align-self: start;
-      max-inline-size: 10rem;
+      max-inline-size: 11.5rem;
       padding-block: 0.3125rem 0;
     }
 
+    .speed,
     .model {
       block-size: 1.35rem;
       line-height: 1.35rem;
@@ -427,6 +536,7 @@
       padding-block: 0 0.3125rem;
     }
 
+    .speed,
     .model {
       block-size: 1.2rem;
       line-height: 1.2rem;

@@ -37,6 +37,13 @@ projects only with `--show-texts`.
 - **When events were lost or a watch broke,** it lets go of all watches, takes them anew and reads everything again.
 - **A clock that is set back hides new subagents** until it is past the start of their program again, since their files then look older than it. One that
   works already stays.
+- **The speed is that of an agent's last answer,** as `message.usage.speed` says it: `standard` or `fast`.
+  - **Before its first answer it is empty,** and so it is for a word that we do not know, and for an answer without one. It never becomes `standard` by itself.
+  - **A subagent has the speed of its own answers.** That can be another one than its session's, since not every model has a fast mode.
+  - **`/fast` shows with the next answer,** as a new model does. Turned on in a turn that began at standard speed, it counts from the next turn on (read on 2026-12-30). The two come in one report.
+  - **An answer that Claude Code wrote itself does not count,** such as one about an error. It names no real model, and the one that we saw had `null` for its speed.
+  - **Fast mode was never tried here.** It is paid from the user's usage credits, also when the plan has room. That the word is `fast` is **read** in
+    [the API's documentation](https://platform.claude.com/docs/en/build-with-claude/fast-mode) on 2026-12-30, and that Claude Code writes it into the chat's file as it does `standard` is concluded from that.
 - **A count of commands that is not sure is empty.** That is so while the session waits for permission, and while a call stands behind another open one of
   the same message: the two may run one after the other. A subagent's commands are in its own count, and not in its session's.
 - **What the session before left in the background counts for the next one** in the same program, after `/clear` or `/resume`. We know that only when we saw the

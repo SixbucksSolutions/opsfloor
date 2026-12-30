@@ -3,9 +3,9 @@
 //! | Where, under `~/.claude` | What is read there |
 //! |---|---|
 //! | `sessions/<pid>.json` | Which program runs which session, its folder and title |
-//! | `projects/<folder>/<session>.jsonl` | The session's model, effort and commands, who started it, and the end of its subagents' commands |
+//! | `projects/<folder>/<session>.jsonl` | The session's model, effort, speed and commands, who started it, and the end of its subagents' commands |
 //! | `projects/<folder>/<session>/subagents/agent-<id>.meta.json` | That a subagent is there, its parent, title and end |
-//! | `projects/<folder>/<session>/subagents/agent-<id>.jsonl` | The subagent's model, effort, folder and commands |
+//! | `projects/<folder>/<session>/subagents/agent-<id>.jsonl` | The subagent's model, effort, speed, folder and commands |
 //!
 //! Each change goes the same way: look at the files that changed, watch the folders that matter now, make the facts of every agent
 //! anew, and report those that are different. So what is reported never depends on the order in which the news came.
@@ -805,6 +805,7 @@ impl Records {
                     title: session.program.title.clone(),
                     model: said.model.clone(),
                     effort: said.effort.clone(),
+                    speed: said.speed,
                     commands: own_commands.map(|own| {
                         own.saturating_add(u32::try_from(inherited.len()).unwrap_or(u32::MAX))
                     }),
@@ -835,6 +836,8 @@ impl Records {
                     } else {
                         note.effort.clone()
                     },
+                    // Its note has none, and its session can have another one
+                    speed: file.said.speed,
                     project: folder.as_deref().map(Path::new).and_then(&mut project_of),
                     folder,
                     title: note.title.clone(),

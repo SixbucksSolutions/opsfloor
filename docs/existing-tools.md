@@ -206,7 +206,13 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **"Approve for me" is the automatic reviewer,** and says "Only ask for actions detected as potentially unsafe". So it can still ask Terry. What the app does then is not tried.
 - **The link `codex://threads/` and the thread's ID works.** Pasted into Chrome's address bar, it asked "Open ChatGPT?" and then went from another chat to that one. A click on a page is not tried.
 
-**Claude Code's speed** is `message.usage.speed` with each answer in the chat's file. All that we saw said `standard`, tried on 2026-12-30. What fast mode writes is not tried.
+**Claude Code's speed** is `message.usage.speed` with each answer in the chat's file. All 10,100 answers that we saw said `standard`, tried on 2026-12-30. What fast mode writes is not tried. The rest is read in
+the documentation of [Claude Code](https://code.claude.com/docs/en/fast-mode) and of [the API](https://platform.claude.com/docs/en/build-with-claude/fast-mode) on 2026-12-30:
+
+- **The API's word for fast mode is `fast`.** That Claude Code writes the same into the chat's file is concluded.
+- **On the Anthropic API, subscription plans included, fast mode is for Fable 5.2, Opus 5.5 and Opus 5.** Opus 5.6 "runs at standard speed, even though `/fast` shows ON". So the answer says how fast an agent runs, and the setting does not.
+- **With fast mode on, new sessions start on Opus 5.5** where the account would start on Opus 5.6. So the model can change with it.
+- **It is always paid from usage credits,** also when the plan has room. An agent MUST NOT turn it on without Terry's yes.
 
 ## Hooks: how an app can say that it waits
 

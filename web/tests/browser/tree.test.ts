@@ -85,6 +85,177 @@ const crowd: readonly Agent[] = [
   subagent("photos", "lead-4", { title: "Take the pictures", model: "sonnet" }),
   subagent("steps", "lead-9", { title: "Count the steps", status: "working" }),
 ];
+/**
+ * Agents of both labs with the names that the labs write, short and long, old and new, and with every speed. `said` is the name in the row, and
+ * `also` what stands there of a speed that nobody knows.
+ */
+const models: readonly (Pick<Agent, "effort" | "lab" | "model" | "speed"> & {
+  readonly id: string;
+  readonly said: string;
+  readonly also: string;
+})[] = [
+  {
+    id: "latest",
+    lab: "anthropic",
+    model: "claude-opus-5-6",
+    effort: "high",
+    speed: "fast",
+    said: "Opus/high",
+    also: "",
+  },
+  {
+    id: "older",
+    lab: "anthropic",
+    model: "claude-sonnet-5-5",
+    effort: "medium",
+    speed: "standard",
+    said: "Sonnet 5.5/medium",
+    also: "",
+  },
+  {
+    id: "dated",
+    lab: "anthropic",
+    model: "claude-haiku-4-5-20251001",
+    effort: null,
+    speed: "standard",
+    said: "Haiku 4.5",
+    also: "",
+  },
+  {
+    id: "asked",
+    lab: "anthropic",
+    model: "haiku",
+    effort: "low",
+    speed: null,
+    said: "Haiku ?/low",
+    also: "Speed not known",
+  },
+  {
+    id: "codex",
+    lab: "openai",
+    model: "gpt-6.3-astra",
+    effort: "high",
+    speed: "fast",
+    said: "Astra/high",
+    also: "",
+  },
+  {
+    id: "quick",
+    lab: "openai",
+    model: "gpt-6.2-sol",
+    effort: "xhigh",
+    speed: "ultrafast",
+    said: "Sol/xhigh",
+    also: "",
+  },
+  {
+    id: "long",
+    lab: "openai",
+    model: "gpt-6.2-astra",
+    effort: "persistent",
+    speed: "ultrafast",
+    said: "Astra 6.2/persistent",
+    also: "",
+  },
+  {
+    id: "silent",
+    lab: "openai",
+    model: "gpt-5.6-luna",
+    effort: "medium",
+    speed: null,
+    said: "Luna 5.6/medium",
+    also: "Speed not known",
+  },
+  {
+    id: "strange",
+    lab: "openai",
+    model: "gpt-6.3-astra-preview-large",
+    effort: "medium",
+    speed: "fast",
+    said: "gpt-6.3-astra-preview-large/medium",
+    also: "",
+  },
+  {
+    id: "stranger",
+    lab: "openai",
+    model: "gpt-6.3-astra-mini",
+    effort: "medium",
+    speed: null,
+    said: "gpt-6.3-astra-mini/medium",
+    also: "Speed ?",
+  },
+  {
+    id: "third",
+    lab: "mistral",
+    model: "mistral-large-3",
+    effort: "high",
+    speed: null,
+    said: "mistral-large-3/high",
+    also: "Speed ?",
+  },
+  {
+    id: "nameless",
+    lab: "openai",
+    model: null,
+    effort: null,
+    speed: null,
+    said: "Model not known",
+    also: "Speed not known",
+  },
+];
+const modelFloor: readonly Agent[] = models.map(
+  ({ id, lab, model, effort, speed }, place) =>
+    agent(id, {
+      lab,
+      model,
+      effort,
+      speed,
+      title: `Lighthouse dev lead ${place + 1}`,
+      status: (["working", "idle", "working"] as const)[place % 3] ?? "idle",
+      open_url: "https://example.com/made-up",
+      ticket: card(`#${String(100 + place).padStart(4, "0")}`, {
+        title: "Count the ships that pass at night",
+      }),
+    }),
+);
+
+interface ModelCell {
+  readonly id: string | undefined;
+  readonly said: string;
+  /** What the eye gets of a speed that nobody knows. */
+  readonly also: string;
+  /** Whether all of that is inside of the cell. */
+  readonly isWhole: boolean;
+}
+
+/** What each row says of its model, from top to bottom. It runs in the page. */
+function modelCells(): ModelCell[] {
+  return [...document.querySelectorAll<HTMLElement>("[data-agent]")].map(
+    (line) => {
+      const box = line.querySelector(".model");
+      const name = box?.querySelector("bdi");
+      const also = [
+        ...line.querySelectorAll(".no-speed, .no-speed-short"),
+      ].filter((one) => {
+        const { clipPath, display } = getComputedStyle(one);
+        return display !== "none" && clipPath === "none";
+      });
+      const end = box?.getBoundingClientRect() ?? new DOMRect();
+      const texts = [name, ...also].map(
+        (one) => one?.getBoundingClientRect() ?? new DOMRect(),
+      );
+      return {
+        id: line.dataset["agent"],
+        said: name?.textContent ?? "",
+        also: also.map((one) => one.textContent).join(", "),
+        isWhole: texts.every(
+          ({ width, right, bottom }) =>
+            width > 0 && right <= end.right + 1 && bottom <= end.bottom + 1,
+        ),
+      };
+    },
+  );
+}
 const oneLongWord = "a".repeat(300);
 
 /** Each row from top to bottom, as far to the right as it is deep: ` b` stands under `a`. */
@@ -298,6 +469,19 @@ const scenes: readonly {
     name: "busy",
     events: [at(laptop()), ...all(busyFloor), lit(busyLight)],
     folded: ["reader"],
+  },
+  {
+    name: "models",
+    events: [
+      at(laptop()),
+      ...all(modelFloor),
+      is(agent("helped", { title: "Lighthouse architect" })),
+      is(subagent("helper", "helped", { title: "Take the pictures" })),
+      ...modelFloor
+        .filter(({ id }) => id === "quick" || id === "silent")
+        .map((one) => now(one, "waiting")),
+    ],
+    folded: ["helped"],
   },
   {
     name: "sprints",
@@ -652,11 +836,11 @@ describe("The tree in a browser", () => {
         exactly(first, "Lighthouse architect"),
         exactly(first, "Unknown"),
         exactly(first, "Runs 2 commands"),
-        exactly(first, "opus/high"),
+        exactly(first, "Opus ?/high"),
         exactly(second, "Lamp dev lead"),
         exactly(second, "Unknown"),
         exactly(second, "#0007"),
-        exactly(second, "astra/high"),
+        exactly(second, "Astra ?/high"),
       ),
     ).resolves.toBe(true);
     await expect(isBrokenInto(page)).resolves.toBe(false);
@@ -1055,11 +1239,125 @@ describe("The tree in a browser", () => {
     });
     await row(page, "model").waitFor();
     const model = row(page, "neither").locator(".model");
-    await expect(model.textContent()).resolves.toBe("Model not known");
+    await expect(model.locator("bdi").textContent()).resolves.toBe(
+      "Model not known",
+    );
     await expect(model.getAttribute("class")).resolves.toMatch(/missing/u);
     await expect(
-      row(page, "model").locator(".model").textContent(),
-    ).resolves.toBe("opus");
+      row(page, "model").locator(".model bdi").textContent(),
+    ).resolves.toBe("Opus ?");
+    await expect(
+      row(page, "neither").locator(".runs").getAttribute("title"),
+    ).resolves.toBe("Model not known, Standard speed");
+  });
+
+  it.for(
+    Object.entries(fonts).flatMap(([font, letters]) =>
+      [1600, 1720, 2560].map((width) => ({ font, letters, width })),
+    ),
+  )(
+    "Every model's name is whole at $width pixels, with $font",
+    async ({ letters, width }) => {
+      const { page } = await open({
+        viewport: { width, height: 900 },
+        floor: [at(laptop()), ...all(modelFloor)],
+      });
+      await row(page, "nameless").waitFor();
+      await page.evaluate(widen, letters);
+      // Their titles have them in the order of the list.
+      await expect(page.evaluate(modelCells)).resolves.toStrictEqual(
+        models.map(({ id, said, also }) => ({ id, said, also, isWhole: true })),
+      );
+    },
+  );
+
+  it.for([
+    { width: 400, still: ["y"], also: "Speed not known" },
+    { width: 600, still: ["y"], also: "Speed ?" },
+    { width: 900, still: ["x", "y"], also: "Speed ?" },
+    { width: 1280, still: ["x", "y"], also: "Speed ?" },
+    { width: 1600, still: ["x", "y"], also: "Speed not known" },
+  ] as const)(
+    "A speed has its mark or its words, and moves no row, at $width pixels",
+    async ({ width, still, also }) => {
+      const { page, standIn } = await open({
+        viewport: { width, height: 900 },
+        floor: [at(laptop()), is(agent("one")), is(agent("two"))],
+      });
+      const cell = row(page, "one").locator(".runs");
+      const name = cell.locator("bdi");
+      await name.waitFor();
+      const rows = await layout(page);
+      const place = await placeOf(name);
+      const seen: unknown[] = [];
+      for (const [speed, whole] of [
+        ["standard", "Standard speed"],
+        ["fast", "Fast"],
+        ["ultrafast", "Ultrafast"],
+        [null, "Speed not known"],
+      ] as const) {
+        standIn.send(is(agent("one", { speed })));
+        await vi.waitFor(async () => {
+          await expect(cell.getAttribute("title")).resolves.toBe(
+            `opus/high, ${whole}`,
+          );
+        });
+        const marks = await cell.locator("svg title").allTextContents();
+        const cells = await page.evaluate(modelCells);
+        seen.push([...marks, cells[0]?.also]);
+        await expect(layout(page)).resolves.toStrictEqual(rows);
+        const there = await placeOf(name);
+        expect(still.map((side) => there[side])).toStrictEqual(
+          still.map((side) => place[side]),
+        );
+      }
+      expect(seen).toStrictEqual([
+        [""],
+        ["Fast", ""],
+        ["Ultrafast", ""],
+        [also],
+      ]);
+    },
+  );
+
+  it("A screen reader gets the short name, the mark, and the lab's own name", async () => {
+    const { page } = await open({
+      viewport: { width: 1000, height: 900 },
+      floor: [at(laptop()), ...all(modelFloor)],
+    });
+    await row(page, "nameless").waitFor();
+    const chrome = await page.context().newCDPSession(page);
+    const { nodes } = await chrome.send("Accessibility.getFullAXTree");
+    const cells = nodes
+      .filter(({ role }) => role?.value === "gridcell")
+      .map(({ name, description }) => [
+        name?.value as unknown,
+        description?.value as unknown,
+      ]);
+    expect(cells).toContainEqual([
+      "Ultrafast Astra 6.2/persistent",
+      "gpt-6.2-astra/persistent, Ultrafast",
+    ]);
+    expect(cells).toContainEqual([
+      "Luna 5.6/medium Speed not known",
+      "gpt-5.6-luna/medium, Speed not known",
+    ]);
+  });
+
+  it("The old latest model gets its version when a newer one appears, and keeps it", async () => {
+    const { page, standIn } = await open({
+      floor: [at(laptop()), is(agent("old", { model: "claude-opus-5-6" }))],
+    });
+    const name = row(page, "old").locator(".model bdi");
+    await expect(name.textContent()).resolves.toBe("Opus/high");
+    standIn.send(is(agent("new", { model: "claude-opus-99" })));
+    await exactly(row(page, "new"), "Opus 99/high").waitFor();
+    await expect(name.textContent()).resolves.toBe("Opus 5.6/high");
+    standIn.send(left("new"));
+    await vi.waitFor(async () => {
+      await expect(row(page, "new").count()).resolves.toBe(0);
+    });
+    await expect(name.textContent()).resolves.toBe("Opus 5.6/high");
   });
 
   it.for([400, 860, 1000, 1280, 1720])(
@@ -1711,7 +2009,7 @@ describe("The tree in a browser", () => {
     async () => {
       await mkdir(pictures, { recursive: true });
       for (const colorScheme of ["light", "dark"] as const) {
-        for (const width of [400, 780, 1000, 1280, 1720]) {
+        for (const width of [400, 780, 1000, 1280, 1600, 1720]) {
           for (const { name, events, folded } of scenes) {
             const { page } = await open({
               colorScheme,
@@ -1740,7 +2038,7 @@ describe("The tree in a browser", () => {
           }
         }
       }
-      await expect(readdir(pictures)).resolves.toHaveLength(80);
+      await expect(readdir(pictures)).resolves.toHaveLength(120);
     },
     120_000,
   );

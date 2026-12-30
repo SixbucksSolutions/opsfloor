@@ -46,6 +46,8 @@ pub enum Rule {
     Fields,
     /// One of [`WORDS`].
     Word,
+    /// One of [`SPEEDS`], or null. Nothing else, not even yes or no.
+    Speed,
     /// A number from the first to the second. A wider one could hold a phone number, or the number of an account.
     Number(u64, u64),
     /// The start of a process, as a text of digits, in the way that Windows or Linux counts.
@@ -129,6 +131,9 @@ const FIELDS: &[(&str, Rule)] = &[
     ("effort", Rule::Word),
     ("perTurnEffort", Rule::Word),
     ("stop_reason", Rule::Word),
+    // It holds counts and prices too, and of all that only the speed stays
+    ("usage", Rule::Fields),
+    ("speed", Rule::Speed),
     ("permissionMode", Rule::Word),
     ("promptSource", Rule::Word),
     ("turnOrigin", Rule::Word),
@@ -265,6 +270,9 @@ pub const WORDS: &[&str] = &[
     "compact",
     "mode",
 ];
+
+/// The speeds of an answer, as the API's documentation names them (read on 2026-12-30). A recording may hold no other.
+pub const SPEEDS: &[&str] = &["standard", "fast"];
 
 /// The tools whose names a recording may hold.
 pub const TOOLS: &[&str] = &["Agent", "AskUserQuestion", "Bash", "PowerShell"];
@@ -411,6 +419,10 @@ fn check_fields(fields: &serde_json::Map<String, Value>, place: &str, found: &mu
 
 fn check_value(rule: Rule, value: &Value, place: &str, found: &mut Vec<Finding>) {
     match value {
+        _ if !fits_speed(rule, value) => found.push(Finding {
+            place: place.to_owned(),
+            what: "is no speed that we know",
+        }),
         Value::Null | Value::Bool(_) => {}
         Value::Object(fields) => {
             if matches!(rule, Rule::Fields | Rule::Text) {
@@ -452,6 +464,14 @@ fn check_value(rule: Rule, value: &Value, place: &str, found: &mut Vec<Finding>)
     }
 }
 
+/// Whether a value may stand where a speed is. For every other rule, this says yes.
+#[must_use]
+pub fn fits_speed(rule: Rule, value: &Value) -> bool {
+    rule != Rule::Speed
+        || value.is_null()
+        || value.as_str().is_some_and(|word| SPEEDS.contains(&word))
+}
+
 /// Whether a number may stand where its rule is.
 #[must_use]
 pub fn fits_number(rule: Rule, number: &Number) -> bool {
@@ -469,6 +489,7 @@ pub fn fits(rule: Rule, text: &str) -> bool {
     match rule {
         Rule::Fields => text == REMOVED,
         Rule::Word => WORDS.contains(&text),
+        Rule::Speed => SPEEDS.contains(&text),
         Rule::Number(..) | Rule::Flag => false,
         Rule::ProcessStart => is_process_start(text),
         Rule::Model => is_model(text),
