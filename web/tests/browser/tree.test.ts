@@ -34,6 +34,7 @@ import {
   open,
   overhang,
   part,
+  placeOf,
   row,
   see,
   stands,
@@ -396,6 +397,133 @@ function noteClicks(): void {
     Object.assign(globalThis, {
       opened: link instanceof HTMLAnchorElement ? link.href : "No link",
     });
+  });
+}
+
+/**
+ * Clicks what folds or opens this branch, and stops all that then moves in the tree at this time after its start. Gives how long each of it takes. It
+ * runs in the page in one go, so that a slow computer cannot miss the moment.
+ */
+async function clickAndStop(
+  page: Page,
+  id: string,
+  time: number,
+): Promise<number[]> {
+  const lengths = await page.waitForFunction(
+    ([agentId, moment]) => {
+      // It is called once in each frame, and clicks at the first one.
+      const marks = document.documentElement.dataset;
+      if (marks["clicked"] === undefined) {
+        marks["clicked"] = "";
+        document
+          .querySelector<HTMLElement>(`[data-agent="${agentId}"] .fold`)
+          ?.click();
+      }
+      // Svelte starts a row in the next frame, after an empty animation without any length.
+      const started = document
+        .getAnimations()
+        .filter(
+          ({ effect, playState }) =>
+            playState !== "paused" && Number(effect?.getTiming().duration) > 0,
+        );
+      const hasRow = started.some(
+        ({ effect }) =>
+          effect instanceof KeyframeEffect &&
+          effect.target?.matches("[data-agent]") === true,
+      );
+      if (!hasRow) {
+        return false;
+      }
+      delete marks["clicked"];
+      return started.map((one) => {
+        one.pause();
+        one.currentTime = moment;
+        return Number(one.effect?.getTiming().duration);
+      });
+    },
+    [id, time] as const,
+  );
+  const found = await lengths.jsonValue();
+  return found === false ? [] : found;
+}
+
+/** Those that take less than Terry asked for, or more. */
+const wrongOf = (lengths: readonly number[]): number[] =>
+  lengths.filter((length) => length < 200 || length > 300);
+
+/** Lets all go on that was stopped. */
+const goOn = async (page: Page): Promise<void> =>
+  page.evaluate(() => {
+    for (const one of document.getAnimations()) {
+      one.play();
+    }
+  });
+
+const moving = async (page: Page): Promise<number> =>
+  page.evaluate(() => document.getAnimations().length);
+
+type Layout = Awaited<ReturnType<typeof layout>>;
+
+/** Folds these as another tab does, and waits until nothing moves. */
+async function beginWith(page: Page, folded: readonly string[]): Promise<void> {
+  await foldOnly(page, folded);
+  await vi.waitFor(async () => {
+    await expect(row(page, "b").count()).resolves.toBe(1 - folded.length);
+    await expect(moving(page)).resolves.toBe(0);
+  });
+}
+
+/** How far each row is from the end of the one above it, in whole pixels. */
+const gapsOf = (rows: Layout): number[] =>
+  rows
+    .slice(1)
+    .map(({ top }, place) =>
+      Math.abs(
+        Math.round(top - (rows[place]?.top ?? 0) - (rows[place]?.height ?? 0)),
+      ),
+    );
+
+/** The rows that are not where they were, or not as high, by a pixel or more. */
+const jumpsOf = (before: Layout, after_: Layout): Layout =>
+  after_.filter(({ id, top, height }) => {
+    const was = before.find((one) => one.id === id);
+    return (
+      was === undefined ||
+      Math.abs(top - was.top) >= 1 ||
+      Math.abs(height - was.height) >= 1
+    );
+  });
+
+/** Whether each row is open that a screen reader gets. It is from Chrome itself, since Playwright's own list has what is `inert` too. */
+async function heardRows(page: Page): Promise<unknown[]> {
+  const chrome = await page.context().newCDPSession(page);
+  const { nodes } = await chrome.send("Accessibility.getFullAXTree");
+  return nodes
+    .filter(({ ignored, role }) => !ignored && role?.value === "row")
+    .map(
+      ({ properties = [] }) =>
+        properties.find(({ name }) => name === "expanded")?.value
+          .value as unknown,
+    );
+}
+
+/** Notes each row that Svelte moves, for `markOf`. It runs in the page. */
+function noteMotion(): void {
+  const moved: string[] = [];
+  Object.assign(globalThis, { mark: moved });
+  // oxlint-disable-next-line typescript/unbound-method -- The proxy calls it on the element that it was called on.
+  Element.prototype.animate = new Proxy(Element.prototype.animate, {
+    apply: (
+      animate,
+      element: HTMLElement,
+      given: Parameters<Element["animate"]>,
+    ): Animation => {
+      const animation = Reflect.apply(animate, element, given);
+      if (Number(animation.effect?.getTiming().duration) > 0) {
+        moved.push(element.dataset["agent"] ?? "none");
+      }
+      return animation;
+    },
   });
 }
 
@@ -1085,6 +1213,130 @@ describe("The tree in a browser", () => {
     await reload(page);
     await row(page, "f").waitFor();
     await expect(linesOf(page)).resolves.toStrictEqual(opened);
+  });
+
+  it.for([
+    { name: "folds", folded: [], lines: ["a", "e"] },
+    { name: "opens", folded: ["a"], lines: ["a", " b", "  c", " d", "e"] },
+  ])(
+    "A branch $name in 200 to 300 ms, with the rows below right behind it",
+    async ({ folded, lines }) => {
+      const { page } = await open({
+        viewport: { width: 1600, height: 900 },
+        floor: [at(laptop()), ...all(family)],
+      });
+      await beginWith(page, folded);
+      // Three rows and the arrow.
+      const lengths = await clickAndStop(page, "a", 60);
+      expect(lengths).toHaveLength(4);
+      expect(wrongOf(lengths)).toStrictEqual([]);
+      // Each row begins where the one above it ends. The first is open, and the last still closed.
+      const rows = await layout(page);
+      expect(gapsOf(rows)).toStrictEqual([0, 0, 0, 0]);
+      const [top, first] = rows.map(({ height }) => height);
+      expect([first, rows.at(-2)?.height]).toStrictEqual([top, 0]);
+      await goOn(page);
+      await shows(page, ...lines);
+    },
+  );
+
+  it("What is true is there at the start of a fold", async () => {
+    const { page } = await open({
+      floor: [
+        at(laptop()),
+        ...all(family),
+        lit({ calls: [call("c", { agent: "c" })] }),
+      ],
+    });
+    await exactly(part(page, "light"), "C").first().waitFor();
+    await shows(page, "a", " b", "  c", " d", "e");
+    const calling = await part(page, "light").innerHTML();
+    await clickAndStop(page, "a", 30);
+    const top = row(page, "a");
+    await expect(
+      see(top.getByText("1 of 3 folded needs you", { exact: true })),
+    ).resolves.toBe(true);
+    await expect(part(page, "light").innerHTML()).resolves.toBe(calling);
+    await expect(focused(page)).resolves.toBe("DIV a");
+    // Only the two that stay, and the first of them is folded.
+    await expect(heardRows(page)).resolves.toStrictEqual([false, undefined]);
+    // The first of those that close is still there for the eye, and takes no click.
+    const { x, y } = await placeOf(row(page, "b"));
+    const hit = await page.evaluate(
+      ([left_, top_]) =>
+        document.elementFromPoint(left_, top_)?.closest("[data-agent], section")
+          ?.tagName,
+      [x + 30, y + 10] as const,
+    );
+    expect(hit).toBe("SECTION");
+  });
+
+  it.for([
+    { name: "closes", folded: [] },
+    { name: "opens", folded: ["a"] },
+  ])(
+    "A second click turns a branch around that $name, without a jump",
+    async ({ folded }) => {
+      const { page } = await open({ floor: [at(laptop()), ...all(family)] });
+      await beginWith(page, folded);
+      const before = await layout(page);
+      await clickAndStop(page, "a", 60);
+      const there = await layout(page);
+      const lengths = await clickAndStop(page, "a", 0);
+      expect(lengths.length).toBeGreaterThan(0);
+      expect(jumpsOf(there, await layout(page))).toStrictEqual([]);
+      await goOn(page);
+      await vi.waitFor(async () => {
+        await expect(moving(page)).resolves.toBe(0);
+        await expect(layout(page)).resolves.toStrictEqual(before);
+      });
+    },
+  );
+
+  it("No news is animated, and no first drawing", async () => {
+    const { page, standIn } = await open({
+      floor: [at(laptop()), ...all(family)],
+    });
+    await page.addInitScript(noteMotion);
+    await reload(page);
+    await shows(page, "a", " b", "  c", " d", "e");
+    standIn.send(left("c"), is(agent("f", { title: "F", parent: "a" })));
+    await shows(page, "a", " b", " d", " f", "e");
+    await foldOnly(page, ["a"]);
+    await shows(page, "a", "e");
+    await expect(markOf(page)).resolves.toStrictEqual([]);
+
+    await clickAndStop(page, "a", 60);
+    // News in the middle of it, of a row that is still opening and of a new one.
+    standIn.send(left("d"), is(agent("g", { title: "G", parent: "a" })));
+    await shows(page, "a", " b", " f", " g", "e");
+    await goOn(page);
+    await vi.waitFor(async () => {
+      await expect(moving(page)).resolves.toBe(0);
+    });
+    await shows(page, "a", " b", " f", " g", "e");
+    await expect(markOf(page)).resolves.toStrictEqual(["b", "d", "f"]);
+  });
+
+  it("Who wants less motion gets none", async () => {
+    const { page } = await open({
+      reducedMotion: "reduce",
+      floor: [at(laptop()), ...all(family)],
+    });
+    await shows(page, "a", " b", "  c", " d", "e");
+    const click = async (): Promise<[number, number]> =>
+      row(page, "a")
+        .locator(".fold")
+        .evaluate((button: HTMLElement) => {
+          button.click();
+          // The browser starts what CSS moves when it works out how the page looks, and this makes it do so.
+          return [
+            document.querySelectorAll("[data-agent]").length,
+            document.getAnimations().length,
+          ];
+        });
+    await expect(click()).resolves.toStrictEqual([2, 0]);
+    await expect(click()).resolves.toStrictEqual([5, 0]);
   });
 
   it("A page whose storage is blocked still folds, until the next reload", async () => {

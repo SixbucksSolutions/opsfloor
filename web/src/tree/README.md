@@ -11,6 +11,7 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the left 
 | `pieces.ts`, `CutText.svelte` | Cut a title where it says the same as its neighbors |
 | `folds.svelte.ts` | Remembers what a person has folded |
 | `stillness.svelte.ts` | Says when no row may move, because somebody points at the tree |
+| `unroll.ts` | Opens and closes the rows of a branch over 250 ms |
 | `Tree.svelte` | The list, the keyboard, and the machines that do not report |
 | `AgentRow.svelte` | A row's place, its color and its branch |
 | `AgentCells.svelte`, `Unshown.svelte` | What a row says, and what stands there when that cannot be drawn |
@@ -49,6 +50,10 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the left 
 
 - **While the pointer moves over the tree, and for 4 seconds after that, every row stays where it is,** for 10 seconds at the most. What a row says is still from the last
   news, and so is what a folded branch says of those in it, somebody new too. One that has left says "Ended", and one that is new comes afterwards. The light and the header have it at once.
+- **Only a fold or an unfold by a person is animated,** over 250 ms, and not for who wants less motion. Terry, 2026-12-30: "do a 200-300 ms animation when expanding or collapsing". A
+  row that comes or goes by news, by a reload or by a fold in another tab does so at once, and there the arrow alone turns.
+- **What is true is there at the start of it.** The folded row says at once who needs a person, and a row that is closing is `inert`: it takes no click and no focus, and a screen reader
+  does not have it. Code that looks for a row MUST leave out `[inert]`.
 - **The list is flat,** and `aria-level` says how deep a row is. So a row that gets another place keeps its element, and the keyboard its place.
 - **When the row with the focus leaves,** the next one gets the focus, or else the one before. When its branch is folded in another tab, the folded row gets it.
 
