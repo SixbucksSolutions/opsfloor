@@ -3,6 +3,7 @@
 use std::{
     error::Error,
     io::{self, Write},
+    pin::pin,
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -17,8 +18,9 @@ use opsfloor_core::{
 };
 use tokio::{
     runtime::{Handle, Runtime},
+    select,
     sync::oneshot,
-    time::{Instant, advance, sleep, timeout},
+    time::{Instant, sleep, timeout},
 };
 use tracing::subscriber::DefaultGuard;
 
@@ -225,21 +227,35 @@ impl Source for Lends {
 #[tokio::test(start_paused = true)]
 async fn a_report_that_waited_while_the_loop_was_held_up_is_no_silence() {
     let (lend, lent) = oneshot::channel();
-    let router = start(vec![Box::new(Lends(lend))]);
+    let sources: Vec<Box<dyn Source>> = vec![Box::new(Lends(lend))];
+    let (asker, driver) = Driver::new(sources, |_| Ok(Handle::current()));
+    let router = router(asker);
     let reporter = lent.await.unwrap();
-    reporter
-        .send(Report::Snapshot(vec![titled("0")]))
-        .await
-        .unwrap();
-    let mut page = Page::open(&router).await;
-    page.until(|page| page.status("chat").is_some()).await;
+    // The loop runs only while the test lets it.
+    let mut running = pin!(driver.run());
+    let mut page = select! {
+        () = &mut running => panic!("The loop ended"),
+        page = async {
+            let first = Report::Snapshot(vec![titled("0")]);
+            reporter.send(first).await.unwrap();
+            let mut page = Page::open(&router).await;
+            page.until(|page| page.status("chat").is_some()).await;
+            page
+        } => page,
+    };
 
-    // The loop gets to run only after both: the report lies there, and its time is over.
+    // It is held up. When it goes on, the report lies there, and the source's time is over.
     reporter.send(Report::Heartbeat).await.unwrap();
-    advance(Duration::from_mins(1)).await;
-    reporter.send(Report::Gone(chat())).await.unwrap();
+    sleep(Duration::from_mins(1)).await;
 
-    let next = page.next_change().await;
+    let next = select! {
+        () = &mut running => panic!("The loop ended"),
+        next = async {
+            sleep(Duration::from_secs(1)).await;
+            reporter.send(Report::Gone(chat())).await.unwrap();
+            page.next_change().await
+        } => next,
+    };
     assert!(matches!(next, Event::AgentLeft { .. }), "{next:?}");
 }
 
