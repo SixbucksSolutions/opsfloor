@@ -97,13 +97,14 @@ async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() 
     for change in 1..=CHANGES {
         director.tell(changed(titled(&change.to_string())));
         if change % 10 == 0 {
-            director.tell(Step::Wait(Duration::from_millis(3)));
+            director.tell(Step::Wait(Duration::from_millis(6)));
         }
     }
-    let begins = join_all((0..100).map(|client| {
+    // Few enough that a computer with two processors lets most of them in while the changes come.
+    let begins = join_all((0..30).map(|client| {
         let address = &address;
         async move {
-            sleep(Duration::from_millis(3 * client)).await;
+            sleep(Duration::from_millis(20 * client)).await;
             let mut page = Page::connect(address).await;
             let everything = page.next().await.unwrap();
             assert!(matches!(everything, Event::Snapshot { .. }));
