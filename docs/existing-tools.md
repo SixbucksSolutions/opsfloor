@@ -182,7 +182,7 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **What tells the two apart is the reviewer's own thread, tried on 2026-12-30 on Linux.** When the reviewer answers, a turn of that thread is open when the hook runs, or starts right after, within 0.02 seconds in all tries. When a person is
   asked, there is none. While the reviewer is busy, it answers a second prompt with no line on file.
 - **`approvals_reviewer` in the thread's file does not tell them apart.** After a switch it was wrong in both directions. With `auto_review`, the reviewer answered under the policy `on-request`, and the person was asked under `untrusted`.
-- **A reviewer whose input gets too large hands the prompt to the person,** after its turn has begun. Tried twice on 2026-12-30 on Linux: that turn failed after 6 and 10 seconds, its `task_complete` had an `error` that is not
+- **A reviewer whose input gets too large hands the prompt to the person,** after its turn has begun. Tried several times on 2026-12-30 on Linux: that turn failed after 8 ms to 15 s, its `task_complete` had an `error` that is not
   null, and the server said `waitingOnApproval`.
 - **The hook does not say when the prompt is answered.** A denial is in the thread's file at once. A yes shows with the output of the call: when the command has ended, or sooner when the call gives back what it has so far, after 30 seconds for an `exec` and 10 for a `wait` (read at 0.180.0). While a person is asked, Codex holds these outputs back, tried on 2026-12-30 on Linux ([the rule](contract.md#a-prompt-for-permission)).
 
@@ -191,6 +191,10 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **A question to Terry can outlive its turn.** The GPT-6 models ask with `request_user_input_async`. Its output is there at once, the turn ends and the chat is idle, with the question still open. An older model waits inside the turn.
 - **A connected tool that asks a person something runs no hook,** and the file has only an open tool call.
 - **A subagent's file can begin with a copy of its parent's history,** with a second `session_meta`. The first one is its own.
+- **A review can outlive the turn that asked.** That turn ended, the review failed 7 seconds later, and Codex asked nobody.
+- **Going back to an earlier message in a chat makes a new file for the same thread,** `rollout-<time>-<thread>_<new id>.jsonl`, within 0.02 seconds. The old file is let go of and not written again. The new one names it in `history_base`
+  and lacks the older messages.
+- **Windows does not say that a file grows while its writer has it open.** Measured with files of our own on GitHub's Windows Server 2025. A reader there has to look again by itself.
 - **`/proc/locks` sometimes leaves out a lock that is held,** in 47 of 1.3 million reads and more often under load. `/proc/<pid>/fdinfo` still had it.
 - **Codex ties its trust to a hook's whole entry and to its place in the list.** Another path, another time limit, or a hook put in front of it loses the trust, and that hook no longer runs. A new program at the same path keeps it.
 - **On Windows, Codex starts each hook through PowerShell** (read in its source). That start took about 0.14 seconds with 5.1 and 0.22 seconds with 7.7, tried on a test host.

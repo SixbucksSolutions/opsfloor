@@ -112,7 +112,7 @@ In the other order nothing breaks, and Codex reports a failed hook each time.
 
 - **A question from a connected tool,** such as an MCP server that asks you to fill something in. Codex runs no hook for it.
 - **Who answers.** With "Approve for me", Codex's own reviewer answers most prompts, and the hook runs for those too. OpsFloor tells them apart by the reviewer's own record, so the light stays calm for them. When a prompt is too large for the reviewer, Codex asks
-  you after all, 6 to 10 seconds later (tried twice on Linux on 2026-12-30). OpsFloor sees that too, and the light comes on then.
+  you after all, at once or up to 15 seconds later (tried on Linux on 2026-12-30). OpsFloor sees that too, and the light comes on then.
 
 ## Not tried
 
