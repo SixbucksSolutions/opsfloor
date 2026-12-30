@@ -43,7 +43,7 @@ npm start
 - **The first start takes some minutes,** since it builds the program. After that it takes seconds.
 - **The page opens in your browser,** at `http://opsfloor.localhost:8822`. Once it has opened there, you can bookmark that address: it works whenever OpsFloor
   runs, and after each new start.
-- **Each start opens one more tab.** `npm start -- --no-browser` does not. A tab or a bookmark that you have already goes on working.
+- **Each start opens one more tab.** `node tools/start.ts --no-browser` does not. A tab or a bookmark that you have already goes on working.
 - **To stop it,** press Ctrl+C in its window, or close the window. An open page says that it has no news, and goes on by itself after the next start.
   After Ctrl+C the prompt can come back about a second before the line "OpsFloor has ended".
 - **When a browser is refused,** stop OpsFloor and start it again. That lets in the browser that opens.
@@ -51,7 +51,8 @@ npm start
   for links, and each browser has to be let in once.
 - **When the port is taken,** OpsFloor probably runs already, in another window.
 - **To bring it up to date:** stop it, `git pull`, and start it again.
-- **`npm start -- --help`** shows what else it can be told.
+- **`node tools/start.ts --help`** shows what else it can be told. It is what `npm start` runs. In PowerShell, `npm start -- --drill` failed with "Unknown cli flag"
+  (seen on 2026-12-30 with PowerShell 7.7.1), so a flag goes to the script itself.
 
 On Linux and macOS it is the same, with Git, Node and rustup from wherever you get them. macOS was not tried.
 

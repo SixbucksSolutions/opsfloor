@@ -1,8 +1,8 @@
 // Starts OpsFloor: `npm start`. It builds the page and the program first, which takes a moment only after a change.
 //
 //     npm start                          Opens the page in the browser
-//     npm start -- --no-browser          Does not
-//     npm start -- --help                All that the program can be told
+//     node tools/start.ts --no-browser   Does not
+//     node tools/start.ts --help         All that the program can be told. PowerShell may keep the `--` that npm needs before a flag
 import { spawn } from "node:child_process";
 import process from "node:process";
 import { install } from "./install.ts";

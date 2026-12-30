@@ -8,7 +8,7 @@ repository](../../README.md#start-it).
 
 A drill makes one of OpsFloor's sources silent on purpose, to see that the page notices it. What the source watches is not touched.
 
-1. **Start OpsFloor for it:** `npm start -- --drill`. If it runs already, stop it first. The page says the whole time that this is a drill, and OpsFloor's
+1. **Start OpsFloor for it:** `node tools/start.ts --drill`. If it runs already, stop it first. The page says the whole time that this is a drill, and OpsFloor's
    window names each source with the command that silences it.
 2. **Silence a source, from another window:** `opsfloor --silence claude-sessions@laptop`. Up to 45 seconds later, the page says that it cannot see it.
 3. **Let it speak again:** `opsfloor --speak claude-sessions@laptop`. Everything is right at once, with what happened in the silence.
