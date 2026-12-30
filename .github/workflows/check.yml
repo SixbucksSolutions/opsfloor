@@ -1,0 +1,49 @@
+# The same command that everybody runs before a push (ADR 0010). It is needed here too: a merge does not run the hook, and a
+# hook can be skipped. Both systems MUST pass.
+name: Check
+
+on:
+  pull_request: {}
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A new push to a pull request stops the run for the old one. On main, each commit is checked to the end.
+concurrency:
+  group: check-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Check on ${{ matrix.system }}
+    strategy:
+      # What fails on one system alone is worth knowing.
+      fail-fast: false
+      matrix:
+        system: [ubuntu-26.04, windows-2025]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    steps:
+      # Each action is named by its commit, since a tag can be moved to other code.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: "**/package-lock.json"
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/registry/index
+            target
+          key: cargo-${{ matrix.system }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+      # GitHub sets CI, so this changes nothing, and a wrong format fails.
+      - run: npm run check

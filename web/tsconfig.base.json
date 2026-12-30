@@ -1,0 +1,32 @@
+{
+  // How strict TypeScript is with everything in web/. The other files here say which of it each program reads.
+  "compilerOptions": {
+    // `strict` and what it leaves off that finds real mistakes.
+    "strict": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "exactOptionalPropertyTypes": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedIndexedAccess": true,
+    "noUncheckedSideEffectImports": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    // The declarations of packages are not ours to correct.
+    "skipLibCheck": true,
+    // Vite builds. TypeScript only reads.
+    "noEmit": true,
+    "target": "esnext",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["esnext", "dom", "dom.iterable"],
+    "types": ["vite/client"],
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    // As in tools/: an import names the file that is there.
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true
+  }
+}

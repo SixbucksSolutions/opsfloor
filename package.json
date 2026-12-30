@@ -1,0 +1,10 @@
+{
+  "name": "opsfloor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "node tools/setup.ts",
+    "check": "node tools/check.ts",
+    "generate": "node tools/generate.ts"
+  }
+}

@@ -1,0 +1,5 @@
+# For editors, which ask Prettier alone. tools/files.ts has the same list for the hook and for the check.
+# rumdl formats Markdown, npm writes the lock files, and a recording is left as it was recorded.
+*.md
+package-lock.json
+recordings/

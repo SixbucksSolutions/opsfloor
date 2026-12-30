@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    // `strict` and what it leaves off that finds real mistakes. web/tsconfig.json has the same.
+    "strict": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
+    "exactOptionalPropertyTypes": true,
+    "noFallthroughCasesInSwitch": true,
+    "noImplicitOverride": true,
+    "noImplicitReturns": true,
+    "noPropertyAccessFromIndexSignature": true,
+    "noUncheckedIndexedAccess": true,
+    "noUncheckedSideEffectImports": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    // The declarations of packages are not ours to correct.
+    "skipLibCheck": true,
+    // Node runs these files as they are, so there is nothing to build, and only what Node can leave out is allowed.
+    "noEmit": true,
+    "erasableSyntaxOnly": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "isolatedModules": true,
+    "target": "esnext",
+    "module": "nodenext",
+    "lib": ["esnext"],
+    "types": ["node"],
+    // ESLint's settings are JavaScript.
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": ["."]
+}

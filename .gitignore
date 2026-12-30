@@ -1,0 +1,18 @@
+# Each session of Claude Code works in a worktree of its own, inside the main checkout.
+/.claude/worktrees/
+# What one person chose for a checkout.
+/.claude/settings.local.json
+
+# What Cargo builds.
+target/
+
+# What npm and uv install. No slash at the end, here and below, since the tests of the hook put a link in its place.
+node_modules
+.venv
+
+# What the page's build makes.
+/web/dist/
+
+# What the tools remember between two runs.
+/tools/.cache
+__pycache__/

@@ -1,0 +1,6 @@
+# The one Rust that builds and checks OpsFloor, on every computer. rustup reads this by itself.
+# A new version comes in a commit of its own that passes every check (docs/adr/0012).
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt", "rust-analyzer"]

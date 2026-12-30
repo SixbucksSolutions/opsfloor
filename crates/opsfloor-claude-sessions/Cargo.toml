@@ -1,0 +1,28 @@
+[package]
+name = "opsfloor-claude-sessions"
+description = "The source that knows which Claude Code sessions run and what each does"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+# What the story that fills this crate can be seen to need. It MAY take out what it does not use.
+[dependencies]
+notify.workspace = true
+opsfloor-claude.workspace = true
+opsfloor-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints]
+workspace = true
