@@ -1,0 +1,11 @@
+//! The source that knows which Codex agents run and what each does.
+
+// Until the story uses them, so that it finds its libraries in the lock file. The story removes this block, and from Cargo.toml what
+// it did not need. That changes `Cargo.lock` too, which is committed with it. Cargo reports only some of the dependencies that nobody
+// uses, so the list SHOULD be read once more by hand.
+use {
+    jiff as _, notify as _, opsfloor_codex as _, opsfloor_core as _, serde_json as _,
+    thiserror as _, tokio as _, tracing as _,
+};
+#[cfg(test)]
+use {opsfloor_recordings as _, tempfile as _, tracing_subscriber as _};
