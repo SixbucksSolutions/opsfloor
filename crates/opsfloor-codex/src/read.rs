@@ -37,9 +37,9 @@ const PACKED: &str = "zst";
 /// A prompt for permission, as OpsFloor's hook noted it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Prompt {
-    /// The turn in which Codex asked. `None` when the note does not say it.
+    /// The turn that Codex named when it asked, `None` when the note does not say it. A script in the background can ask in a later one than that.
     pub turn_id: Option<String>,
-    /// When the hook ran. That is right before Codex asks.
+    /// Since when a person is asked, by [`asks_a_person_since`](crate::thread::asks_a_person_since): when the hook ran, or when a review failed.
     pub asked_at: Timestamp,
 }
 
@@ -70,7 +70,8 @@ pub trait Reader: Send {
     /// While nothing says so, it is `false`. An answer shows with the output of the call in which Codex asked, which can come some time after it, and
     /// for two prompts side by side only when both are answered. So a prompt can look open for longer than it was, and MUST NOT look answered
     /// while it waits: the output of another call that ran beside it, or the end of another command, does not end it. It says nothing about who
-    /// answers: [`Thread::reviewed`] does, for the reviewer's thread.
+    /// answers: [`asks_a_person_since`](crate::thread::asks_a_person_since) does, and MUST be asked first, since it gives the moment that belongs into
+    /// the prompt.
     fn is_over(&self, prompt: &Prompt) -> bool;
 }
 

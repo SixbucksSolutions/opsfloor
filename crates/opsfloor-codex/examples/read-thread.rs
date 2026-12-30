@@ -52,7 +52,11 @@ fn main() {
                 println!(
                     "    {} turns, {of_a_person} of a person, {} failed, {}, {} open questions{}",
                     thread.turns.len(),
-                    thread.turns.iter().filter(|turn| turn.failed).count(),
+                    thread
+                        .turns
+                        .iter()
+                        .filter(|turn| turn.failed.is_some())
+                        .count(),
                     if thread.open_turn().is_some() {
                         "one of them open"
                     } else {

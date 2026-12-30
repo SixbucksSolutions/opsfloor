@@ -10,6 +10,8 @@ use serde::{
     de::{Error, IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
 
+use crate::thread::Failure;
+
 /// How many characters of a title are kept.
 const TITLE: usize = 200;
 
@@ -71,7 +73,7 @@ pub(super) struct Payload {
     #[serde(deserialize_with = "loose")]
     pub(super) turn_attribution: Option<Attribution>,
     #[serde(deserialize_with = "loose")]
-    pub(super) error: Present,
+    pub(super) error: Failed,
 
     // Of a call and its output
     #[serde(deserialize_with = "loose")]
@@ -171,9 +173,48 @@ pub(super) struct Spawn {
     pub(super) agent_path: Option<String>,
 }
 
-/// Whether there is anything but `null`.
+/// What the error of a turn means. Its text is not kept.
 #[derive(Clone, Copy, Default)]
-pub(super) struct Present(pub(super) bool);
+pub(super) struct Failed(pub(super) Option<Failure>);
+
+/// Whether Codex tries again after an error of this kind.
+#[derive(Clone, Copy, Default)]
+struct TriedAgain(bool);
+
+/// After these errors Codex runs a review again (read in its source at 0.180.0 on 2026-12-30, `should_retry_guardian_review`).
+const TRIED_AGAIN: [&str; 5] = [
+    "flex_unavailable",
+    "internal_server_error",
+    "policy_capacity_unavailable",
+    "rate_limit_exceeded",
+    "server_overloaded",
+];
+
+/// After these ones too, when the server gave no status or one of those in [`is_worth_another_try`].
+const CONNECTION: [&str; 4] = [
+    "http_connection_failed",
+    "response_stream_connection_failed",
+    "response_stream_disconnected",
+    "response_too_many_failed_attempts",
+];
+
+const fn is_worth_another_try(status: Option<u64>) -> bool {
+    matches!(status, None | Some(408 | 429 | 500..=599))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ErrorOfTurn {
+    #[serde(deserialize_with = "loose")]
+    codex_error_info: TriedAgain,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Connection {
+    #[serde(deserialize_with = "loose")]
+    http_status_code: Option<u64>,
+}
 
 /// Whether a list has anything in it.
 #[derive(Clone, Copy, Default)]
@@ -336,25 +377,17 @@ impl Loose for Option<u64> {
     }
 }
 
-impl Loose for Present {
+impl Loose for Failed {
     fn text(_text: &str) -> Self {
-        Self(true)
+        Self(Some(Failure::ForGood))
     }
 
     fn number(_number: u64) -> Self {
-        Self(true)
+        Self(Some(Failure::ForGood))
     }
 
     fn other() -> Self {
-        Self(true)
-    }
-
-    fn object<'de, A>(mut object: A) -> Result<Self, A::Error>
-    where
-        A: MapAccess<'de>,
-    {
-        while object.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-        Ok(Self(true))
+        Self(Some(Failure::ForGood))
     }
 
     fn list<'de, A>(mut list: A) -> Result<Self, A::Error>
@@ -362,7 +395,42 @@ impl Loose for Present {
         A: SeqAccess<'de>,
     {
         while list.next_element::<IgnoredAny>()?.is_some() {}
-        Ok(Self(true))
+        Ok(Self(Some(Failure::ForGood)))
+    }
+
+    fn object<'de, A>(object: A) -> Result<Self, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let error: ErrorOfTurn = fields(object)?;
+        Ok(Self(Some(if error.codex_error_info.0 {
+            Failure::TriedAgain
+        } else {
+            Failure::ForGood
+        })))
+    }
+}
+
+impl Loose for TriedAgain {
+    fn text(text: &str) -> Self {
+        Self(TRIED_AGAIN.contains(&text))
+    }
+
+    fn object<'de, A>(mut object: A) -> Result<Self, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut again = Self(false);
+        while let Some((kind, One(connection))) =
+            object.next_entry::<String, One<Option<Connection>>>()?
+        {
+            again = Self(
+                CONNECTION.contains(&kind.as_str())
+                    && connection
+                        .is_some_and(|failed| is_worth_another_try(failed.http_status_code)),
+            );
+        }
+        Ok(again)
     }
 }
 
@@ -469,4 +537,12 @@ macro_rules! object {
     )*};
 }
 
-object!(Payload, Settings, Attribution, Item, Spawn, Piece);
+object!(
+    Payload,
+    Settings,
+    Attribution,
+    Item,
+    Spawn,
+    Piece,
+    Connection
+);
