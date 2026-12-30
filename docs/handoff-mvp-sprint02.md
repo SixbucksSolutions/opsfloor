@@ -37,7 +37,7 @@ These came with the first task or from Terry, and hold until Terry says otherwis
 - **Sprint 01 is done and passed.** Terry walked `#0029` on 2026-12-30, and moved all twelve cards to Completed.
 - **What there is:** `npm start` shows every Claude agent on the laptop that has a running program, live, with subagents under their session. A row turns red when its agent
   needs permission. How the parts fit is in [contract.md](contract.md).
-- **Sprint 02 is planned and not started,** since 2026-12-30. `#0030` has the turns, both plans and what Terry has to decide. No story MAY start before he says so.
+- **Sprint 02 is planned and not started,** since 2026-12-30. `#0030` has the turns, both plans and what Terry decided. No story MAY start before he says so.
 - **The host is small at the moment,** with 2 vCPUs and 4 GiB. It is enough to plan, and a build MUST NOT run on it.
 - **Commits of documents wait on `main` and are not pushed,** this page too: `git status` says how many. `npm run check` has to pass before a push, and this host is too small
   for it. So they MUST be pushed as the first thing on a bigger host. If the sprint does not start soon, ask the keeper for one for 15 minutes.

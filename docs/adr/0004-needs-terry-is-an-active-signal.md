@@ -10,6 +10,13 @@ text in session".
 - OpsFloor reads that lane from localswim itself.
 - When OpsFloor cannot tell, the light is gray, and MUST NOT look calm.
 
+**Added on 2026-12-30.** Terry, on four suggestions of the architect for sprint 02 (`#0030`): "Take all four".
+- **An agent signs its card** with the link to its own chat, when it starts on the card and when it moves it to Needs Terry. OpsFloor finds the agent of a card by that
+  signature alone, and MUST NOT guess it. The exact form is the work of `#0058`.
+- **"Needs Terry" is yellow** on the whole page. Terry's "Red" above was about swimcoach.
+- **All open boards count,** and not only the pinned ones.
+- **A known call wins over a silent source.** The light then stays yellow and MUST say that there may be more. It is gray when no call is known and a source is silent.
+
 **Why not the Claude app's own yellow dot.** On 2026-12-29 it was wrong in both directions at the same time:
 - MileageDollarTracker had a card in Needs Terry, a demo that only he can do. The Claude app showed nothing yellow for that project,
   and swimcoach was red.
