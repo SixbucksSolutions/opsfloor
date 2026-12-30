@@ -59,6 +59,8 @@ subagent's own `.jsonl`.
   the same number. Seen by hand, and in no recording: both systems kept the file for 15 seconds with nobody asking.
 - **On Windows, `claude agents --json` then removes that file,** as `killed` shows. On Linux it only leaves the chat out of its list. Seen by hand: the file
   was still there a minute later.
+  It removes only a file whose process number nobody uses. When another program has the number, the file stays, and only `procStart` gives it away
+  (tried on Windows on 2026-12-29, `#0006`).
 - **A killed chat's commands run on.** Seen by hand, and in no recording: `sleep` was still there 16 seconds after the kill, on both systems.
 - **A status file can be unreadable for a moment,** since it is not documented how it is written. The recorder notes such a moment as `unreadable`. In these
   eight recordings the first version of the recorder passed over one without a word, so they do not show whether there was any.
