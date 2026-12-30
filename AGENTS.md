@@ -52,14 +52,29 @@ order, and the rules above say what each result has to look like.
 2. **Read** the handoff, the epic, its demo, each card under it, and the list of small findings for later.
 3. **Find what is missing.** Walk the demo step by step, and ask of each step what has to be there for it. What nobody has tried and the demo rests on MUST be tried by a
    story of the first turn, or before.
-4. **Split the work into stories,** each with its card. The card MUST say in one sentence what it is for, when it is done, and which files are its own.
+4. **Split the work into stories,** each with its card. The epic goes to In Progress as this begins ([the lanes](#the-lanes-of-a-sprints-cards)). The card MUST say in one sentence what it is for, when it is done, and which files are its own.
 5. **Lay the stories into turns,** name them, put them under the epic, and set in localswim which blocks which. The demo gets the final turn.
 6. **Write the staffing plan** on the epic's card.
 7. **Write the AWS resource plan** there too, sized from what the last sprint measured.
 8. **Read it all once more against the demo:** each step of it MUST have a story that makes it work.
-9. **Move the cards:** the epic to In Progress, and every story under it to Ready For Work, the demo too. Terry, 2026-12-30: "the epic needs to be in In Progress and all epic
-   stories need to be in RFW".
-10. **Show Terry the plan, and stop.** It says what he has to decide. No story MAY start before he says so.
+9. **Show Terry the plan, and stop.** It says what he has to decide. No story MAY start before he says so.
+
+### The lanes of a sprint's cards
+
+Terry, 2026-12-30: "the epic needs to be in In Progress and all epic stories need to be in RFW". RFW is Ready For Work. These hold from the moment that the breakdown into
+stories starts:
+
+| When | Card | Lane |
+|---|---|---|
+| **The breakdown starts** | The epic | In Progress. It MUST stay there until the demo has passed |
+| **A story's card is made, or an older card becomes a story** | The story, and the demo too | Ready For Work |
+| **Work on a story starts** | The story | In Progress |
+| **It cannot go on without Terry** | The story | Needs Terry, with a comment whose first line says what he has to do |
+| **Its pull request is merged** | The story | Ready For Review |
+| **Terry approves it** | The story, the demo or the epic | Completed. Terry alone moves it there |
+
+- **The architect moves the cards,** apart from the last row.
+- **Ready For Work is no permission to start.** The sprint starts when Terry says so, and a story when its turn does.
 
 ## The development host
 
