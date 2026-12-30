@@ -1,6 +1,6 @@
 // The light in a real browser, against the stand-in.
 /// <reference lib="dom" />
-import { mkdir, readdir, readFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import type { Locator, Page } from "playwright-core";
@@ -248,7 +248,544 @@ const moving = async (
   return flash.evaluate((one) => getComputedStyle(one).animationName);
 };
 
+/** Chats of another lab at work. One has a title that is far too long. */
+const chats = [
+  "Lamp dev lead",
+  "Make the harbor's rope store sort its ropes by length, and not by the day on which somebody brought them",
+  "Which paint is right for the tower?",
+  "Oil the hinges",
+  "Count the boats",
+  "Draw a map of the harbor",
+  "Try the fog horn",
+  "Read the tide tables again",
+  "Mend the north pier",
+  "Look at the lens",
+  "Night shift notes",
+  "Plan the winter stores",
+].map((title, place) =>
+  agent(`chat-${place}`, { title, lab: "openai", status: "working" }),
+);
+const firstChats = (count: number): string[] =>
+  chats.slice(0, count).map(({ id }) => id);
+
+/** What the light can be, with nobody whose prompts would be missed. */
+const states = [
+  light({ calls: [call("1", { answer_url: chat })] }),
+  light(),
+  light({ gaps: [silentLaptop] }),
+];
+
+/** The words about the chats whose prompts would be missed. */
+const missed = (page: Page): Locator =>
+  page.locator("[data-light] [data-missed]");
+
+const guide = (page: Page): Locator =>
+  missed(page).getByRole("link", { name: "Set up the hook" });
+
+/** Whether all of these are in the window and in the light, and nothing lies over them. */
+async function areInView(page: Page, within: Locator): Promise<boolean> {
+  return within.evaluateAll(
+    (ones, height) =>
+      ones.length > 0 &&
+      ones.every((one) => {
+        const { top, bottom, left: start } = one.getBoundingClientRect();
+        return [top + 2, bottom - 2].every(
+          (y) =>
+            y >= 0 &&
+            y <= height &&
+            one.contains(document.elementFromPoint(start + 14, y)),
+        );
+      }),
+    page.viewportSize()?.height ?? 0,
+  );
+}
+
+/** Waits until the words are there, and each that needs no scrolling is in view: how many, what to do, and which are the first two. */
+async function seeMissed(page: Page, chatCount: number): Promise<string> {
+  const words = missed(page).locator("h3, p, li:nth-child(-n + 2), small");
+  await vi.waitFor(async () => {
+    await expect(missed(page).locator("bdi").count()).resolves.toBe(chatCount);
+    await expect(areInView(page, words)).resolves.toBe(true);
+  });
+  return (await missed(page).locator("h3").textContent()) ?? "";
+}
+
+/** The names of the chats that a person sees now, each whole in its height. */
+const namesInView = async (page: Page): Promise<string[]> =>
+  missed(page)
+    .locator("ul")
+    .evaluate((list) => {
+      const frame = list.getBoundingClientRect();
+      return [...list.querySelectorAll("li")]
+        .filter((one) => {
+          const { top, bottom } = one.getBoundingClientRect();
+          return top >= frame.top - 1 && bottom <= frame.bottom + 1;
+        })
+        .map((one) => one.querySelector("bdi")?.textContent ?? "");
+    });
+
+/** What the page says about those that are not in view, or nothing when all are. */
+const moreOf = async (page: Page): Promise<string> =>
+  (await missed(page).locator("small").allTextContents()).join("");
+
+/** Every name that a person gets to see who takes this step until nothing is below. */
+async function readAll(
+  page: Page,
+  step: () => Promise<void>,
+): Promise<Set<string>> {
+  /** What the page says after the step. */
+  const after = async (last: string): Promise<string> =>
+    vi.waitFor(async () => {
+      const more = await moreOf(page);
+      expect(more).not.toBe(last);
+      return more;
+    });
+  const seen = new Set(await namesInView(page));
+  let more = await moreOf(page);
+  while (more.startsWith("And ")) {
+    await step();
+    more = await after(more);
+    for (const name of await namesInView(page)) {
+      seen.add(name);
+    }
+  }
+  return seen;
+}
+
+/** The same with the wheel over the names, as Windows turns it. */
+async function readByWheel(page: Page): Promise<Set<string>> {
+  await missed(page).locator("ul").hover();
+  const seen = await readAll(page, async () => page.mouse.wheel(0, 100));
+  await page.mouse.move(0, 0);
+  return seen;
+}
+
+/** All that the words about missed prompts must leave as it is: the look and the size of the sign, the tab, and where each call is. */
+async function lightItself(page: Page): Promise<object> {
+  return {
+    look: await lookOf(sign(page)),
+    size: await placeOf(sign(page)),
+    tab: await tabOf(page),
+    leads: await sign(page).getByRole("button").count(),
+    calls: await page.locator("[data-light] [data-call]").evaluateAll((ones) =>
+      ones.map((one) => {
+        const { x, y, width, height } = one.getBoundingClientRect();
+        return { x, y, width, height };
+      }),
+    ),
+  };
+}
+
+/** The light in each state, with none, one and twelve chats whose prompts it would miss, on one sheet. */
+async function takeSheet(
+  colorScheme: "light" | "dark",
+  width: number,
+): Promise<void> {
+  const { page, standIn } = await open({
+    colorScheme,
+    viewport: { width, height: 900 },
+    timezoneId: "America/New_York",
+    time: "2026-01-01T12:05:00Z",
+    reducedMotion: "reduce",
+    floor: [at(laptop()), ...all(chats)],
+  });
+  const shots: string[] = [];
+  for (const state of states) {
+    for (const count of [0, 1, 12]) {
+      standIn.send(lit({ ...state, prompts_unseen: firstChats(count) }));
+      await shows(page, state.state).waitFor();
+      await vi.waitFor(async () => {
+        await expect(missed(page).locator("bdi").count()).resolves.toBe(count);
+      });
+      const shot = await part(page, "light").screenshot();
+      shots.push(shot.toString("base64"));
+      // A call that is over leaves its place after a while, and the next state begins without it.
+      standIn.send(lit());
+      await shows(page, "calm").waitFor();
+      await page.clock.runFor(3100);
+    }
+  }
+  const { page: sheet } = await open({ bypassCSP: true });
+  await sheet.setContent(
+    `<body style="background:#777;margin:8px;display:inline-grid;gap:16px;align-items:start;grid-template-columns:repeat(3,auto)">${shots.map((shot) => `<img src="data:image/png;base64,${shot}">`).join("")}</body>`,
+  );
+  const name = `missed-${colorScheme}-${width}.png`;
+  await sheet.locator("body").screenshot({
+    path: path.join(screenshots, "light", name),
+  });
+}
+
 describe("The light in a browser", () => {
+  it.for(
+    [
+      [280, 800],
+      [400, 800],
+      [704, 800],
+      [1199, 700],
+      [1366, 650],
+      [1600, 900],
+    ].flatMap(([width = 0, height = 0]) =>
+      [
+        { count: 1, said: "1 chat" },
+        { count: 3, said: "3 chats" },
+        { count: 12, said: "12 chats" },
+      ].map(({ count, said }) => ({ width, height, count, said })),
+    ),
+  )(
+    "Says in every state that it would miss prompts in $said, in which, and what to do, and nothing else changes, at $width pixels",
+    async ({ width, height, count, said }) => {
+      const { page, standIn } = await open({
+        viewport: { width, height },
+        reducedMotion: "reduce",
+        floor: [at(laptop()), ...all(chats)],
+      });
+      const titles = chats.slice(0, count).map(({ title }) => title);
+      for (const state of states) {
+        standIn.send(lit(state));
+        await shows(page, state.state).waitFor();
+        await missed(page).waitFor({ state: "detached" });
+        const before = await lightItself(page);
+        standIn.send(lit({ ...state, prompts_unseen: firstChats(count) }));
+        await expect(seeMissed(page, count)).resolves.toBe(
+          `OpsFloor would miss prompts in ${said}`,
+        );
+        const names = await missed(page).locator("bdi").allTextContents();
+        expect(new Set(names)).toStrictEqual(new Set(titles));
+        // By eye too: what is not in view comes into it.
+        await expect(readByWheel(page)).resolves.toStrictEqual(new Set(titles));
+        await expect(lightItself(page)).resolves.toStrictEqual(before);
+      }
+    },
+  );
+
+  it.for([352, 400, 704, 1199])(
+    "Has room for its words with the wide letters of another computer too, at %i pixels",
+    async (width) => {
+      const { page } = await open({
+        viewport: { width, height: 800 },
+        floor: [
+          ...all(chats),
+          lit({ calls: [call("1")], prompts_unseen: firstChats(12) }),
+        ],
+      });
+      await page.evaluate(() => {
+        document.documentElement.style.letterSpacing = "0.1em";
+      });
+      await expect(seeMissed(page, 12)).resolves.toContain("12 chats");
+      // The number is never what is cut off.
+      const number = await placeOf(missed(page).locator("h3 > :last-child"));
+      expect(number.x + number.width).toBeLessThanOrEqual(width);
+      const whole = page.locator("[data-light]");
+      await expect(
+        whole.evaluate((one) => one.scrollHeight - one.clientHeight),
+      ).resolves.toBeLessThanOrEqual(0);
+    },
+  );
+
+  it("Has every call in view before it names a third chat", async () => {
+    const calls = Array.from({ length: 3 }, (_, place) => call(`${place}`));
+    const { page, standIn } = await open({
+      time: "2026-01-01T12:05:00Z",
+      viewport: { width: 1600, height: 860 },
+      floor: [at(laptop()), ...all(chats), lit({ calls })],
+    });
+    standIn.send(lit({ calls, prompts_unseen: firstChats(12) }));
+    await seeMissed(page, 12);
+    for (const { id } of calls) {
+      await expect(entryIsInView(page, id)).resolves.toBe(true);
+    }
+    await expect(moreOf(page)).resolves.toMatch(/^And \d+ more, scroll down$/u);
+    // Once they are answered there is room for all of them.
+    standIn.send(lit({ prompts_unseen: firstChats(12) }));
+    await shows(page, "calm").waitFor();
+    await page.clock.runFor(3100);
+    await vi.waitFor(async () => {
+      await expect(namesInView(page)).resolves.toHaveLength(12);
+    });
+    await expect(moreOf(page)).resolves.toBe("");
+  });
+
+  it("Lets the keyboard reach every such chat", async () => {
+    const { page } = await open({
+      viewport: { width: 400, height: 800 },
+      floor: [
+        ...all(chats),
+        lit({ calls: [call("1")], prompts_unseen: firstChats(12) }),
+      ],
+    });
+    await seeMissed(page, 12);
+    await guide(page).focus();
+    await page.keyboard.press("Tab");
+    const names = missed(page).locator("ul");
+    await expect(
+      names.evaluate((one) => one === document.activeElement),
+    ).resolves.toBe(true);
+    const seen = await readAll(page, async () =>
+      page.keyboard.press("ArrowDown"),
+    );
+    expect(seen.size).toBe(12);
+  });
+
+  it("Keeps what tells two chats of the same name apart, however long the name is", async () => {
+    const title = "Oil the hinges of the lamp room ".repeat(20).trim();
+    const { page } = await open({
+      viewport: { width: 400, height: 800 },
+      floor: [
+        is(agent("a", { title, project: "Harbor" })),
+        is(agent("b", { title, project: "Lighthouse" })),
+        lit({ prompts_unseen: ["a", "b"] }),
+      ],
+    });
+    const projects = missed(page).locator("em");
+    await projects.first().waitFor();
+    await expect(projects.allTextContents()).resolves.toStrictEqual([
+      ", in Harbor",
+      ", in Lighthouse",
+    ]);
+    const cut = await projects.evaluateAll((ones) =>
+      ones.map((one) => {
+        const { right } = one.getBoundingClientRect();
+        return Math.max(one.scrollWidth - one.clientWidth, right - innerWidth);
+      }),
+    );
+    expect(Math.max(...cut)).toBeLessThanOrEqual(0);
+  });
+
+  it.for([
+    { width: 1600, height: 420 },
+    { width: 1300, height: 480 },
+    { width: 1600, height: 480 },
+    { width: 400, height: 700 },
+  ])(
+    'In a low window that somebody has scrolled, no news moves "Answer" under the pointer, at $width by $height pixels',
+    async (viewport) => {
+      const calls = ["1", "2", "3"].map((id) => call(id, { answer_url: chat }));
+      const { page, standIn } = await open({
+        viewport,
+        floor: [at(laptop()), ...all(chats)],
+      });
+      const whole = page.locator("[data-light]");
+      const answer = entry(page, "1").getByRole("link");
+      // How many call, how many chats there are, and how many sources are silent. They come in no order that means anything.
+      const news = [
+        [1, 3, 0],
+        [1, 0, 0],
+        [1, 12, 1],
+        [3, 1, 0],
+        [1, 0, 1],
+        [2, 3, 1],
+        [1, 1, 0],
+        [3, 0, 0],
+        [1, 12, 0],
+        [1, 0, 0],
+      ].map(([calling = 0, missing = 0, silent = 0]) => ({
+        calls: calls.slice(0, calling),
+        prompts_unseen: firstChats(missing),
+        gaps: [silentLaptop].slice(0, silent),
+      }));
+      for (const first of [0, 1, 3, 12]) {
+        const start = { calls: calls.slice(0, 1) };
+        standIn.send(lit({ ...start, prompts_unseen: firstChats(first) }));
+        await vi.waitFor(async () => {
+          await expect(missed(page).locator("li").count()).resolves.toBe(first);
+        });
+        await whole.evaluate((one) => {
+          one.scrollTop = one.scrollHeight;
+        });
+        // This also waits until nothing moves anymore.
+        await answer.hover();
+        const { x, y, width, height } = await placeOf(answer);
+        await page.mouse.move(x + width / 2, y + height / 2);
+        for (const next of news) {
+          standIn.send(lit(next));
+          await vi.waitFor(async () => {
+            await expect(missed(page).locator("li").count()).resolves.toBe(
+              next.prompts_unseen.length,
+            );
+          });
+          await expect(placeOf(answer)).resolves.toStrictEqual({
+            x,
+            y,
+            width,
+            height,
+          });
+        }
+      }
+    },
+  );
+
+  // The browser of the tests hides its scrollbars, so this asks only whether there is room for one before it comes.
+  it.for([
+    { height: 900, whole: "auto" },
+    { height: 480, whole: "stable" },
+  ])(
+    'No scrollbar that comes moves "Answer" aside, in a window of $height pixels',
+    async ({ height, whole }) => {
+      const { page } = await open({
+        viewport: { width: 1600, height },
+        floor: [lit({ calls: [call("1")] })],
+      });
+      const gutters = page.locator("[data-light], [data-light] .list");
+      await expect(
+        gutters.evaluateAll((ones) =>
+          ones.map((one) => getComputedStyle(one).scrollbarGutter),
+        ),
+      ).resolves.toStrictEqual([whole, "stable"]);
+    },
+  );
+
+  it("A low window that was scrolled shows all of the sign again, once nobody is there and it fits", async () => {
+    const { page, standIn } = await open({
+      time: "2026-01-01T12:05:00Z",
+      viewport: { width: 1600, height: 420 },
+      floor: [
+        ...all(chats),
+        lit({ calls: [call("1")], prompts_unseen: ["chat-0"] }),
+      ],
+    });
+    await missed(page).locator("h3").waitFor();
+    const { y } = await placeOf(sign(page));
+    await entry(page, "1").getByRole("link").hover();
+    await page.mouse.wheel(0, 300);
+    await vi.waitFor(async () => {
+      await expect(placeOf(sign(page))).resolves.not.toMatchObject({ y });
+    });
+    standIn.send(lit({ calls: [call("1")] }));
+    await missed(page).waitFor({ state: "detached" });
+    await page.mouse.move(5, 5);
+    await page.clock.runFor(31_000);
+    await vi.waitFor(async () => {
+      await expect(placeOf(sign(page))).resolves.toMatchObject({ y });
+    });
+  });
+
+  it("In a low window the call comes first", async () => {
+    const { page } = await open({
+      viewport: { width: 1300, height: 420 },
+      floor: [
+        at(laptop()),
+        ...all(chats),
+        lit({ calls: [call("1")], prompts_unseen: firstChats(12) }),
+      ],
+    });
+    await missed(page).locator("h3").waitFor();
+    await expect(
+      areInView(page, entry(page, "1").getByRole("link")),
+    ).resolves.toBe(true);
+  });
+
+  it.for([
+    { width: 400, height: 700 },
+    { width: 1600, height: 700 },
+    { width: 1600, height: 420 },
+  ])(
+    "Moves no call in a list that is scrolled to its end, when such chats come and go, at $width by $height pixels",
+    async (viewport) => {
+      const calls = Array.from({ length: 8 }, (_, place) => call(`${place}`));
+      const { page, standIn } = await open({
+        viewport,
+        floor: [
+          at(laptop()),
+          ...all(chats),
+          lit({ calls, prompts_unseen: firstChats(12) }),
+        ],
+      });
+      await missed(page).locator("h3").waitFor();
+      await scrollToEnd(page.locator("[data-light] .list"));
+      const before = await placeOf(entry(page, "7"));
+      for (const count of [0, 5, 1, 0]) {
+        standIn.send(lit({ calls, prompts_unseen: firstChats(count) }));
+        await vi.waitFor(async () => {
+          const names = await missed(page).locator("bdi").count();
+          expect(names).toBe(count);
+        });
+        await expect(placeOf(entry(page, "7"))).resolves.toStrictEqual(before);
+      }
+    },
+  );
+
+  it.for([280, 400, 704, 1200, 1600])(
+    "Neither the link to the guide nor that of a call can come under a pointer that is on the way to the other, at %i pixels",
+    async (width) => {
+      const { page } = await open({
+        viewport: { width, height: 900 },
+        floor: [
+          ...all(chats),
+          lit({
+            calls: [call("1"), call("2", { answer_url: chat })],
+            prompts_unseen: firstChats(1),
+          }),
+        ],
+      });
+      // Some fonts are a fifth wider than others.
+      await page.evaluate(() => {
+        document.documentElement.style.letterSpacing = "0.1em";
+      });
+      const its = await placeOf(guide(page));
+      const links = page.locator("[data-light] [data-call] a");
+      const starts = await links.evaluateAll((ones) =>
+        ones.map((one) => one.getBoundingClientRect().left),
+      );
+      expect(starts).toHaveLength(2);
+      expect(Math.min(...starts)).toBeGreaterThan(its.x + its.width);
+    },
+  );
+
+  it("The link to the guide opens a file that is there, in a tab of its own", async () => {
+    const { page } = await open({
+      floor: [...all(chats), lit({ prompts_unseen: ["chat-0"] })],
+    });
+    const href = await guide(page).getAttribute("href");
+    const file = String(href).replace(/^.*\/blob\/main\//u, "");
+    const root = path.resolve(import.meta.dirname, "../../..");
+    await expect(access(path.join(root, file))).resolves.toBeUndefined();
+    await expect(guide(page).getAttribute("target")).resolves.toBe("_blank");
+  });
+
+  it.for(schemes)(
+    "The words about missed prompts look like no state of the light, and are easy to read, in %s",
+    async (colorScheme) => {
+      const { page } = await open({
+        colorScheme,
+        floor: [...all(chats), lit({ prompts_unseen: firstChats(12) })],
+      });
+      const parts = missed(page).locator("*");
+      await parts.first().waitFor();
+      const looks = await parts.evaluateAll((ones) =>
+        ones.map((one) => {
+          const style = getComputedStyle(one);
+          return `${style.backgroundColor} ${style.backgroundImage}`;
+        }),
+      );
+      const none = "rgba(0, 0, 0, 0) none";
+      expect(looks.filter((look) => look !== none)).toStrictEqual([]);
+      await expect(
+        page.evaluate(faintTexts, { within: "[data-missed]" }),
+      ).resolves.toStrictEqual([]);
+    },
+  );
+
+  it("Shows the title of such a chat letter by letter, in one row", async () => {
+    const long = "rope ".repeat(300);
+    const { page } = await open({
+      viewport: { width: 1600, height: 900 },
+      floor: [
+        is(agent("a", { title: `${markup} ${long}` })),
+        is(agent("b")),
+        lit({ prompts_unseen: ["a", "b"] }),
+      ],
+    });
+    const rows = missed(page).locator("li");
+    await rows.first().waitFor();
+    await expect(rows.first().textContent()).resolves.toContain(markup);
+    await expect(isBrokenInto(page)).resolves.toBe(false);
+    const { height, width } = await placeOf(rows.first());
+    await expect(placeOf(rows.last())).resolves.toMatchObject({
+      height,
+      width,
+    });
+  });
+
   it("Says where to find an agent that no click goes to", async () => {
     const waiting = { card: null, answer_url: null, what: null } as const;
     const { page } = await open({
@@ -547,6 +1084,8 @@ describe("The light in a browser", () => {
       const before = await layout(page);
       for (const news of [
         light({ gaps: [silentLaptop], unclear: ["html"] }),
+        light({ prompts_unseen: ["html"] }),
+        light({ prompts_unseen: clearFloor.map(({ id }) => id) }),
         { ...busyLight, gaps: [silentLaptop] },
         light(),
       ]) {
@@ -1083,7 +1622,12 @@ describe("The light in a browser", () => {
         const name = `out-of-view-light-${width}.png`;
         await page.screenshot({ path: path.join(folder, name) });
       }
-      await expect(readdir(folder)).resolves.toHaveLength(34);
+      for (const width of [1600, 1000, 400]) {
+        for (const colorScheme of schemes) {
+          await takeSheet(colorScheme, width);
+        }
+      }
+      await expect(readdir(folder)).resolves.toHaveLength(40);
     },
     120_000,
   );
