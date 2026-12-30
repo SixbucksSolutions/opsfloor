@@ -287,7 +287,8 @@ mod tests {
         let mut watch =
             Watch::start_at(|| views.pop().unwrap_or_else(|| Places::now(&folder))).unwrap();
         std::fs::write(folder.join("42.json"), "{}").unwrap();
-        assert_eq!(watch.next().await, Notice::File(42));
+        let news = timeout(Duration::from_secs(8), watch.next()).await;
+        assert_eq!(news.unwrap(), Notice::File(42));
     }
 
     #[cfg(unix)]
