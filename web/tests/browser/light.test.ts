@@ -194,7 +194,7 @@ describe("The light in a browser", () => {
         standIn.send(lit(news));
         await shows(page, news.state).waitFor();
         const { fill, pattern, ink } = await lookOf(sign(page));
-        const drawn = page.locator("[data-light] .mark");
+        const drawn = page.locator("[data-light] .mark > *");
         looks.push({
           words: await sign(page).getByRole("heading").textContent(),
           color: `${fill} ${ink} ${pattern}`,
@@ -208,20 +208,28 @@ describe("The light in a browser", () => {
         expect(new Set(looks.map((look) => look[kind])).size).toBe(3);
       }
       expect(looks.map(({ shape }) => shape)).toStrictEqual([
-        ["DIV"],
-        ["svg"],
+        ["text"],
+        ["circle", "path"],
         [],
       ]);
     },
   );
 
-  it.for([280, 400, 703, 704, 1199, 1200, 1720])(
-    "Its sign has room for its words in every state, at %i pixels",
-    async (width) => {
+  it.for(
+    [280, 400, 703, 704, 1199, 1200, 1720].flatMap((width) =>
+      ["normal", "0.1em"].map((spacing) => ({ width, spacing })),
+    ),
+  )(
+    "Its sign has room for its words in every state, at $width pixels with letters $spacing apart",
+    async ({ width, spacing }) => {
       const { page, standIn } = await open({
         viewport: { width, height: 900 },
         reducedMotion: "reduce",
       });
+      // Which font a computer has is not ours to say, and some are a fifth wider than others.
+      await page.evaluate((apart) => {
+        document.documentElement.style.letterSpacing = apart;
+      }, spacing);
       const many = Array.from({ length: 12 }, (_, place) => call(`${place}`));
       for (const news of [
         light(),

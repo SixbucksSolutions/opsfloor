@@ -33,6 +33,7 @@
   const shown = $derived(lightStateOf(light, link));
   const count = $derived(light.calls.size);
   const seesAll = $derived(seesEverything(light));
+  const number = $derived(countWords(count, seesAll));
   /** What it could not see when the last news came says nothing about now. */
   const gaps = $derived(isOld ? [] : light.gaps);
   const unclear = $derived(isOld ? [] : light.unclear);
@@ -89,13 +90,23 @@
 >
   <div class="sign">
     {#if shown === "on"}
-      <!-- The sentence beside it says the same. -->
-      <div
-        class={["mark", { long: countWords(count, seesAll).length > 2 }]}
+      <!-- The sentence beside it says the same. As a drawing it is as wide with any font, so that the words always have their room. -->
+      <svg
+        class="mark"
+        viewBox="0 0 {58 * number.length} 76"
         aria-hidden="true"
       >
-        {countWords(count, seesAll)}
-      </div>
+        <text
+          y="75"
+          fill="currentColor"
+          font-size="100"
+          font-weight="900"
+          textLength={58 * number.length}
+          lengthAdjust="spacingAndGlyphs"
+        >
+          {number}
+        </text>
+      </svg>
       {#key memory.arrivals}
         <span class="flash"></span>
       {/key}
@@ -162,7 +173,7 @@
     is as high as what it says, and `App.svelte` lets it scroll.
   */
   section {
-    --sign: 7.5rem;
+    --sign: 8rem;
     /* How much of the list can be under the sign. */
     --cover: var(--sign);
 
@@ -228,14 +239,8 @@
   }
 
   .on .mark {
-    font-size: calc(var(--sign) * 0.95);
-    font-weight: 900;
-    letter-spacing: -0.05em;
-    line-height: 1;
-  }
-
-  .on .long {
-    font-size: calc(var(--sign) * 0.6);
+    block-size: 5.5rem;
+    max-inline-size: 7rem;
   }
 
   .calm .sign {
@@ -317,15 +322,26 @@
     }
   }
 
-  @media (width < 22rem) {
+  @media (width < 44rem) {
     h2 {
       font-size: 1.25rem;
       line-height: 1.5rem;
     }
+  }
 
-    .on .mark,
-    .on .long {
-      font-size: 3.25rem;
+  @media (width < 22rem) {
+    section {
+      --sign: 9.5rem;
+
+      block-size: 20rem;
+    }
+
+    .on .mark {
+      max-inline-size: 4rem;
+    }
+
+    .unknown .words {
+      margin-inline-start: 2rem;
     }
   }
 
@@ -347,9 +363,10 @@
       justify-content: center;
     }
 
-    .on .mark,
-    .on .long {
-      font-size: 7rem;
+    .on .mark {
+      block-size: 6rem;
+      margin-block-end: 0.5rem;
+      max-inline-size: 100%;
     }
   }
 
@@ -366,6 +383,11 @@
     h2 {
       font-size: 1.75rem;
       line-height: 2rem;
+    }
+
+    .on .mark {
+      block-size: 8.5rem;
+      max-inline-size: 10.5rem;
     }
 
     .calm .mark {
