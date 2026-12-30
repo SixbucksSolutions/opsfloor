@@ -177,6 +177,8 @@ struct Asked {
     due: Instant,
     /// Whether another look at the files was asked for after that.
     is_checked: bool,
+    /// Whether that look is done, and every file was seen. A thread that is opened later MUST NOT take a call back while nobody has read it.
+    is_settled: bool,
 }
 
 /// Collects the next moment at which something has to be decided anew.
@@ -480,6 +482,7 @@ impl Chats {
                         Asked {
                             due: due(note.at, REVIEW_BEGINS_WITHIN, now),
                             is_checked: false,
+                            is_settled: false,
                         }
                     });
                     asked.entry(thread).or_default().insert(*note, known);
@@ -607,6 +610,19 @@ impl Chats {
                 chat.want(now.instant);
             }
         }
+        let mut settled = Vec::new();
+        for (id, notes) in &self.asked {
+            for (note, asked) in notes {
+                if asked.is_checked && !asked.is_settled && self.is_seen(id, asked) {
+                    settled.push((id.clone(), *note));
+                }
+            }
+        }
+        for (id, note) in settled {
+            if let Some(asked) = self.asked.get_mut(&id).and_then(|all| all.get_mut(&note)) {
+                asked.is_settled = true;
+            }
+        }
         // A prompt that no reviewer has taken yet. One may have, in a line that nobody has read. So the files are read once more before it is a call.
         let mut check = BTreeSet::new();
         let mut checked = Vec::new();
@@ -661,6 +677,12 @@ impl Chats {
         })
     }
 
+    /// Whether every file that says who answers this prompt was seen after its time.
+    fn is_seen(&self, id: &str, asked: &Asked) -> bool {
+        self.concerned(id)
+            .all(|(_, chat)| chat.is_seen_since(asked.due))
+    }
+
     /// Every prompt that was noted and that a person has to answer, by the thread that asked.
     fn prompts(&self) -> BTreeMap<String, Vec<Asks>> {
         self.asked
@@ -703,11 +725,8 @@ impl Chats {
                 is_open = true;
                 continue;
             }
-            let is_sure = asked.is_checked
-                && is_judged
-                && self
-                    .concerned(id)
-                    .all(|(_, chat)| chat.is_seen_since(asked.due));
+            let is_sure =
+                is_judged && (asked.is_settled || (asked.is_checked && self.is_seen(id, asked)));
             // After a review that failed, the prompt's own second is long over. So the time counts for the read that is still to come.
             let chat = self.chats.get(id).filter(|_| !is_judged);
             let behind = chat.and_then(Chat::behind_since);

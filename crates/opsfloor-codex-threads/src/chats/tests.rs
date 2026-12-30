@@ -924,3 +924,20 @@ fn a_review_that_is_tried_again_is_no_call_until_the_last_one_fails() {
     world.write(&next(fails(Failure::ForGood, 3300, 6000)));
     assert_eq!(world.does(LEAD), Some(CALLS));
 }
+
+/// Seen with a real Codex on 2026-12-30: another chat was opened right after the call, and the light was calm for 6 milliseconds.
+#[test]
+fn a_thread_that_is_opened_later_takes_no_call_back() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    world.until(1000);
+    world.note(note(Kind::Asks, 1000));
+    world.until(2100);
+    assert_eq!(world.does(LEAD), Some(CALLS));
+    world.open(REVIEWER, Some(8));
+    let now = world.now();
+    world.chats.keep_up(now);
+    let agents = world.chats.agents(now);
+    assert_eq!(agents.all[&id(LEAD).to_string()].state, Some(CALLS));
+}
