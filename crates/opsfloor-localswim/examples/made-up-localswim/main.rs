@@ -43,7 +43,8 @@ use tokio::net::TcpListener;
 
 use crate::made_up::{AGENT, MadeUp, World};
 
-const BOARD: &str = "Made-up board";
+/// It is a part of an address, so it has no space.
+const BOARD: &str = "Made-up";
 const CARDS: [&str; 3] = [
     "Pick a name for the lamp",
     "Count the chairs",
