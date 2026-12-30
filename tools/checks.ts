@@ -297,18 +297,19 @@ export const checks: readonly Check[] = [
   },
   {
     name: "web-types",
-    what: "TypeScript 7 over web/ and its Vite settings",
+    what: "TypeScript 7 over web/, its Vite settings and its tests",
     languages: ["typescript"],
     run: async (): Promise<Answer> => {
       const tsc = "web/node_modules/typescript/bin/tsc";
-      const [page, vite] = await Promise.all([
+      const [page, vite, tests] = await Promise.all([
         // The word lets TypeScript start the package that turns a Svelte file into TypeScript.
         node(tsc, ["-p", "web", "--runExternalCode"]),
         node(tsc, ["-p", "web/tsconfig.node.json", "--noEmit"]),
+        node(tsc, ["-p", "web/tests"]),
       ]);
       return {
-        status: page.status || vite.status,
-        output: page.output + vite.output,
+        status: page.status || vite.status || tests.status,
+        output: page.output + vite.output + tests.output,
       };
     },
   },
