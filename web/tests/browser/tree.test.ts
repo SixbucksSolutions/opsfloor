@@ -1,11 +1,15 @@
 // The tree in a real browser, against the stand-in.
 /// <reference lib="dom" />
+import { mkdir, readdir } from "node:fs/promises";
+import path from "node:path";
+import process from "node:process";
 import type { Locator, Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
-import type { Agent } from "../../src/api/types.ts";
+import type { Agent, Event } from "../../src/api/types.ts";
 import {
   agent,
   busyFloor,
+  busyLight,
   call,
   card,
   laptop,
@@ -28,6 +32,7 @@ import {
   noAnswer,
   now,
   open,
+  overhang,
   part,
   row,
   see,
@@ -35,13 +40,70 @@ import {
 } from "./setup.ts";
 import type { StandIn } from "../stand-in.ts";
 
+const screenshots = process.env["OPSFLOOR_SCREENSHOTS"] ?? "";
+/** Beside those of the page as a whole, which counts what is in its folder. */
+const pictures = `${screenshots}-tree`;
+
+/** A day with fifteen dev leads, whose names differ only at the end, some of them with subagents. */
+const leads: readonly Agent[] = Array.from({ length: 15 }, (_, place) => {
+  const number = place + 1;
+  const status = (["working", "idle", "working"] as const)[place % 3];
+  return agent(`lead-${number}`, {
+    title: `Lighthouse Inception v1.20 T01 dev lead ${number}`,
+    parent: "head",
+    parent_from: "lab",
+    status: status ?? "idle",
+    commands: number % 4,
+    open_url: "claude://claude.ai/epitaxy/made-up",
+    ticket: card(`#${String(100 + number).padStart(4, "0")}`, {
+      title: `E_Release20-T01-S${String(number).padStart(2, "0")}: ${["Turn the lamp", "Paint the stairs", "Count the ships that pass at night"][place % 3]}`,
+    }),
+  });
+});
+const crowd: readonly Agent[] = [
+  agent("guard", {
+    title: "Lighthouse keeper (laptop)",
+    model: "sonnet",
+    effort: "medium",
+    open_url: "claude://claude.ai/epitaxy/made-up",
+  }),
+  agent("head", {
+    title: "Lighthouse Architect (EC2)",
+    parent: "guard",
+    parent_from: "lab",
+    status: "working",
+    commands: 1,
+    open_url: "claude://claude.ai/epitaxy/made-up",
+  }),
+  // As they come, and not in their order.
+  ...leads.toReversed(),
+  subagent("review", "lead-4", {
+    title: "Review the change",
+    status: "working",
+  }),
+  subagent("photos", "lead-4", { title: "Take the pictures", model: "sonnet" }),
+  subagent("steps", "lead-9", { title: "Count the steps", status: "working" }),
+];
 const oneLongWord = "a".repeat(300);
 
-/** The row of an agent that stands right under another one. */
-const under = (page: Page, parent: string, child: string): Locator =>
-  page.locator(
-    `li:has(> [data-agent="${parent}"]) > ul > li > [data-agent="${child}"]`,
-  );
+/** Each row from top to bottom, as far to the right as it is deep: ` b` stands under `a`. */
+const linesOf = async (page: Page): Promise<string[]> =>
+  page
+    .locator("[data-agent]")
+    .evaluateAll((rows) =>
+      rows.map(
+        (one) =>
+          " ".repeat(Number(one.ariaLevel) - 1) +
+          (one.dataset["agent"] ?? "none"),
+      ),
+    );
+
+/** Waits until these are the rows. */
+async function shows(page: Page, ...lines: readonly string[]): Promise<void> {
+  await vi.waitFor(async () => {
+    await expect(linesOf(page)).resolves.toStrictEqual(lines);
+  });
+}
 
 const markOf = async (page: Page): Promise<unknown> =>
   page.evaluate(() => Reflect.get(globalThis, "mark") as unknown);
@@ -55,13 +117,286 @@ function chainOf(ids: readonly string[]): Agent[] {
   );
 }
 
-/** How many of each stand right under the one before. */
-async function nesting(page: Page, ids: readonly string[]): Promise<number[]> {
-  return Promise.all(
-    ids
-      .slice(1)
-      .map(async (id, place) => under(page, ids[place] ?? id, id).count()),
-  );
+interface Reading {
+  /** The agent, and the one that it stands under. */
+  readonly id: string;
+  readonly above: string;
+  /** What a person can read of its title, and of that of its card. What is cut off is `…`. */
+  readonly title: string;
+  readonly card: string;
+  /** What has to be in view and is not, or not all of it, and what is cut and does not say so. */
+  readonly lost: readonly string[];
+}
+
+/** What a person can really read in each row. It asks where each letter is drawn, and what cuts it off. It runs in the page. */
+function readings(): Reading[] {
+  /** Where the nearest of all that cut it off begins to do so. */
+  const endOf = (element: Element): number => {
+    const parent = element.parentElement;
+    const own =
+      getComputedStyle(element).overflowX === "visible"
+        ? Number.POSITIVE_INFINITY
+        : element.getBoundingClientRect().right;
+    return parent === null ? own : Math.min(own, endOf(parent));
+  };
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The page gets this one function, and nothing around it.
+  const rightOf = (node: Node, from: number, to: number): number => {
+    const range = document.createRange();
+    range.setStart(node, from);
+    range.setEnd(node, to);
+    return range.getBoundingClientRect().right;
+  };
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The same.
+  const sizeOf = (element: Element): number =>
+    // oxlint-disable-next-line unicorn/prefer-number-coercion -- It says "13px", which is no number.
+    Number.parseFloat(getComputedStyle(element).fontSize);
+  const read = (element: Element): string => {
+    const node = element.firstChild;
+    const text = node?.textContent ?? "";
+    if (node === null || text === "") {
+      return "";
+    }
+    const end = endOf(element);
+    // A part of a pixel is no letter.
+    if (rightOf(node, 0, text.length) <= end + 0.02) {
+      return text;
+    }
+    const mark = sizeOf(element);
+    // oxlint-disable-next-line typescript/no-misused-spread -- The names in these tests have only plain letters.
+    const letters = [...text].filter(
+      (_, place) => rightOf(node, place, place + 1) <= end - mark,
+    );
+    return `${letters.join("")}…`;
+  };
+  // oxlint-disable-next-line unicorn/consistent-function-scoping -- The same.
+  const idOf = (line: HTMLElement | undefined): string =>
+    line?.dataset["agent"] ?? "";
+  const lines = [...document.querySelectorAll<HTMLElement>("[data-agent]")];
+  return lines.map((line, place) => {
+    const above = lines
+      .slice(0, place)
+      .findLast((one) => Number(one.ariaLevel) < Number(line.ariaLevel));
+    const seenIn = (selector: string): string =>
+      [...line.querySelectorAll(selector)].map((one) => read(one)).join("");
+    const lost = [...line.querySelectorAll(".stays, .number bdi, .folded")]
+      .map((one) => ({ whole: one.textContent.trim(), seen: read(one).trim() }))
+      .filter(({ whole, seen }) => whole !== seen)
+      .map(({ whole, seen }) => `${whole} as ${seen}`);
+    // What is cut needs the room for the mark that says so.
+    const unmarked = [...line.querySelectorAll(".title span, .card span")]
+      .filter(
+        (one) =>
+          read(one) !== one.textContent &&
+          one.getBoundingClientRect().width < sizeOf(one),
+      )
+      .map((one) => `${one.textContent} without a mark`);
+    return {
+      id: idOf(line),
+      above: idOf(above),
+      title: seenIn(".title span"),
+      card: seenIn(".card span"),
+      lost: [...lost, ...unmarked],
+    };
+  });
+}
+
+/** Those that read the same as another one beside them, and all that is lost. */
+function confused(rows: readonly Reading[]): string[] {
+  const twins = (["title", "card"] as const).flatMap((what) => {
+    const told = rows.filter((one) => one[what] !== "");
+    const alike = Map.groupBy(told, (one) => `${one.above}: ${one[what]}`);
+    return [...alike].filter(([, { length }]) => length > 1);
+  });
+  return [
+    ...twins.map(([text, { length }]) => `${length} times ${text}`),
+    ...rows.flatMap(({ id, lost }) => lost.map((one) => `${id}: ${one}`)),
+  ];
+}
+
+/** Two subagents for each, so that it has something to fold, and all of it under a keeper and an architect. */
+function teamOf(names: readonly (readonly [string, string])[]): Agent[] {
+  return [
+    agent("keeper", { title: "OpsFloor keeper (laptop)" }),
+    agent("head", { title: "OpsFloor Architect (EC2)", parent: "keeper" }),
+    ...names.flatMap(([title, story], place) => {
+      const id = `lead-${place}`;
+      return [
+        agent(id, {
+          title,
+          parent: "head",
+          status: "working",
+          commands: 1,
+          open_url: "https://example.com/made-up",
+          ticket: card(`#02${String(place).padStart(2, "0")}`, {
+            title: story,
+          }),
+        }),
+        subagent(`${id}-review`, id, { title: "Review it" }),
+        subagent(`${id}-help`, id, { title: "Take the pictures" }),
+      ];
+    }),
+  ];
+}
+const stories = ["Shared types", "The source of cards", "Folding tree"];
+/** The names that Terry's own agents have. Each team is beside each other under one architect. */
+const teams = {
+  "a number at the end": teamOf(
+    Array.from({ length: 11 }, (_, place) => [
+      `Agentspace Inception v1.20 T01 dev lead ${place + 1}`,
+      `E_V120-T01-S${String(place + 1).padStart(2, "0")}: ${stories[place % 3]}`,
+    ]),
+  ),
+  "two sprints": teamOf(
+    ["1-T01-S01", "2-T01-S01", "2-T02-S01", "2-T02-S02", "2-T02-S03"].map(
+      (name, place) => [
+        `OpsFloor Sprint0${name.replace("-", " ")} dev lead`,
+        `E_MVPSprint0${name}: ${stories[place % 3]}`,
+      ],
+    ),
+  ),
+  "a dev lead beside a reviewer": teamOf(
+    ["T02-S01 dev lead", "T02-S01 reviewer", "T02-S02 dev lead"].map((name) => [
+      `OpsFloor Sprint02 ${name}`,
+      `E_MVPSprint02-${name.slice(0, 7)}: ${name}`,
+    ]),
+  ),
+} as const;
+
+/** What the page shows in each picture, and which branches are folded in the second one of each. */
+const scenes: readonly {
+  readonly name: string;
+  readonly events: readonly Event[];
+  readonly folded: readonly string[];
+}[] = [
+  {
+    name: "story",
+    events: storyUntil(3),
+    folded: ["e8b430e1-965e-5b83-8eeb-c6ffb8282ea2"],
+  },
+  {
+    name: "crowd",
+    events: [
+      at(laptop()),
+      ...all(crowd),
+      is({
+        ...(leads[6] ?? agent("lead-7")),
+        status: "waiting",
+        waiting_for: "permission",
+        waiting_since: "2026-01-01T12:04:00Z",
+      }),
+      lit({
+        calls: [
+          call("steps", { agent: "steps" }),
+          call("lead-7", { agent: "lead-7" }),
+        ],
+      }),
+    ],
+    folded: ["lead-4", "lead-9"],
+  },
+  {
+    name: "busy",
+    events: [at(laptop()), ...all(busyFloor), lit(busyLight)],
+    folded: ["reader"],
+  },
+  {
+    name: "sprints",
+    events: [
+      at(laptop()),
+      ...all(teams["two sprints"]),
+      lit({
+        calls: ["lead-1", "lead-3", "lead-4"].map((id) =>
+          call(id, { agent: `${id}-review` }),
+        ),
+      }),
+    ],
+    folded: ["lead-0", "lead-1", "lead-2", "lead-3", "lead-4"],
+  },
+];
+
+/**
+ * How wide a letter is on average, as a part of the font's size, or `undefined` for the font as it is. Each machine has its own font: on this
+ * project's host a letter has 0.46, and on GitHub's Ubuntu more. So a test asks for a width, and not for so much more than what is there.
+ */
+const fonts = {
+  "the font of this machine": undefined,
+  "narrow letters": 0.42,
+  "wide letters": 0.54,
+  "very wide letters": 0.63,
+};
+
+/** Gives all letters of the page this width on average, if any. It runs in the page. */
+function widen(width: number | undefined): void {
+  if (width === undefined) {
+    return;
+  }
+  const sample = "OpsFloor Sprint02 T02-S01 dev lead, 1 of 2 folded needs you";
+  const probe = document.createElement("span");
+  probe.textContent = sample;
+  probe.style.cssText =
+    "position: absolute; white-space: pre; font-size: 100px";
+  document.body.append(probe);
+  const there = probe.getBoundingClientRect().width / sample.length / 100;
+  probe.remove();
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(`* { letter-spacing: ${width - there}em !important; }`);
+  document.adoptedStyleSheets = [sheet];
+}
+
+/**
+ * Many windows, and those right before and after each width at which the layout changes. The tree has the whole window below 1200 pixels, and from
+ * there on 416 less.
+ */
+const windows = [
+  340, 360, 380, 420, 511, 512, 513, 560, 640, 720, 780, 800, 847, 848, 849,
+  860, 960, 1000, 1087, 1088, 1089, 1199, 1200, 1217, 1263, 1264, 1265, 1280,
+  1340, 1380, 1420, 1503, 1504, 1505, 1600, 1720,
+];
+
+/** Folds these and no others, as a click in another tab does. */
+async function foldOnly(page: Page, ids: readonly string[]): Promise<void> {
+  await page.evaluate((folded) => {
+    const kept = folded.map((id) => [id, "2026-01-01"]);
+    localStorage.setItem(
+      "opsfloor.folded",
+      JSON.stringify(Object.fromEntries(kept)),
+    );
+    dispatchEvent(new StorageEvent("storage", { key: "opsfloor.folded" }));
+  }, ids);
+}
+
+const reload = async (page: Page): Promise<void> => {
+  await page.reload();
+  await page.getByRole("banner").getByText("Live").waitFor();
+};
+
+const focused = async (page: Page): Promise<string> =>
+  page.evaluate(() => {
+    const one = document.activeElement;
+    const id = one?.closest<HTMLElement>("[data-agent]")?.dataset["agent"];
+    return `${one?.tagName ?? ""} ${id ?? "none"}`;
+  });
+/** Where the keyboard is after each of these keys. */
+async function after(
+  page: Page,
+  ...keys: readonly string[]
+): Promise<string[]> {
+  const stops: string[] = [];
+  for (const key of keys) {
+    await page.keyboard.press(key);
+    stops.push((await focused(page)).replace("DIV ", ""));
+  }
+  return stops;
+}
+
+/** Notes the link that is clicked, and does not follow it. It runs in the page. */
+function noteClicks(): void {
+  document.addEventListener("click", (event) => {
+    event.preventDefault();
+    const [link] = event.composedPath();
+    Object.assign(globalThis, {
+      opened: link instanceof HTMLAnchorElement ? link.href : "No link",
+    });
+  });
 }
 
 const words = {
@@ -179,16 +514,16 @@ describe("The tree in a browser", () => {
       .getByRole("heading", { name: "Laptop does not report" })
       .waitFor();
     await page.getByRole("banner").getByText("3 unknown").waitFor();
-    await expect(page.locator("[data-agent]").count()).resolves.toBe(4);
     const top = row(page, keeper);
-    const first = under(page, keeper, architect);
-    const second = under(page, architect, lead);
+    const first = row(page, architect);
+    const second = row(page, lead);
+    await shows(page, keeper, ` ${architect}`, `  ${lead}`, `   ${reader}`);
     await expect(
       see(
         exactly(top, "Unknown"),
         exactly(first, "Lighthouse architect"),
         exactly(first, "Unknown"),
-        exactly(first, "2 commands"),
+        exactly(first, "Runs 2 commands"),
         exactly(first, "opus/high"),
         exactly(second, "Lamp dev lead"),
         exactly(second, "Unknown"),
@@ -205,9 +540,9 @@ describe("The tree in a browser", () => {
     await page.locator('[data-light="calm"]').waitFor();
     const [first, second, third, fourth] = [
       row(page, keeper),
-      under(page, keeper, architect),
-      under(page, architect, lead),
-      under(page, lead, reader),
+      row(page, architect),
+      row(page, lead),
+      row(page, reader),
     ];
     await expect(
       see(
@@ -217,7 +552,7 @@ describe("The tree in a browser", () => {
         exactly(fourth, "Working"),
       ),
     ).resolves.toBe(true);
-    await expect(page.locator("[data-agent]").count()).resolves.toBe(4);
+    await shows(page, keeper, ` ${architect}`, `  ${lead}`, `   ${reader}`);
     await expect(
       part(page, "tree").getByText("does not report").count(),
     ).resolves.toBe(0);
@@ -237,7 +572,7 @@ describe("The tree in a browser", () => {
     await expect(link.getAttribute("href")).resolves.toBe(url);
     await expect(link.getAttribute("target")).resolves.toBe("_blank");
     await expect(link.getAttribute("title")).resolves.toBe(markup);
-    await exactly(row(page, "bad"), "#0008").waitFor();
+    await row(page, "bad").locator(".number").waitFor();
     await expect(anchors(row(page, "bad"))).resolves.toBe(0);
   });
 
@@ -262,13 +597,15 @@ describe("The tree in a browser", () => {
       });
       await exactly(page.getByRole("banner"), "5 waiting").waitFor();
       const wanted = await lookOf(row(page, "waits"));
-      const shape = await row(page, "waits").locator("svg").innerHTML();
+      const shape = await row(page, "waits").locator(".status svg").innerHTML();
       const { fill: ground } = await lookOf(page.getByRole("banner"));
       expect(stands(wanted.fill, ground)).toBe(true);
       for (const id of doing) {
         const its = row(page, id);
         await expect(lookOf(its)).resolves.toStrictEqual(wanted);
-        await expect(its.locator("svg").innerHTML()).resolves.toBe(shape);
+        await expect(its.locator(".status svg").innerHTML()).resolves.toBe(
+          shape,
+        );
         await exactly(its, "Needs you since 7:02am").waitFor();
       }
     },
@@ -305,7 +642,7 @@ describe("The tree in a browser", () => {
     const seen = await Promise.all(
       ids.map(async (id) => ({
         word: await row(page, id).locator(".word").textContent(),
-        shape: await row(page, id).locator("svg").innerHTML(),
+        shape: await row(page, id).locator(".status svg").innerHTML(),
       })),
     );
     expect(seen.map(({ word }) => word)).toStrictEqual([
@@ -322,8 +659,15 @@ describe("The tree in a browser", () => {
     const orphan = subagent("orphan", "root", { parent: "gone" });
     const { page } = await open({ floor: all([...chainOf(chain), orphan]) });
     await row(page, "five").waitFor();
-    await expect(nesting(page, chain)).resolves.toStrictEqual([1, 1, 1, 1, 1]);
-    await expect(nesting(page, ["root", "orphan"])).resolves.toStrictEqual([1]);
+    await expect(linesOf(page)).resolves.toStrictEqual([
+      "root",
+      " one",
+      "  two",
+      "   three",
+      "    four",
+      "     five",
+      " orphan",
+    ]);
   });
 
   it("A silent machine with no agent is not shown as calm", async () => {
@@ -401,24 +745,25 @@ describe("The tree in a browser", () => {
         await allSay(page, busyFloor, words[status]);
         await expect(layout(page)).resolves.toStrictEqual(before);
       }
-      const bare = { commands: 0, ticket: null, open_url: null, title: null };
+      const bare = { commands: 0, ticket: null, open_url: null, model: null };
       const full = {
         commands: 12,
         ticket: card("#0007", { title: oneLongWord }),
         open_url: "https://example.com/made-up",
-        title: oneLongWord,
-        project: oneLongWord,
         model: oneLongWord,
+        folder: oneLongWord,
       };
       for (const [different, sign] of [
-        [bare, "No title"],
-        [full, oneLongWord],
+        [bare, "Model not known, effort high"],
+        [full, `${oneLongWord}/high`],
       ] as const) {
         standIn.send(
-          ...all(busyFloor.map((one) => ({ ...one, ...different }))),
+          ...all(
+            busyFloor.map((one) => ({ ...one, effort: "high", ...different })),
+          ),
         );
         const shown = part(page, "tree")
-          .locator(".title")
+          .locator(".model bdi")
           .getByText(sign, { exact: true });
         await vi.waitFor(async () => {
           await expect(shown.count()).resolves.toBe(busyFloor.length);
@@ -558,10 +903,11 @@ describe("The tree in a browser", () => {
     );
     await exactly(page.getByRole("banner"), "3 waiting").waitFor();
     const said = await part(page, "tree").locator(".word").allTextContents();
+    // In the order of the titles: dreamer, one, payer, two.
     expect(said).toStrictEqual([
-      "Waiting",
       "Unknown",
       "Needs permission",
+      "Waiting",
       "Needs permission",
     ]);
     const { fill } = await lookOf(row(page, "payer"));
@@ -587,4 +933,563 @@ describe("The tree in a browser", () => {
       row(page, "model").locator(".model").textContent(),
     ).resolves.toBe("opus");
   });
+
+  it.for([400, 860, 1000, 1280, 1720])(
+    "Fifteen dev leads are in the order of their numbers, and each number is in view, at %i pixels",
+    async (width) => {
+      const { page } = await open({
+        viewport: { width, height: 900 },
+        floor: [at(laptop()), ...all(crowd)],
+      });
+      await shows(
+        page,
+        "guard",
+        " head",
+        "  lead-1",
+        "  lead-2",
+        "  lead-3",
+        "  lead-4",
+        "   review",
+        "   photos",
+        "  lead-5",
+        "  lead-6",
+        "  lead-7",
+        "  lead-8",
+        "  lead-9",
+        "   steps",
+        "  lead-10",
+        "  lead-11",
+        "  lead-12",
+        "  lead-13",
+        "  lead-14",
+        "  lead-15",
+      );
+      await expect(
+        row(page, "lead-10").locator(".title .stays").allTextContents(),
+      ).resolves.toStrictEqual(["10"]);
+      expect(confused(await page.evaluate(readings))).toStrictEqual([]);
+    },
+  );
+
+  it.for(
+    Object.entries(teams).flatMap(([names, team]) =>
+      Object.entries(fonts).map(([font, letters]) => ({
+        names,
+        team,
+        font,
+        letters,
+      })),
+    ),
+  )(
+    "No row reads as the one beside it at any width, with $names and $font",
+    { timeout: 30_000 },
+    async ({ team, letters }) => {
+      const { page, standIn } = await open({
+        timezoneId: "America/New_York",
+        time: "2026-01-01T12:10:00Z",
+        floor: [at(laptop()), ...all(team)],
+      });
+      await page.evaluate(widen, letters);
+      const found: string[] = [];
+      const look = async (state: string): Promise<void> => {
+        for (const width of windows) {
+          await page.setViewportSize({ width, height: 900 });
+          const rows = await page.evaluate(readings);
+          expect(rows.length).toBeGreaterThan(4);
+          found.push(
+            ...confused(rows).map((one) => `${state} at ${width}: ${one}`),
+          );
+        }
+      };
+      const heads = team.filter(({ parent }) => parent === "head");
+      const waiting = heads.map((one) => now(one, "waiting"));
+      const inside = heads.map(({ id }) => call(id, { agent: `${id}-review` }));
+      const tree = part(page, "tree");
+      await row(page, "lead-2").waitFor();
+      await look("Open");
+      await foldOnly(
+        page,
+        heads.map(({ id }) => id),
+      );
+      await exactly(tree, "2 folded").first().waitFor();
+      await look("Folded");
+      standIn.send(lit({ calls: inside }));
+      await exactly(tree, "1 of 2 folded needs you").first().waitFor();
+      await look("Folded, and one in it calls");
+      standIn.send(...waiting);
+      await exactly(
+        row(page, `lead-${heads.length - 1}`),
+        words.waiting,
+      ).waitFor();
+      await look("Folded, and both call");
+      expect(found).toStrictEqual([]);
+    },
+  );
+
+  it.for([400, 1720])(
+    "Both marks stand in the same two columns however deep a row is, at %i pixels",
+    async (width) => {
+      const chain = ["root", "one", "two", "three", "four"];
+      const { page } = await open({
+        viewport: { width, height: 900 },
+        floor: [at(laptop()), ...all(chainOf(chain))],
+      });
+      await row(page, "four").waitFor();
+      const lefts = await Promise.all(
+        chain.map(async (id) =>
+          row(page, id)
+            .locator(".marks svg")
+            .evaluateAll((marks) =>
+              marks.map((mark) => mark.getBoundingClientRect().left),
+            ),
+        ),
+      );
+      expect(lefts[0]).toHaveLength(2);
+      expect(new Set(lefts.map(String)).size).toBe(1);
+      const texts = row(page, "one").locator(".marks title");
+      await expect(texts.allTextContents()).resolves.toStrictEqual([
+        "Anthropic",
+        "Laptop",
+      ]);
+    },
+  );
+
+  const family = [
+    agent("a", { title: "A" }),
+    agent("b", { title: "B", parent: "a", open_url: "https://example.com/b" }),
+    subagent("c", "b", { title: "C" }),
+    agent("d", { title: "D", parent: "a", open_url: "https://example.com/d" }),
+    agent("e", { title: "E" }),
+  ];
+  const waitingLast = now(agent("e", { title: "E" }), "waiting");
+
+  it("What is folded stays folded after a reload, and when the agent leaves and comes back", async () => {
+    const { page, standIn } = await open({
+      floor: [at(laptop()), ...all(family)],
+    });
+    await shows(page, "a", " b", "  c", " d", "e");
+    await row(page, "b").locator(".fold").click();
+    await shows(page, "a", " b", " d", "e");
+    await reload(page);
+    await shows(page, "a", " b", " d", "e");
+    standIn.send(left("c"), left("b"));
+    await shows(page, "a", " d", "e");
+    standIn.send(...all(family.slice(1, 3)));
+    await shows(page, "a", " b", " d", "e");
+    // A branch that is new is open.
+    standIn.send(is(agent("f", { title: "F", parent: "e" })));
+    await shows(page, "a", " b", " d", "e", " f");
+    await row(page, "b").getByRole("button", { name: "1 folded" }).click();
+    const opened = ["a", " b", "  c", " d", "e", " f"];
+    await shows(page, ...opened);
+    await reload(page);
+    await row(page, "f").waitFor();
+    await expect(linesOf(page)).resolves.toStrictEqual(opened);
+  });
+
+  it("A page whose storage is blocked still folds, until the next reload", async () => {
+    const { page } = await open({ floor: [at(laptop()), ...all(family)] });
+    await page.addInitScript(() => {
+      Object.defineProperty(globalThis, "localStorage", {
+        get: () => {
+          throw new DOMException("Blocked", "SecurityError");
+        },
+      });
+    });
+    await reload(page);
+    await row(page, "b").locator(".fold").click();
+    await shows(page, "a", " b", " d", "e");
+    await reload(page);
+    await shows(page, "a", " b", "  c", " d", "e");
+    await expect(focused(page)).resolves.toBe("BODY none");
+  });
+
+  it.for([
+    { name: "light", options: { colorScheme: "light" } },
+    { name: "dark", options: { colorScheme: "dark" } },
+    { name: "high contrast", options: { forcedColors: "active" } },
+  ] as const)(
+    "A folded branch with somebody who needs a person looks like a row that does, in $name",
+    async ({ options }) => {
+      const { page, standIn } = await open({
+        ...options,
+        floor: [at(laptop()), ...all(family), waitingLast],
+      });
+      const top = row(page, "a");
+      await row(page, "b").locator(".fold").click();
+      await top.locator(".fold").click();
+      await shows(page, "a", "e");
+      await exactly(top, "3 folded").waitFor();
+      const calm = await lookOf(top);
+      standIn.send(lit({ calls: [call("c", { agent: "c" })] }));
+      await exactly(top, "1 of 3 folded needs you").waitFor();
+      const { fill, edge, ink } = await lookOf(row(page, "e"));
+      await expect(lookOf(top)).resolves.toMatchObject({ fill, edge, ink });
+      expect(calm.fill).not.toBe(fill);
+      // Its own status is still its own.
+      await exactly(top, "Idle").waitFor();
+      standIn.send(lit());
+      await exactly(top, "3 folded").waitFor();
+      await expect(lookOf(top)).resolves.toStrictEqual(calm);
+    },
+  );
+
+  it("A folded branch does not look calm when somebody in it is unknown", async () => {
+    const { page, standIn } = await open({
+      floor: [at(laptop()), ...all(family)],
+    });
+    const top = row(page, "a");
+    await top.locator(".fold").click();
+    await exactly(top, "3 folded").waitFor();
+    standIn.send(is({ ...agent("d", { parent: "a" }), status: "unknown" }));
+    await exactly(top, "3 folded, 1 unknown").waitFor();
+    expect((await lookOf(top)).edge).toMatch(/^dashed/u);
+  });
+
+  it("The count of commands is no link and no button", async () => {
+    const busy = { status: "working", commands: 3 } as const;
+    const { page } = await open({ floor: all([agent("a", busy)]) });
+    await exactly(row(page, "a"), "Runs 3 commands").waitFor();
+    await expect(row(page, "a").locator("a, button").count()).resolves.toBe(0);
+  });
+
+  it("A row that cannot be drawn costs only itself, says so, and comes back", async () => {
+    const { page, standIn } = await open({
+      breaks: true,
+      floor: [at(laptop()), ...all(family)],
+    });
+    await shows(page, "a", " b", "  c", " d", "e");
+    const [, second] = family;
+    const broken = agent("b", second);
+    standIn.send(
+      fromTheFuture(broken, { ticket: { number: "#0007", url: 7 } }),
+      lit({ calls: [call("b", { agent: "b" })] }),
+    );
+    const its = row(page, "b");
+    await exactly(its, "This agent cannot be shown, and needs you").waitFor();
+    await shows(page, "a", " b", "  c", " d", "e");
+    await exactly(row(page, "a"), "Idle").waitFor();
+    await exactly(page.getByRole("banner"), "Live").waitFor();
+    // Its color comes from the news, and so does its branch.
+    const { fill } = await lookOf(its);
+    standIn.send(waitingLast);
+    await exactly(row(page, "e"), "Needs permission").waitFor();
+    await expect(lookOf(row(page, "e"))).resolves.toMatchObject({ fill });
+    await its.locator(".fold").click();
+    await shows(page, "a", " b", " d", "e");
+    standIn.send(is(broken));
+    await exactly(its, "Idle").waitFor();
+    await expect(
+      part(page, "tree").getByText("cannot be shown").count(),
+    ).resolves.toBe(0);
+  });
+
+  it("The arrows go through the tree, fold it and open it", async () => {
+    const { page } = await open({ floor: [at(laptop()), ...all(family)] });
+    await shows(page, "a", " b", "  c", " d", "e");
+    await row(page, "a").focus();
+    await expect(
+      after(page, "ArrowDown", "ArrowDown", "ArrowRight", "ArrowLeft"),
+    ).resolves.toStrictEqual(["b", "c", "c", "b"]);
+    await expect(after(page, "ArrowLeft")).resolves.toStrictEqual(["b"]);
+    await shows(page, "a", " b", " d", "e");
+    await expect(
+      after(page, "ArrowDown", "ArrowUp", "ArrowRight"),
+    ).resolves.toStrictEqual(["d", "b", "b"]);
+    await shows(page, "a", " b", "  c", " d", "e");
+    await expect(
+      after(page, "ArrowRight", "End", "ArrowDown", "Home", "ArrowUp"),
+    ).resolves.toStrictEqual(["c", "e", "e", "a", "a"]);
+  });
+
+  it("Tab goes on to the links, and other keys stay the browser's", async () => {
+    const { page } = await open({ floor: [at(laptop()), ...all(family)] });
+    await shows(page, "a", " b", "  c", " d", "e");
+    await row(page, "a").focus();
+    await expect(
+      after(page, "Shift+ArrowDown", "ArrowDown"),
+    ).resolves.toStrictEqual(["a", "b"]);
+    await expect(
+      after(page, "Tab", "ArrowDown", "ArrowDown", "Shift+Tab", "ArrowUp"),
+    ).resolves.toStrictEqual(["A b", "c", "d", "A b", "a"]);
+    await expect(
+      page.locator('[data-agent][tabindex="0"]').count(),
+    ).resolves.toBe(1);
+  });
+
+  it("Enter opens the agent of the row", async () => {
+    const { page } = await open({ floor: [at(laptop()), ...all(family)] });
+    await row(page, "d").waitFor();
+    await page.evaluate(noteClicks);
+    await row(page, "d").focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.evaluate(() => Reflect.get(globalThis, "opened") as unknown),
+    ).resolves.toBe("https://example.com/d");
+  });
+
+  it("No news takes the keyboard's place away", async () => {
+    const { page, standIn } = await open({
+      floor: [at(laptop()), ...all(family)],
+    });
+    await shows(page, "a", " b", "  c", " d", "e");
+    const [first, second, , fourth] = family;
+    await row(page, "d").getByRole("link").focus();
+    // Its row moves to another branch, and up.
+    standIn.send(is(agent("d", { ...fourth, title: "AA" })));
+    await shows(page, "a", " d", " b", "  c", "e");
+    await expect(focused(page)).resolves.toBe("A d");
+    // The link goes away, and its row has the focus.
+    standIn.send(is(agent("d", { ...fourth, title: "AA", open_url: null })));
+    await vi.waitFor(async () => {
+      await expect(focused(page)).resolves.toBe("DIV d");
+    });
+    // The row goes away, and the next one has it, and then the one before.
+    standIn.send(left("d"));
+    await shows(page, "a", " b", "  c", "e");
+    await expect(focused(page)).resolves.toBe("DIV b");
+    await row(page, "e").focus();
+    standIn.send(left("e"));
+    await shows(page, "a", " b", "  c");
+    await expect(focused(page)).resolves.toBe("DIV c");
+    standIn.send(left("c"), left("b"), left("a"));
+    await exactly(part(page, "tree"), "No agent is running.").waitFor();
+    await expect(focused(page)).resolves.toBe("SECTION none");
+    standIn.send(is(agent("a", first)), is(agent("b", second)));
+    await shows(page, "a", " b");
+  });
+
+  it("No row moves while somebody points at the tree, and then all is right", async () => {
+    const { page, standIn } = await open({
+      time: "2026-01-01T12:00:00Z",
+      floor: [at(laptop()), ...all(family)],
+    });
+    await shows(page, "a", " b", "  c", " d", "e");
+    await row(page, "d").hover();
+    const before = await layout(page);
+    standIn.send(
+      is(agent("aa", { title: "0" })),
+      left("b"),
+      at(laptop({ reporting: false })),
+      now(agent("e", { title: "New" }), "waiting"),
+    );
+    // What a row says is new at once, and one that has left does not look as if it still ran.
+    await exactly(row(page, "e"), "Needs permission").waitFor();
+    await exactly(row(page, "e"), "New").waitFor();
+    await exactly(row(page, "b"), "Ended").waitFor();
+    await expect(layout(page)).resolves.toStrictEqual(before);
+    await page.clock.runFor(5000);
+    await shows(page, "aa", "a", " d", "e", "c");
+    await part(page, "tree")
+      .getByRole("heading", { name: "Laptop does not report" })
+      .waitFor();
+  });
+
+  it("An empty tree is not held, whatever the pointer does", async () => {
+    const { page, standIn } = await open({
+      time: "2026-01-01T12:00:00Z",
+      floor: [at(laptop())],
+    });
+    await exactly(part(page, "tree"), "No agent is running.").hover();
+    // The page's clock stands still from here on, so that nothing can come by waiting.
+    await page.clock.pauseAt(new Date("2026-01-01T12:00:10Z"));
+    await exactly(part(page, "tree"), "No agent is running.").dispatchEvent(
+      "pointermove",
+    );
+    standIn.send(is(agent("a")));
+    await row(page, "a").waitFor();
+    await expect(
+      part(page, "tree").getByText("No agent is running").count(),
+    ).resolves.toBe(0);
+  });
+
+  it.for([400, 780, 1280])(
+    "Who is new in a folded branch counts at once, while the rows are held, at %i",
+    async (width) => {
+      const { page, standIn } = await open({
+        viewport: { width, height: 900 },
+        time: "2026-01-01T12:00:00Z",
+        floor: [at(laptop()), ...all(family)],
+      });
+      const top = row(page, "a");
+      await top.locator(".fold").click();
+      await foldOnly(page, ["a", "e"]);
+      await shows(page, "a", "e");
+      await page.clock.pauseAt(new Date("2026-01-01T12:01:00Z"));
+      await row(page, "e").dispatchEvent("pointermove");
+      const { fill: calm } = await lookOf(top);
+      const before = await layout(page);
+      standIn.send(
+        is(agent("new", { parent: "b", title: "New" })),
+        // This one had nobody in it, and is remembered as folded.
+        is(agent("first", { parent: "e", title: "First" })),
+        left("c"),
+        lit({
+          calls: [call("1", { agent: "new" }), call("2", { agent: "first" })],
+        }),
+      );
+      await exactly(top, "1 of 3 folded needs you").waitFor();
+      await exactly(row(page, "e"), "1 folded needs you").waitFor();
+      const { fill } = await lookOf(top);
+      expect(fill).not.toBe(calm);
+      await expect(lookOf(row(page, "e"))).resolves.toMatchObject({ fill });
+      await expect(layout(page)).resolves.toStrictEqual(before);
+      expect(confused(await page.evaluate(readings))).toStrictEqual([]);
+    },
+  );
+
+  it("A moment that cannot be read is left out, and the row stays yellow", async () => {
+    const waits = agent("waits", { status: "waiting", waiting_since: "Soon" });
+    const silent = laptop({ reporting: false, seen_at: "Soon" });
+    const { page } = await open({
+      floor: [
+        at(silent),
+        is(waits),
+        is(agent("calls")),
+        is(agent("lost", { status: "unknown", seen_at: "Soon" })),
+        lit({ calls: [call("calls", { agent: "calls", began_at: "Soon" })] }),
+      ],
+    });
+    await exactly(row(page, "calls"), "Needs you").waitFor();
+    const { fill } = await lookOf(row(page, "calls"));
+    await expect(lookOf(row(page, "waits"))).resolves.toMatchObject({ fill });
+    await expect(
+      part(page, "tree")
+        .getByText(/NaN|Since|Last seen|It last/u)
+        .count(),
+    ).resolves.toBe(0);
+  });
+
+  it("A row says that its starter is not in the list, and its project only where that is another one", async () => {
+    const { page } = await open({
+      floor: all([
+        agent("a", { parent: "gone" }),
+        agent("b", { parent: "a" }),
+        agent("c", { parent: "b", project: "Harbor" }),
+        agent("d", { parent: "c", project: null }),
+      ]),
+    });
+    await row(page, "d").waitFor();
+    const said = page.getByText("Its starter is not in the list");
+    await expect(said.count()).resolves.toBe(1);
+    const top = row(page, "a").getByText("Its starter is not in the list");
+    await expect(see(top)).resolves.toBe(true);
+    const projects = await page
+      .locator("[data-agent]")
+      .evaluateAll((rows) =>
+        rows.map((one) => one.querySelector(".project")?.textContent),
+      );
+    expect(projects).toStrictEqual([
+      "Lighthouse",
+      undefined,
+      "Harbor",
+      "Project not known",
+    ]);
+  });
+
+  it("A branch that is folded in another tab takes the keyboard to its row", async () => {
+    const { page } = await open({ floor: [at(laptop()), ...all(family)] });
+    await row(page, "c").focus();
+    await foldOnly(page, ["a"]);
+    await shows(page, "a", "e");
+    await expect(focused(page)).resolves.toBe("DIV a");
+  });
+
+  it("An agent whose title is empty has none", async () => {
+    const { page } = await open({ floor: all([agent("a", { title: " " })]) });
+    const its = row(page, "a");
+    await exactly(its, "No title").waitFor();
+    await expect(see(exactly(its, "/work/lighthouse"))).resolves.toBe(true);
+  });
+
+  it("Two hundred agents, and a chain of them, are all there and quick", async () => {
+    const chain = chainOf(
+      Array.from({ length: 100 }, (_, place) => `c${place}`),
+    );
+    const flat = Array.from({ length: 100 }, (_, place) =>
+      agent(`f${place}`, { parent: "f0", status: "working" }),
+    );
+    const { page, standIn } = await open({
+      viewport: { width: 400, height: 900 },
+      floor: [at(laptop()), ...all([...chain, ...flat])],
+    });
+    await vi.waitFor(async () => {
+      await expect(linesOf(page)).resolves.toHaveLength(200);
+    });
+    await expect(row(page, "c99").getAttribute("aria-level")).resolves.toBe(
+      "100",
+    );
+    await expect(overhang(page)).resolves.toBeLessThanOrEqual(0);
+    stir(standIn, flat, 200);
+    standIn.send(...flat.map((one) => now(one, "idle")));
+    await exactly(page.getByRole("banner"), "200 idle").waitFor();
+    await row(page, "f0").locator(".fold").click();
+    await exactly(row(page, "f0"), "99 folded").waitFor();
+  });
+
+  it("A screen reader gets a tree with levels, places and what is folded", async () => {
+    const { page } = await open({ floor: [at(laptop()), ...all(family)] });
+    await row(page, "b").locator(".fold").click();
+    await shows(page, "a", " b", " d", "e");
+    const facts = await page
+      .locator("[data-agent]")
+      .evaluateAll((rows) =>
+        rows.map((one) =>
+          [one.ariaLevel, one.ariaPosInSet, one.ariaSetSize, one.ariaExpanded]
+            .map(String)
+            .join(" "),
+        ),
+      );
+    expect(facts).toStrictEqual([
+      "1 1 2 true",
+      "2 1 2 false",
+      "2 2 2 null",
+      "1 2 2 null",
+    ]);
+    const grid = part(page, "tree").getByRole("treegrid", {
+      name: "Agents, each under the one that started it",
+    });
+    await expect(grid.ariaSnapshot()).resolves.toContain(
+      'row "Anthropic Laptop Idle 1 folded B',
+    );
+  });
+
+  it.runIf(screenshots !== "")(
+    "Pictures of the tree",
+    async () => {
+      await mkdir(pictures, { recursive: true });
+      for (const colorScheme of ["light", "dark"] as const) {
+        for (const width of [400, 780, 1000, 1280, 1720]) {
+          for (const { name, events, folded } of scenes) {
+            const { page } = await open({
+              colorScheme,
+              viewport: { width, height: 900 },
+              timezoneId: "America/New_York",
+              time: "2026-01-01T12:10:00Z",
+              floor: events,
+            });
+            const take = async (state: string): Promise<void> => {
+              const file = `${name}-${state}-${colorScheme}-${width}.png`;
+              await page.screenshot({
+                path: path.join(pictures, file),
+                fullPage: true,
+              });
+            };
+            await page.locator("[data-agent]").first().waitFor();
+            await take("open");
+            for (const id of folded) {
+              await row(page, id).locator(".fold").click();
+            }
+            await page.mouse.move(0, 0);
+            await page.evaluate(() => {
+              scrollTo(0, 0);
+            });
+            await take("folded");
+          }
+        }
+      }
+      await expect(readdir(pictures)).resolves.toHaveLength(80);
+    },
+    120_000,
+  );
 });
