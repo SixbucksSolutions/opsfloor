@@ -75,7 +75,7 @@ stories starts:
 | **Its pull request is merged** | The story | Ready For Review |
 | **Terry approves it** | The story, the demo or the epic | Completed. Terry alone moves it there |
 
-- **A new card MUST be made in Ready For Work, and moved from there.** localswim refused one that was made in In Progress, with a 403, tried on 2026-12-30.
+- **A new card MUST be made in Backlog or in Ready For Work, and moved from there.** Terry, 2026-12-30: "you can only start in backlog or RFW". localswim refuses any other lane with a 403.
 - **The architect moves the cards,** apart from the last row. A throwaway card of a test is moved by the test's own agent.
 - **Ready For Work is no permission to start.** The sprint starts when Terry says so, and a story when its turn does.
 
