@@ -142,7 +142,7 @@ mod system {
     pub(crate) struct Handle {
         pid: Pid,
         /// It holds the process open. So its number belongs to nobody else meanwhile.
-        system: System,
+        system: Box<System>,
     }
 
     impl Handle {
@@ -159,7 +159,9 @@ mod system {
     pub(crate) fn find(pid: u32, started: Option<u64>) -> Found {
         let pid = Pid::from_u32(pid);
         let own = Pid::from_u32(std::process::id());
-        let mut system = System::new();
+        let Ok(mut system) = System::new().map(Box::new) else {
+            return Found::Runs(None);
+        };
         system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[pid, own]),
             false,

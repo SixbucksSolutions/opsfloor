@@ -221,7 +221,7 @@ fn started(pid: u32) -> u64 {
     use sysinfo::{Pid, ProcessesToUpdate, System};
 
     let pid = Pid::from_u32(pid);
-    let mut system = System::new();
+    let mut system = System::new().unwrap();
     system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
     (system.process(pid).unwrap().start_time() + 11_644_473_600) * 10_000_000
 }
