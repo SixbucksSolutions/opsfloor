@@ -78,8 +78,9 @@ Windows, with Claude Code 2.1.358 and the permission mode Manual. Terry clicked.
 - **A question cannot be denied in the app:** its card has no button for that. So the table has five of the six planned cases, and Esc at a
   permission prompt as one more.
 - **What can be told apart from outside:** a permission from a question, and an answer (Claude works on) from an end without one (Claude stops).
-- **What only the screen shows:** "Denied" or "Stopped". The status, the chat's own record and the `Interrupt` hook were the same for Deny, Esc and
-  the stop button.
+- **What the status does not show:** "Denied" or "Stopped". It was the same for Deny, Esc and the stop button, and so was the `Interrupt` hook.
+  The chat's own file in `~/.claude/projects` does tell them apart: a denial has the field `toolDenialByPerson`, and a stop has
+  `interruptedByCancel`. Neither field is known to be documented. That Deny and Esc were two different clicks is on no record.
 - **"Seen after"** counts from the moment that Claude's request was written into the chat, and **"gone after"** from the moment that Claude Code
   set the new status. The program saw each new status 0.01 to 0.03 seconds after it was set. No change was missed.
 - **Both sources agreed in every case.** The command took 0.2 to 0.5 seconds to answer, so its answer can be that much out of date.
