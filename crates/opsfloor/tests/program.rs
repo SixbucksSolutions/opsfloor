@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use reqwest::{Client, RequestBuilder, Response, redirect::Policy};
+use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, redirect::Policy};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -38,10 +38,18 @@ impl Place {
         Self { folder, port }
     }
 
+    /// The program, as it is started.
     fn command(&self) -> Command {
+        let mut command = self.other_window();
+        command.arg("--no-browser");
+        command
+    }
+
+    /// The program in this place, with nothing said yet but the port.
+    fn other_window(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_opsfloor"));
         command
-            .args(["--no-browser", "--port", &self.port.to_string()])
+            .args(["--port", &self.port.to_string()])
             // Where the guard's folder is, on Windows and elsewhere.
             .env("LOCALAPPDATA", self.folder.path())
             .env("XDG_STATE_HOME", self.folder.path())
@@ -84,9 +92,39 @@ impl Place {
         fs::rename(&new, file).unwrap();
     }
 
+    /// Gives an order from another window, and gives what the person is told.
+    fn tell(&self, order: &[&str]) -> String {
+        let output = self.other_window().args(order).output().unwrap();
+        let why = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{why}");
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    /// Gives an order of which nothing comes, and gives what the person is told.
+    fn tell_in_vain(&self, order: &[&str]) -> String {
+        let output = self.other_window().args(order).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        String::from_utf8(output.stderr).unwrap()
+    }
+
+    /// Everything in the guard's folder.
+    fn kept(&self) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(self.guard())
+            .unwrap()
+            .map(|file| file.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
     /// Starts it, and waits until it says that it runs.
     fn start(&self) -> Program {
-        let mut child = self.command().spawn().unwrap();
+        self.start_with(&[])
+    }
+
+    fn start_with(&self, options: &[&str]) -> Program {
+        let mut child = self.command().args(options).spawn().unwrap();
         let mut said = BufReader::new(child.stdout.take().unwrap());
         let mut text = String::new();
         while !text.contains("open.html") {
@@ -136,6 +174,18 @@ impl Program {
             .header("host", format!("opsfloor.localhost:{}", self.port))
     }
 
+    /// Asks for something that is not only read, as our own page would.
+    async fn order(&self, cookie: &str, method: Method, path: &str, body: &Value) -> StatusCode {
+        let request = self
+            .client
+            .request(method, format!("http://127.0.0.1:{}{path}", self.port))
+            .header("host", format!("opsfloor.localhost:{}", self.port))
+            .header("origin", format!("http://opsfloor.localhost:{}", self.port))
+            .header("cookie", cookie)
+            .json(body);
+        request.send().await.unwrap().status()
+    }
+
     /// Does what `open.html` does in a browser, and gives the cookie.
     async fn open(&self, secret: &str) -> String {
         let answer = self
@@ -153,9 +203,33 @@ impl Program {
     }
 
     async fn agents(&self, cookie: &str) -> Vec<Value> {
-        let answer = self.get("/api/v1/agents").header("cookie", cookie);
-        let agents: Value = answer.send().await.unwrap().json().await.unwrap();
-        agents.as_array().unwrap().clone()
+        self.list(cookie, "/api/v1/agents").await
+    }
+
+    async fn list(&self, cookie: &str, path: &str) -> Vec<Value> {
+        let answer = self.get(path).header("cookie", cookie);
+        let all: Value = answer.send().await.unwrap().json().await.unwrap();
+        all.as_array().unwrap().clone()
+    }
+
+    /// Whether every source that watches this computer reports.
+    async fn reports(&self, cookie: &str) -> bool {
+        self.list(cookie, "/api/v1/sites").await[0]["reporting"] == true
+    }
+
+    /// Whether the page is told that this is a drill.
+    async fn is_drill(&self, cookie: &str) -> bool {
+        let events = self.get("/api/v1/events").header("cookie", cookie);
+        let mut events = events.send().await.unwrap();
+        let mut text = String::new();
+        // The first event ends with an empty line.
+        while !text.contains("\n\n") {
+            let part = events.chunk().await.unwrap().unwrap();
+            text.push_str(str::from_utf8(&part).unwrap());
+        }
+        let first = text.lines().next().unwrap();
+        let first: Value = serde_json::from_str(first.strip_prefix("data: ").unwrap()).unwrap();
+        first["drill"].as_bool().unwrap()
     }
 
     async fn until(&self, cookie: &str, is_right: impl Fn(&[Value]) -> bool) {
@@ -175,6 +249,28 @@ fn header<'answer>(answer: &'answer Response, name: &str) -> &'answer str {
     answer.headers()[name].to_str().unwrap()
 }
 
+/// The page may load its own files and talk to its own program, and nothing else. So text from an agent that got into it as code would not
+/// run, and could send nothing away. A rule that is new or gone has to be meant, so all of them are named.
+fn assert_policy(answer: &Response) {
+    let mut policies: Vec<_> = answer
+        .headers()
+        .get_all("content-security-policy")
+        .into_iter()
+        .map(|policy| policy.to_str().unwrap().split("; ").collect::<Vec<_>>())
+        .collect();
+    policies.sort();
+    let of_the_page = vec![
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self'",
+        "connect-src 'self'",
+        "base-uri 'none'",
+        "form-action 'none'",
+    ];
+    assert_eq!(policies, [of_the_page, vec!["frame-ancestors 'none'"]]);
+}
+
 #[tokio::test]
 async fn the_page_is_inside_and_each_file_of_it_comes_without_the_secret() {
     let place = Place::new();
@@ -183,18 +279,7 @@ async fn the_page_is_inside_and_each_file_of_it_comes_without_the_secret() {
     assert_eq!(start.status(), 200);
     assert_eq!(header(&start, "content-type"), "text/html; charset=utf-8");
     assert_eq!(header(&start, "cache-control"), "no-cache");
-    let policies: Vec<_> = start
-        .headers()
-        .get_all("content-security-policy")
-        .into_iter()
-        .map(|policy| policy.to_str().unwrap().to_owned())
-        .collect();
-    for wanted in ["default-src 'none'", "frame-ancestors 'none'"] {
-        assert!(
-            policies.iter().any(|one| one.contains(wanted)),
-            "{policies:?}"
-        );
-    }
+    assert_policy(&start);
 
     let html = start.text().await.unwrap();
     let files: Vec<_> = html
@@ -207,6 +292,7 @@ async fn the_page_is_inside_and_each_file_of_it_comes_without_the_secret() {
         assert_eq!(answer.status(), 200, "{file}");
         assert!(header(&answer, "cache-control").contains("immutable"));
         assert!(header(&answer, "content-type").starts_with("text/"));
+        assert_policy(&answer);
         assert!(!answer.bytes().await.unwrap().is_empty());
     }
 }
@@ -260,6 +346,54 @@ fn a_second_one_ends_at_once_and_touches_nothing() {
     assert_eq!(place.secret(), secret);
 }
 
+/// The guard changes its files at a start. So whoever does not get the port has to end before there is one.
+#[test]
+fn without_the_port_there_is_no_guard() {
+    let place = Place::new();
+    let _other = TcpListener::bind((Ipv4Addr::LOCALHOST, place.port)).unwrap();
+    let output = place.command().output().unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{said}");
+    assert!(said.contains("is taken on 127.0.0.1"), "{said}");
+    assert!(!place.guard().exists());
+}
+
+/// A browser can try either address for our name.
+#[tokio::test]
+async fn it_answers_at_both_addresses_of_this_computer() {
+    let place = Place::new();
+    let program = place.start();
+    for address in ["127.0.0.1", "[::1]"] {
+        if TcpListener::bind(format!("{address}:0")).is_err() {
+            // This computer has no such address, and then nobody can try it.
+            assert_eq!(address, "[::1]");
+            continue;
+        }
+        let answer = program
+            .client
+            .get(format!("http://{address}:{}/", place.port))
+            .header("host", format!("opsfloor.localhost:{}", place.port))
+            .send()
+            .await;
+        assert_eq!(answer.unwrap().status(), 200, "{address}");
+    }
+}
+
+/// The status is what one source says, and the title what the other does.
+#[tokio::test]
+async fn it_has_every_source() {
+    let place = Place::new();
+    let program = place.start();
+    let cookie = program.open(&place.secret()).await;
+    place.chat(&json!({ "status": "busy", "name": "Lamp" }));
+    program
+        .until(
+            &cookie,
+            |agents| matches!(agents, [one] if one["status"] == "working" && one["title"] == "Lamp"),
+        )
+        .await;
+}
+
 #[test]
 fn a_word_that_makes_no_sense_starts_nothing() {
     let place = Place::new();
@@ -270,7 +404,7 @@ fn a_word_that_makes_no_sense_starts_nothing() {
     assert!(!place.guard().exists());
 }
 
-/// An empty list looks as if all were well, so somebody has to say that nothing can be seen.
+/// The page says that this computer does not report, and somebody has to say why.
 #[test]
 fn a_computer_without_claude_code_is_told_so() {
     let place = Place::new();
@@ -279,6 +413,168 @@ fn a_computer_without_claude_code_is_told_so() {
     program.child.kill().unwrap();
     let said = program.rest.take().unwrap().join().unwrap();
     assert!(said.contains("Claude Code has no folder at"), "{said}");
+}
+
+/// A drill, and what is not one.
+mod the_drill {
+    use super::{Method, Place, StatusCode, Value, json};
+
+    /// What a program that is no drill has to refuse, by all the ways that there are in one.
+    const SILENCE: [&str; 2] = ["--silence", "claude-sessions@laptop"];
+
+    /// The names of all sources, as the program itself says them to somebody who does not know them.
+    pub(super) fn sources(place: &Place) -> Vec<String> {
+        let why = place.tell_in_vain(&["--silence", "nobody"]);
+        let (_, names) = why.trim_end().split_once("It has ").unwrap();
+        names.split(", ").map(str::to_owned).collect()
+    }
+
+    fn is(agents: &[Value], status: &str, title: &str) -> bool {
+        matches!(agents, [one] if one["status"] == status && one["title"] == title)
+    }
+
+    /// A light that somebody can silence in daily use would be worth nothing.
+    #[tokio::test]
+    async fn without_its_option_nobody_can_silence_a_source() {
+        let place = Place::new();
+        let program = place.start();
+        let cookie = program.open(&place.secret()).await;
+        assert!(!program.is_drill(&cookie).await);
+
+        let why = place.tell_in_vain(&SILENCE);
+        assert!(why.contains("not for a drill"), "{why}");
+        let order = json!([{ "source": "claude-sessions@laptop", "silent": true }]);
+        for path in ["/drill", "/api/drill", "/api/v1/drill"] {
+            for method in [Method::POST, Method::PUT, Method::GET] {
+                let status = program.order(&cookie, method, path, &order).await;
+                assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+            }
+        }
+        assert_eq!(place.kept(), ["open.html", "secret"]);
+
+        for (status, shown) in [("busy", "working"), ("idle", "idle")] {
+            place.chat(&json!({ "status": status, "name": "Lamp" }));
+            program
+                .until(&cookie, |agents| is(agents, shown, "Lamp"))
+                .await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_silenced_source_says_nothing_until_it_may_speak_again() {
+        let place = Place::new();
+        let program = place.start_with(&["--drill"]);
+        let cookie = program.open(&place.secret()).await;
+        assert!(program.is_drill(&cookie).await);
+        // No file does it, so none can be left behind for the next start.
+        assert_eq!(place.kept(), ["open.html", "secret"]);
+        place.chat(&json!({ "status": "busy", "name": "Lamp" }));
+        program
+            .until(&cookie, |agents| is(agents, "working", "Lamp"))
+            .await;
+
+        let said = place.tell(&SILENCE);
+        assert!(said.contains("Silenced: claude-sessions@laptop"), "{said}");
+        // The other source tells of each new title. By the second one, this one would have told of the status long ago.
+        for title in ["Desk", "Chair"] {
+            place.chat(&json!({ "status": "idle", "name": title }));
+            program
+                .until(&cookie, |agents| is(agents, "working", title))
+                .await;
+        }
+        let said = place.tell(&["--speak", "claude-sessions@laptop"]);
+        assert!(
+            said.contains("Speaks again: claude-sessions@laptop"),
+            "{said}"
+        );
+        program
+            .until(&cookie, |agents| is(agents, "idle", "Chair"))
+            .await;
+    }
+
+    /// The order needs the secret, as everything else does.
+    #[tokio::test]
+    async fn a_stranger_cannot_silence_a_source() {
+        let place = Place::new();
+        let program = place.start_with(&["--drill"]);
+        let order = json!([{ "source": "claude-sessions@laptop", "silent": true }]);
+        let status = program.order("no=cookie", Method::POST, "/drill", &order);
+        assert_eq!(status.await, StatusCode::FORBIDDEN);
+        std::fs::write(place.guard().join("secret"), "0".repeat(64)).unwrap();
+        let why = place.tell_in_vain(&SILENCE);
+        assert!(why.contains("another secret"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn a_drill_does_not_outlive_the_program() {
+        let place = Place::new();
+        let why = place.tell_in_vain(&SILENCE);
+        assert!(why.contains("has not run OpsFloor"), "{why}");
+        let first = place.start_with(&["--drill"]);
+        let names = sources(&place);
+        let orders: Vec<_> = names.iter().flat_map(|name| ["--silence", name]).collect();
+        place.tell(&orders);
+        drop(first);
+        let why = place.tell_in_vain(&SILENCE);
+        assert!(why.contains("does not answer"), "{why}");
+
+        let program = place.start();
+        let cookie = program.open(&place.secret()).await;
+        assert!(!program.is_drill(&cookie).await);
+        place.chat(&json!({ "status": "busy", "name": "Lamp" }));
+        program
+            .until(&cookie, |agents| is(agents, "working", "Lamp"))
+            .await;
+    }
+
+    /// Each source that watches this computer, in a program of its own, all at the same time, since each takes the real 45 seconds.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "It takes 45 seconds. The tests of the drill in src show the same with a clock that they set"]
+    async fn each_source_can_be_silenced_and_comes_back_by_the_real_clock() {
+        let names = {
+            let place = Place::new();
+            let _program = place.start_with(&["--drill"]);
+            sources(&place)
+        };
+        let mut all = tokio::task::JoinSet::new();
+        // Here is no service with cards that could report.
+        for name in names.into_iter().filter(|name| name.contains('@')) {
+            all.spawn(silence(name));
+        }
+        while let Some(done) = all.join_next().await {
+            done.unwrap();
+        }
+    }
+
+    async fn silence(name: String) {
+        use super::{Duration, Instant};
+
+        let place = Place::new();
+        let program = place.start_with(&["--drill"]);
+        let cookie = program.open(&place.secret()).await;
+        place.chat(&json!({ "status": "busy", "name": "Lamp" }));
+        program
+            .until(&cookie, |agents| is(agents, "working", "Lamp"))
+            .await;
+        assert!(program.reports(&cookie).await);
+
+        place.tell(&["--silence", &name]);
+        let began = Instant::now();
+        while program.reports(&cookie).await {
+            assert!(began.elapsed() < Duration::from_secs(47), "{name}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        let took = began.elapsed();
+        // Its last report was at most 15 seconds before the order.
+        assert!(took > Duration::from_secs(29), "{name}: {took:?}");
+
+        place.chat(&json!({ "status": "idle", "name": "Desk" }));
+        place.tell(&["--speak", &name]);
+        program
+            .until(&cookie, |agents| is(agents, "idle", "Desk"))
+            .await;
+        assert!(program.reports(&cookie).await);
+    }
 }
 
 /// Rust's library cannot press Ctrl+C on Windows, so there it has to be tried by hand.

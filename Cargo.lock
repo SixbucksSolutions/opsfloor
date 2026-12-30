@@ -795,10 +795,12 @@ dependencies = [
  "opsfloor-guard",
  "reqwest",
  "rust-embed",
+ "serde",
  "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
+ "tower",
  "tracing",
  "tracing-subscriber",
 ]
