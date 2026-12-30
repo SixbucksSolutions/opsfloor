@@ -6,8 +6,10 @@
 //! | `line` | Says which fields of a line matter, and drops everything else |
 //! | `said` | Knows what each line means, and keeps what all of them say together |
 //! | `calls` | Says whether a prompt was answered |
+//! | `before` | Finds the older file of a chat in which somebody went back to an earlier message |
 //! | `kinds` | Knows which kinds of lines there are, so that the log can say when there is a new one |
 
+mod before;
 mod calls;
 mod kinds;
 mod line;
@@ -26,6 +28,7 @@ use opsfloor_core::project;
 use ruzstd::decoding::StreamingDecoder;
 
 use self::{
+    before::Base,
     lines::{Lines, Place},
     said::{NoThread, Said},
 };
@@ -84,6 +87,10 @@ pub type Open = Box<dyn Fn(&Path) -> Box<dyn Reader> + Send + Sync>;
 /// puts one in the place of the other.
 #[must_use]
 pub fn open(file: &Path) -> Box<dyn Reader> {
+    Box::new(thread_file(file))
+}
+
+fn thread_file(file: &Path) -> ThreadFile {
     let plain = if file.extension().is_some_and(|end| end == PACKED) {
         file.with_extension("")
     } else {
@@ -92,15 +99,16 @@ pub fn open(file: &Path) -> Box<dyn Reader> {
     let mut packed = plain.clone().into_os_string();
     packed.push(".");
     packed.push(PACKED);
-    Box::new(ThreadFile {
+    ThreadFile {
         plain,
         packed: packed.into(),
         place: Place::default(),
         said: Said::default(),
+        title_until: None,
         packed_until: None,
         project_of: None,
         told: Told::default(),
-    })
+    }
 }
 
 /// How a compressed file looked when it was read to its end: its length, and when it was written.
@@ -113,6 +121,8 @@ struct ThreadFile {
     /// How far it was read, counted in the bytes of the plain file.
     place: Place,
     said: Said,
+    /// The file is read for its title alone, and only up to this line.
+    title_until: Option<u64>,
     /// The compressed file has nothing new for as long as it looks like this.
     packed_until: Option<Look>,
     /// The folder whose project is known.
@@ -229,11 +239,49 @@ impl ThreadFile {
                     return end.map(|_| ());
                 }
             };
+            if self.has_title_for_later(line.as_ref()) {
+                return Ok(());
+            }
             if self.take(line).is_err() {
                 self.forget();
                 return Err(io::ErrorKind::InvalidData.into());
             }
         }
+    }
+
+    /// Whether nothing more is wanted of a file that is read for its title alone.
+    fn has_title_for_later(&self, next: Option<&line::Line>) -> bool {
+        self.title_until.is_some_and(|end| {
+            next.and_then(|line| line.ordinal)
+                .is_some_and(|at| at >= end)
+                || self
+                    .said
+                    .thread()
+                    .is_some_and(|thread| thread.title.is_some())
+        })
+    }
+
+    /// The title from before somebody went back to an earlier message: the first message is in an older file then. A chat that was made from
+    /// another one has a title of its own.
+    fn earlier_title(&self) -> Option<String> {
+        let thread = self.said.thread().filter(|thread| thread.title.is_none())?;
+        let mut title = None;
+        let mut base = self.said.base().cloned();
+        let mut later = self.plain.clone();
+        // Somebody can go back many times, and then each file goes on from an older one
+        while let Some(older) = base.and_then(|base| older(&later, &base)) {
+            let Some(earlier) = older
+                .said
+                .thread()
+                .filter(|earlier| earlier.id == thread.id)
+            else {
+                break;
+            };
+            title = earlier.title.clone().or(title);
+            base = older.said.base().cloned();
+            later = older.plain;
+        }
+        title
     }
 
     /// Takes in one line, or passes over one that is no JSON.
@@ -263,8 +311,25 @@ impl ThreadFile {
                 "A line of a Codex thread is of a kind that OpsFloor does not know. It is passed over, and so is every later one like it"
             );
         }
-        self.said.take(line)
+        // One that is read for its title alone does not look further back. Who asked for it does.
+        let is_first = id.is_none() && self.title_until.is_none();
+        self.said.take(line)?;
+        if is_first {
+            let earlier = self.earlier_title();
+            if let Some(thread) = self.said.thread_mut() {
+                thread.title = thread.title.take().or(earlier);
+            }
+        }
+        Ok(())
     }
+}
+
+/// The file that this one goes on from, read as far as its title. `None` when it is not there.
+fn older(later: &Path, base: &Base) -> Option<ThreadFile> {
+    let mut file = thread_file(&before::file_of(later, base)?);
+    file.title_until = Some(base.end);
+    file.read_file().ok()?;
+    Some(file)
 }
 
 /// What a compressed file holds.

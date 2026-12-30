@@ -199,7 +199,10 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **Windows does not say that a file grows while its writer has it open.** Measured with files of our own on GitHub's Windows Server 2025. A reader there has to look again by itself.
 - **`/proc/locks` sometimes leaves out a lock that is held,** in 47 of 1.3 million reads and more often under load. `/proc/<pid>/fdinfo` still had it.
 - **Codex ties its trust to a hook's whole entry and to its place in the list.** Another path, another time limit, or a hook put in front of it loses the trust, and that hook no longer runs. A new program at the same path keeps it.
-- **On Windows, Codex starts each hook through PowerShell** (read in its source). That start took about 0.14 seconds with 5.1 and 0.22 seconds with 7.7, tried on a test host.
+- **On Windows, Codex starts each hook through PowerShell** (read in its source). With that start, our hook took about 0.53 seconds with 5.1 and 0.66 seconds with 7.7 on a laptop, and 0.14 and 0.22 seconds on a test host (the middle of 20 runs each,
+  measured on 2026-12-30). A build had just ended on the laptop, so its times may be somewhat high.
+- **No `command` entry of `hooks.json` starts without PowerShell there,** unless Codex finds none. `commandWindows` is only another text for the same shell. An entry of the type `mcp_tool` starts nothing: it calls a tool of an MCP server that runs already (read in its source at `rust-v0.180.0` on 2026-12-30,
+  not tried).
 
 #### A chat in the Codex app
 

@@ -59,7 +59,7 @@ On Linux and macOS it is the same, with Git, Node and rustup from wherever you g
 ### With Codex
 
 - **OpsFloor finds Codex by itself,** in the folder `.codex` of your home or in the one that `CODEX_HOME` names. It only reads there. A chat shows up with its first message, and leaves when Codex lets go of it. The app keeps an idle chat open for a while.
-- **To see when Codex asks you for permission, it needs [a hook](docs/codex-hook.md),** which only you can set up, once. Without it, the light names the chats whose prompts it cannot see.
+- **To see when Codex asks you for permission, it needs [a hook](docs/codex-hook.md),** which only you can set up, once. Without it, the light names the chats whose prompts it cannot see. Once it is set up, `npm start` also keeps the hook's program [up to date](docs/codex-hook.md#a-new-version-of-opsfloor).
 - **Without Codex, nothing is missing.** OpsFloor's window says at the start that there is no such folder, and the light does not mind.
 - **After your yes, the light can stay yellow until the command has ended,** for a while at least: Codex does not say earlier that you answered.
 

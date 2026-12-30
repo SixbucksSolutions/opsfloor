@@ -4,7 +4,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
 import type { Locator, Page } from "playwright-core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Agent, Event } from "../../src/api/types.ts";
 import {
   agent,
@@ -271,11 +271,17 @@ const linesOf = async (page: Page): Promise<string[]> =>
       ),
     );
 
-/** Waits until these are the rows. */
+/**
+ * Waits until these are the rows, and for less time than the tree holds its rows still, which is 4 seconds. With more, no test would notice that the
+ * keyboard's focus or a click holds them by mistake.
+ */
 async function shows(page: Page, ...lines: readonly string[]): Promise<void> {
-  await soon(async () => {
-    await expect(linesOf(page)).resolves.toStrictEqual(lines);
-  });
+  await vi.waitFor(
+    async () => {
+      await expect(linesOf(page)).resolves.toStrictEqual(lines);
+    },
+    { timeout: 3000 },
+  );
 }
 
 const markOf = async (page: Page): Promise<unknown> =>

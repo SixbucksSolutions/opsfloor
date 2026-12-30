@@ -5,6 +5,8 @@
 //     node tools/start.ts --help         All that the program can be told. PowerShell may keep the `--` that npm needs before a flag
 import { spawn } from "node:child_process";
 import process from "node:process";
+import { builtProgram } from "./cargo.ts";
+import { startBesideHook } from "./codex-hook.ts";
 import { install } from "./install.ts";
 import { buildPage } from "./page.ts";
 import { nodeNotice, root } from "./run.ts";
@@ -40,26 +42,7 @@ async function watched(
   return promise;
 }
 
-/** Where Cargo put the program. It says so itself, since settings of a person can name another folder. */
-export function builtProgram(messages: string): string | undefined {
-  for (const line of messages.split("\n")) {
-    const message: unknown = line.startsWith("{")
-      ? JSON.parse(line)
-      : undefined;
-    if (
-      typeof message === "object" &&
-      message !== null &&
-      "executable" in message &&
-      typeof message.executable === "string"
-    ) {
-      return message.executable;
-    }
-  }
-  return undefined;
-}
-
 async function build(): Promise<string> {
-  await install(["rust", "web"]);
   const page = await buildPage();
   if (page.status !== 0) {
     throw new Error(`The page could not be built.\n${page.output.trim()}`);
@@ -91,14 +74,12 @@ async function main(words: readonly string[]): Promise<number> {
     console.log(notice);
   }
   console.log("Building OpsFloor. The first time takes some minutes.");
-  const program = await build();
-  for (const signal of ["SIGINT", "SIGHUP", "SIGBREAK"] as const) {
-    process.on(signal, () => {
-      // The program got it too, and ends by itself.
-    });
-  }
-  const { status } = await watched(program, words, "inherit");
-  return status;
+  await install(["rust", "web"]);
+  return startBesideHook(build(), async (program) => {
+    // Ctrl+C reaches the program too, and it ends by itself
+    const { status } = await watched(program, words, "inherit");
+    return status;
+  });
 }
 
 if (import.meta.main) {

@@ -345,7 +345,6 @@
       grid-area: light;
       inset-block-start: calc(var(--header) + 0.5rem);
       max-block-size: calc(100dvh - var(--header) - 1rem);
-      overflow-y: auto;
       position: sticky;
     }
   }

@@ -58,11 +58,40 @@ export class Repository {
     };
   }
 
-  static async create(withTools = true): Promise<Repository> {
+  static #empty(): Repository {
     const place = mkdtempSync(path.join(tmpdir(), "opsfloor-test-"));
     writeFileSync(path.join(place, "no-settings"), "");
     const made = new Repository(place, path.join(place, "one"));
     mkdirSync(made.folder);
+    return made;
+  }
+
+  /** One with next to nothing in it, for tests that ask only git. */
+  static async small(): Promise<Repository> {
+    const made = Repository.#empty();
+    made.write("tools/some.ts", "export {};\n");
+    // No examples of hooks, which would be most of its files
+    await made.git(
+      "init",
+      "--quiet",
+      "--initial-branch",
+      "main",
+      "--template=",
+    );
+    await made.git("add", "--all");
+    await made.git("commit", "--quiet", "--message", "Start");
+    return made;
+  }
+
+  /** The same again in a place of its own. That is far faster than making it, since Windows takes long to start a program. */
+  copy(): Repository {
+    const made = Repository.#empty();
+    cpSync(this.folder, made.folder, { recursive: true });
+    return made;
+  }
+
+  static async create(withTools = true): Promise<Repository> {
+    const made = Repository.#empty();
     for (const name of copied) {
       cpSync(path.join(root, name), path.join(made.folder, name), {
         recursive: true,
@@ -102,10 +131,12 @@ export class Repository {
   }
 
   /** The same repository, seen from another worktree. */
-  async worktree(): Promise<Repository> {
+  async worktree(withTools = true): Promise<Repository> {
     const other = new Repository(this.#place, path.join(this.#place, "two"));
     await this.git("worktree", "add", "--quiet", other.folder);
-    other.linkTools();
+    if (withTools) {
+      other.linkTools();
+    }
     return other;
   }
 

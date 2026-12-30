@@ -31,17 +31,19 @@ Each run leaves one empty file in `~/.opsfloor/codex-hook`, and its name says ev
   busy programs on each core, the debug build always came to the half second that was the limit before, and no note was there. The release build lost none (measured on 2026-12-30).
 - **When it is missing, Codex notes a failed hook and asks as always,** tried.
 
-How long it takes, from its start until Codex would go on. Measured on 2026-12-30 with 20 runs in each way: the middle one, and the longest in brackets. Linux is the development host with 32 cores, and Windows the
-test host, a Windows Server with 16.
+How long it takes, from its start until Codex would go on. Measured on 2026-12-30 with 20 runs in each way: the middle one, and the longest in brackets. Linux is the development host with 32 cores, and the test
+host a Windows Server with 16. A build had just ended on the laptop, so its times may be somewhat high.
 
-| How it is started | Linux | Windows |
-|---|---|---|
-| **Directly** | 0.6 ms (0.7) | 6.5 ms (49) |
-| **In `sh`** | 1.0 ms (1.0) | |
-| **In PowerShell 7.7.1** | | 218 ms (319) |
-| **In Windows PowerShell 5.1** | | 144 ms (165) |
-| **In `cmd`** | | 16 ms (27) |
-| **Directly, at the start of a turn, beside 1000 notes** | 1.1 ms (1.2) | 9.0 ms (15) |
+| How it is started | Linux | Windows, test host | Windows, laptop |
+|---|---|---|---|
+| **Directly** | 0.6 ms (0.7) | 6.5 ms (49) | 12.5 ms (120.5) |
+| **In `sh`** | 1.0 ms (1.0) | | |
+| **In PowerShell 7.7.1** | | 218 ms (319) | 658 ms (1200) |
+| **In Windows PowerShell 5.1** | | 144 ms (165) | 526 ms (786) |
+| **In `cmd`** | | 16 ms (27) | 56 ms (112) |
+| **Directly, at the start of a turn, beside 1000 notes** | 1.1 ms (1.2) | 9.0 ms (15) | |
+
+Without any input it ended after 3100 ms on the laptop, which is its limit.
 
 **On Windows, nearly all of it is PowerShell's own start.** Codex runs each hook in it, and nothing in our program can change that. It takes the PowerShell that the Codex app names, then PowerShell 7,
 and Windows PowerShell 5.1 only when it finds neither (read in its source, 0.180.0). The app's own was not measured. Codex itself measured 1 to 15 ms in real chats on Linux. No real chat has run

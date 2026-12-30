@@ -121,9 +121,9 @@ Tried on 2026-12-30 with throwaway chats of Codex 0.180.0 on Linux, each once or
 
 - **The command that a closed reviewer allowed, when OpsFloor starts while it still runs.** Nobody has the reviewer's thread open then, so nobody looks for its file, and the chat calls until the command ends. That is a light that is yellow for nothing, for that long.
 - **A chat that waits after a review that failed, when OpsFloor starts only then.** The reviewer's thread is closed by that time, so nobody knows of the review. When another command wrote its output while the review ran, that looks like the answer, and the chat works
-  until its turn ends. That is a call that nobody sees.
+  until its turn ends. That is a call that nobody sees. The same happens when OpsFloor starts while Codex is still trying a review again: the reviewer of the first attempt is closed by then, so nobody links the later attempts to the prompt. If the last one fails too, the
+  chat can stay calm although OpsFloor was running when Codex asked the person.
 - **A prompt for a command of around a megabyte, when its review failed right before the next turn began.** The contract says why. Nobody sees that call.
 - **On Windows, a kill from before OpsFloor started.** The system does not say who has a thread open, so a turn that was broken off looks open until the next message.
 - **A turn that began less than 2 seconds before its thread was closed and opened again.** It looks open too: on Windows always, and on Linux when the same program does both.
-- **The title of a chat after somebody went back to an earlier message.** The new file begins without the messages before it, so the next one becomes the title. A name that somebody gave the chat stays.
 - **A thread that Codex keeps without a lock,** as an older Codex does.
