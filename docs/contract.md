@@ -74,6 +74,8 @@ A Claude session is seen by two sources, and each field has one owner:
 - **A source counts as reporting from its first `Snapshot` on.** What comes before that counts for nothing, a heartbeat too, since nobody knows
   yet what the source has not seen.
 - **A source that starts again reports everything first.** Who is not in it has ended meanwhile.
+- **A source's error MUST NOT hold a title, a folder or any text of a chat,** since the API writes it into the log as it is. The same goes for the text of
+  a panic.
 - **Nobody starts a source again that has ended with an error.** The API MUST log the error, and the source's
   agents turn `unknown` after the 45 seconds, as with any silence.
 - **So a source MUST get over by itself what it can get over,** such as a lost event or a folder that is gone for a moment. It then reads
@@ -93,6 +95,8 @@ A Claude session is seen by two sources, and each field has one owner:
 - **The browser gets the cookie from a file on the laptop** that Terry's user alone can read. OpsFloor opens that file in the browser, and its form
   sends the secret to `/open`. The secret stays the same when OpsFloor starts again, so an open page and a bookmark go on working.
 - **When a request is refused, the answer is a `Problem`,** as JSON, and says what a person can do.
+- **Two more answers are a `Problem`,** and are not in `openapi.json`: 405 for a method that a path does not have, and 503 when the floor's own loop is
+  over. After a 503, only a new start of OpsFloor helps.
 - **An `EventSource` does not show that answer.** So after a connection that failed, the page MUST ask `GET /api/v1/agents` once to learn why, and then
   say what to do.
 
