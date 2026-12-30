@@ -1,8 +1,8 @@
 <!--
   The light: whether anybody needs a person, who, and what OpsFloor cannot see. Its three states have to look different from across the room:
 
-  - **On** is the largest: a full yellow block with the number of calls.
-  - **Calm** is the smallest: one green lamp on open ground, which burns, so that nobody takes it for one that is switched off.
+  - **On** is a full yellow block with the number of calls.
+  - **Calm** is a full green block with a white lamp and no number. It burns, so that nobody takes it for one that is switched off.
   - **Unknown** is a closed blind: gray slats over the whole block, since OpsFloor cannot see.
 
   The sign is as high in one state as in the others, and nothing comes between it and the list. So no news moves an entry.
@@ -194,7 +194,7 @@
         <path
           d="M4.25 8.25 7 11l5-5.5"
           fill="none"
-          stroke="var(--ground)"
+          stroke="var(--calm)"
           stroke-width="1.75"
         />
       </svg>
@@ -335,7 +335,8 @@
   }
 
   .calm .sign {
-    color: var(--busy);
+    background: var(--calm);
+    color: var(--on-calm);
   }
 
   .calm .mark {
@@ -343,8 +344,12 @@
     inline-size: 3rem;
   }
 
-  .calm p {
-    color: var(--quiet);
+  .calm h2 {
+    font-weight: 800;
+  }
+
+  .calm .words > p {
+    font-weight: 600;
   }
 
   .unknown .sign {
@@ -526,9 +531,8 @@
     }
 
     .calm .sign {
-      --busy: CanvasText;
-      --ground: Canvas;
-      --quiet: CanvasText;
+      --calm: Canvas;
+      --on-calm: CanvasText;
     }
 
     .unknown .sign {

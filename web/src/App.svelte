@@ -111,6 +111,8 @@
     --busy: #0b6b3a;
     /* Somebody needs a person. It is yellow, by Terry's decision, and nothing else on the page is. */
     --call: #ffd60a;
+    /* Nobody needs a person. Terry chose white on a green that WCAG calls AAA, so 7 to 1 or more, in the light page and in the dark one. */
+    --calm: #00652e;
     /* Something is not known. It is orange, and never fills a row or the light, so that nobody takes it for a call. */
     --doubt: #8a4b00;
     --ground: #fff;
@@ -120,6 +122,7 @@
     --line: #dcdfe4;
     --link: #0b57d0;
     --on-call: #1b1d21;
+    --on-calm: #fff;
     --quiet: #5c6370;
     --text: #1b1d21;
 

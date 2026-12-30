@@ -22,6 +22,7 @@ import {
   all,
   at,
   exactly,
+  faintTexts,
   is,
   isBrokenInto,
   layout,
@@ -327,6 +328,47 @@ describe("The light in a browser", () => {
       const who = sign(page).getByRole("button", { name: "Show who below" });
       await who.waitFor();
       await expect(hasRoom(page)).resolves.toBe(true);
+    },
+  );
+
+  it.for(["light", "dark"] as const)(
+    "When nobody needs anybody it is white on a green that WCAG calls AAA, in %s",
+    async (colorScheme) => {
+      const { page } = await open({ colorScheme, floor: [lit()] });
+      await shows(page, "calm").waitFor();
+      await expect(lookOf(sign(page))).resolves.toMatchObject({
+        fill: "rgb(0, 101, 46)",
+        ink: "rgb(255, 255, 255)",
+      });
+      await expect(
+        page.evaluate(faintTexts, { within: "[data-light] .sign", limit: 7 }),
+      ).resolves.toStrictEqual([]);
+    },
+  );
+
+  it.for(["light", "dark"] as const)(
+    "WCAG calls every text on yellow AAA, in %s",
+    async (colorScheme) => {
+      const { page } = await open({
+        colorScheme,
+        floor: [
+          at(laptop()),
+          ...all(busyFloor),
+          lit({ ...busyLight, gaps: [silentLaptop] }),
+        ],
+      });
+      await shows(page, "on").waitFor();
+      for (const within of [
+        "[data-light] .sign",
+        "[data-call] a",
+        ".row.waiting",
+        ".counts > .waiting",
+      ]) {
+        await expect(page.locator(within).count()).resolves.toBeGreaterThan(0);
+        await expect(
+          page.evaluate(faintTexts, { within, limit: 7 }),
+        ).resolves.toStrictEqual([]);
+      }
     },
   );
 
