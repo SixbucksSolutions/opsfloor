@@ -132,6 +132,23 @@ its source.
 [AgentPulse](https://github.com/jstuart0/agentpulse) shows Working, Waiting, Idle or Error for sessions of both labs, from hooks. It is
 small, and its README says that parts of its Windows support are untested. Read, not tried.
 
+## Checkers and language servers
+
+**Tried on 2026-12-29,** on Linux for ARM: one Svelte file, one TypeScript file and one Rust file, with planted mistakes. Versions: TypeScript
+7.1.2, Svelte 5.63.1, svelte-check 4.8.2, Oxlint 1.100.0, ESLint 10.17.0 with eslint-plugin-svelte 3.24.1, Cargo 1.101.0.
+
+- **Cargo's `warnings = "deny"`** stopped the build at one unused variable. `CARGO_BUILD_WARNINGS=warn` lets a single command through.
+- **Oxlint** found a promise that nobody waits for, `any`, and `==` in the TypeScript file. In the Svelte file it found the `==`, but not the
+  promise, nor `{@html}`, which puts text into the page as HTML.
+- **ESLint with Svelte's rules** found `{@html}`, and a list without keys. With typescript-eslint it also found the promise in the Svelte file. typescript-eslint 8.79.0 accepts TypeScript only below 6.1 (read).
+  ESLint ran from a folder of its own with TypeScript 6, on a project with 7.
+- **svelte-check on TypeScript 7** checked no Svelte file at first, and ended with an error that says so. With `contentMappers` in
+  `tsconfig.json`, and the package `@sveltejs/ts-content-mapper`, it found all planted mistakes of type and markup but the two that ESLint
+  found.
+- **TypeScript 7 has a language server of its own,** `tsc --lsp --stdio`. It reported the wrong type, and found a definition.
+- **svelte-language-server 0.19.3** accepts TypeScript 5.9 and 6, and not 7 (read). With 6 in its own folder, it worked on a project with 7.
+- **Not tried:** the same on Windows, any of it inside a Claude Code session, and rust-analyzer.
+
 ## Terry's own tools
 
 - **localswim** forbids other pages to embed it. Every agentspace host already has its command.

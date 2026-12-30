@@ -19,8 +19,12 @@ A decision MUST NOT be deleted. The status here MUST match the one in the file.
 | [0007](0007-localswim-keeps-the-cards.md) | localswim stays the only place for cards | Accepted |
 | [0008](0008-localhost-until-sign-in.md) | OpsFloor listens on the laptop alone until it has a sign-in | Accepted |
 | [0009](0009-the-design-of-the-mvp.md) | The design of the MVP: Rust, a TypeScript page with Svelte, and pushed news | Accepted |
+| [0010](0010-strict-but-sane-linting.md) | Linting is as strict as is sane, and every warning is an error | Accepted |
+| [0011](0011-language-servers.md) | Every language has a language server, and agents use it | Accepted |
+| [0012](0012-latest-stable-versions.md) | Everything is at its latest stable version, and pinned | Proposed |
 
 ## Still open
 
 - When building starts. Terry says so.
 - What agentspace has to add for the AWS hosts (`#0011`).
+- Whether ADR 0012 holds here.

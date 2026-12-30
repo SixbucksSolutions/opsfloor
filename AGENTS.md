@@ -71,6 +71,16 @@ agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --m
   so that silence is never read as calm. Where a source offers only polling, the design MUST say so.
 - **What agentspace manages on its hosts MUST NOT be changed from here.** Ask that project's keeper.
 
+## Rules for code
+
+- **A warning is an error,** a compiler's and a linter's alike ([ADR 0010](docs/adr/0010-strict-but-sane-linting.md)). Read it before you turn
+  a rule off.
+- **The one command that runs every check MUST pass before every push.** `#0046` makes it, and MUST write its name here.
+- **An exemption from a rule MUST say why, right beside it.**
+- **An agent MUST use the language server of the language that it works in** ([ADR 0011](docs/adr/0011-language-servers.md)): for a definition,
+  for a type, for every use of a name before it changes that name, and for the mistakes reported after an edit. This holds as soon as the
+  repository has the servers.
+
 ## Rules for writing
 
 - **This repository MUST stay fit to be public.** No secrets, host addresses, personal appointments or email addresses, and no
