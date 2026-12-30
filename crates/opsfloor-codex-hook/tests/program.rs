@@ -165,7 +165,7 @@ fn walk(folder: &Path) -> Vec<(String, Option<Vec<u8>>)> {
 }
 
 #[test]
-fn a_new_turn_takes_the_place_of_the_last_one() {
+fn a_new_turn_takes_the_place_of_the_one_before_the_last() {
     let home = tempfile::tempdir().unwrap();
     let turn = |id: &str| {
         format!(
@@ -173,18 +173,69 @@ fn a_new_turn_takes_the_place_of_the_last_one() {
         )
     };
     let read = || -> Vec<Note> { notes(home.path()).read().unwrap() };
-    leaves_a_note(home.path(), || run(home.path(), &turn(TURN)));
-    let first = read();
-    assert_eq!(first.len(), 1);
-    // Two notes of one millisecond have no order, so the first one is let grow old.
-    while Timestamp::now().as_millisecond() <= first[0].at.as_millisecond() {
-        thread::sleep(Duration::from_millis(1));
+    // Any ID will do for a turn.
+    for id in [TURN, SUBAGENT, CHAT] {
+        leaves_a_note(home.path(), || run(home.path(), &turn(id)));
+        // Two notes of one millisecond have no order, so each is let grow old.
+        let newest = read().last().unwrap().at.as_millisecond();
+        while Timestamp::now().as_millisecond() <= newest {
+            thread::sleep(Duration::from_millis(1));
+        }
     }
-    leaves_a_note(home.path(), || run(home.path(), &turn(SUBAGENT)));
-    let second = read();
-    assert_eq!(second.len(), 1);
-    assert_eq!(second[0].kind, Kind::Turn);
-    assert_eq!(second[0].turn.unwrap().to_string(), SUBAGENT);
+    let left: Vec<_> = read()
+        .iter()
+        .map(|note| (note.kind, note.turn.unwrap().to_string()))
+        .collect();
+    assert_eq!(
+        left,
+        [
+            (Kind::Turn, SUBAGENT.to_owned()),
+            (Kind::Turn, CHAT.to_owned())
+        ]
+    );
+}
+
+/// A script of the first turn runs on in the background, and asks when the second turn has begun and its hook is not done yet. It names the
+/// first turn, and still waits.
+#[test]
+fn a_prompt_that_comes_while_a_message_is_heard_stays() {
+    let home = tempfile::tempdir().unwrap();
+    let message = format!(
+        r#"{{"session_id":"{CHAT}","turn_id":"{SUBAGENT}","hook_event_name":"UserPromptSubmit","prompt":"SECRET"}}"#
+    );
+    let prompt = format!(
+        r#"{{"session_id":"{CHAT}","turn_id":"{TURN}","hook_event_name":"PermissionRequest"}}"#
+    );
+    let mut asked = 0;
+    let asks = || -> Vec<Note> {
+        let mut notes = notes(home.path()).read().unwrap_or_default();
+        notes.retain(|note| note.kind == Kind::Asks);
+        notes
+    };
+    let mut is_heard = false;
+    // A slow computer can use up the message's time, and then that try says nothing.
+    for _ in 0..TRIES {
+        let mut program = start(home.path());
+        let (first, rest) = message.split_at(message.len() / 2);
+        drop(program.stdin.as_mut().unwrap().write_all(first.as_bytes()));
+        leaves_a_note(home.path(), || run(home.path(), &prompt));
+        asked += 1;
+        let before = asks().last().unwrap().at.as_millisecond();
+        while Timestamp::now().as_millisecond() <= before {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_silent_success(&give(program, rest).1);
+        is_heard = notes(home.path())
+            .read()
+            .unwrap()
+            .iter()
+            .any(|note| note.kind == Kind::Turn);
+        if is_heard {
+            break;
+        }
+    }
+    assert!(is_heard);
+    assert_eq!(asks().len(), asked);
 }
 
 #[test]
@@ -240,22 +291,29 @@ fn it_ends_by_itself_when_the_input_never_ends() {
     // After 5 seconds Codex would stop it, by our entry. A busy computer adds to the program's own limit, so one try in time is enough.
     let in_time = (0..TRIES).any(|_| {
         let home = tempfile::tempdir().unwrap();
-        let since = Instant::now();
         // Both at the same moment, since each takes the whole limit.
-        let programs = ["", r#"{"session_id":"#].map(|begun| {
-            let mut program = start(home.path());
-            let mut input = program.stdin.take().unwrap();
-            drop(input.write_all(begun.as_bytes()));
-            (program, input)
+        let took = thread::scope(|scope| {
+            ["", r#"{"session_id":"#]
+                .map(|begun| scope.spawn(|| waits_in_vain(home.path(), begun)))
+                .map(|run| run.join().unwrap())
         });
-        for (program, input) in programs {
-            assert_silent_success(&program.wait_with_output().unwrap());
-            drop(input);
-        }
         assert_eq!(walk(home.path()), []);
-        since.elapsed() < Duration::from_secs(5)
+        // No computer is so slow or so fast that this could be less.
+        assert!(took.iter().all(|took| *took >= PATIENCE), "{took:?}");
+        took.iter().all(|took| *took < Duration::from_secs(5))
     });
     assert!(in_time);
+}
+
+/// How long the program takes when this is all that ever comes.
+fn waits_in_vain(home: &Path, begun: &str) -> Duration {
+    let since = Instant::now();
+    let mut program = start(home);
+    let mut input = program.stdin.take().unwrap();
+    drop(input.write_all(begun.as_bytes()));
+    assert_silent_success(&program.wait_with_output().unwrap());
+    drop(input);
+    since.elapsed()
 }
 
 /// The note is there although Codex never closes the pipe.

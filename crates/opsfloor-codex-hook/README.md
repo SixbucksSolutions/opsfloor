@@ -55,8 +55,15 @@ cargo run --release -p opsfloor-codex-hook --example as-codex -- <path of the bu
 
 `Notes::of_this_user()` knows the folder, `folder()` is what to watch, and `read()` gives every note, the oldest first. A folder that is not there means that the hook has never run for this user.
 
-**A reader MUST NOT delete a note.** The program does that itself when a turn starts: it takes away the notes of that thread's earlier turns, and all that are older than 30 days. What stays, for up to 30
-days, is every prompt of a chat's latest turn, and every prompt of a subagent, since its later turns run no hook that would clear them.
+**A reader MUST NOT delete a note.** The program does that itself when a turn starts:
+
+- **A prompt's note goes when a note of an earlier turn of its thread came after it.** Codex waits for a message's hook inside of that message's turn, and stops the hook when the turn is broken off (read). So an
+  earlier turn was still running then, and all that was asked before is over. In a chat where every turn is a person's, a prompt is gone two turns later.
+- **The turn that the note names MUST NOT decide it.** A script in the background asks in a later turn under the name of the one in which it began, and still waits.
+- **A `turn` note goes when a later message of the same turn has one,** or when two later turns have.
+- **Every note goes after 30 days,** also one that is unclear. That is the only end for a subagent's prompts as long as no person writes to that subagent, since no hook runs at its later turns.
+
+So a note that is there says little: most of its prompts are over. That does no harm, since the reader goes by the thread's file.
 
 **A reader MUST NOT take an `asks` note for an open prompt just because it is there.** Most of them were answered long ago, and [when a wait is over](#when-a-wait-is-over) says how to know. A note that is gone is over.
 
