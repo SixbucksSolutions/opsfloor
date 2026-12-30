@@ -8,23 +8,24 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
-# What the story that fills this crate can be seen to need. It MAY take out what it does not use.
 [dependencies]
 axum.workspace = true
-axum-extra.workspace = true
 getrandom.workspace = true
-http.workspace = true
 opsfloor-core.workspace = true
 subtle.workspace = true
 thiserror.workspace = true
-tower.workspace = true
-tower-http.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+futures.workspace = true
 http-body-util.workspace = true
 reqwest.workspace = true
-tokio = { workspace = true, features = ["test-util"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
+tower.workspace = true
+tracing-subscriber.workspace = true
 
 [lints]
 workspace = true

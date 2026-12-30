@@ -25,10 +25,8 @@ opsfloor-core = { path = "crates/opsfloor-core" }
 opsfloor-guard = { path = "crates/opsfloor-guard" }
 
 axum = "=0.8.9"
-axum-extra = { version = "=0.12.7", features = ["cookie"] }
 futures = "=0.3.34"
 getrandom = "=0.4.4"
-http = "=1.6.0"
 http-body-util = "=0.1.5"
 jiff = { version = "=1.1.1", features = ["serde"] }
 notify = "=9.0.1"
@@ -43,7 +41,6 @@ thiserror = "=2.0.24"  # 2.0.27 came out on 2026-12-28
 tokio = { version = "=1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }  # 1.55.1 came out on 2026-12-27
 tokio-stream = { version = "=0.1.19", features = ["sync"] }
 tower = { version = "=0.5.3", features = ["util"] }
-tower-http = { version = "=0.7.1", features = ["set-header", "trace"] }
 tracing = "=0.1.45"
 tracing-subscriber = { version = "=0.3.24", features = ["env-filter"] }
 utoipa = { version = "=6.0.0", features = ["uuid"] }
