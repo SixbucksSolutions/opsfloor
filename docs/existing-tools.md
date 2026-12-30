@@ -178,9 +178,21 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **Listening on its server.** A second client on the same `codex app-server` heard `thread/status/changed` with `waitingOnApproval` for a chat that it had never joined, within 0.01 seconds, and was not asked itself. On the laptop such
   a shared server runs, and the app starts one of its own beside it, over a pipe where nobody else can listen (its command line, seen by the keeper). The shared one said nothing about the app's chats, tried.
 - **The `PermissionRequest` hook.** It ran 0.01 seconds before the prompt, and names the subagent when one waits. It was given to one chat alone, with its trust check off for that chat. The Codex app runs it too, once it is trusted there.
-- **The hook also runs when Codex's automatic reviewer answers,** and nobody needs Terry then. The server never said `waitingOnApproval` for it. `approvals_reviewer` in the thread's file tells the two apart: `auto_review` or `user`. The
-  laptop is set to `auto_review`. The reviewer has a thread of its own, with `guardian` as its source, which is no agent of Terry's.
+- **The hook also runs when Codex's automatic reviewer answers,** and nobody needs Terry then. The server never said `waitingOnApproval` for it. The reviewer has a thread of its own, with `guardian` as its source, which is no agent of Terry's.
+- **What tells the two apart is the reviewer's own thread, tried on 2026-12-30 on Linux.** When the reviewer answers, a turn of that thread is open when the hook runs, or starts right after, within 0.02 seconds in all tries. When a person is
+  asked, there is none. While the reviewer is busy, it answers a second prompt with no line on file.
+- **`approvals_reviewer` in the thread's file does not tell them apart.** After a switch it was wrong in both directions. With `auto_review`, the reviewer answered under the policy `on-request`, and the person was asked under `untrusted`.
+- **An exception, read in Codex's source at 0.180.0 and not tried:** a reviewer whose input gets too large hands the prompt to the person after its turn has begun.
 - **The hook does not say when the prompt is answered.** A denial is in the thread's file at once. An allowed command is there only when it has ended, 9 seconds later for one that took 9 seconds.
+
+**More of what was tried on 2026-12-30, on Linux:**
+
+- **A question to Terry can outlive its turn.** The GPT-6 models ask with `request_user_input_async`. Its output is there at once, the turn ends and the chat is idle, with the question still open. An older model waits inside the turn.
+- **A connected tool that asks a person something runs no hook,** and the file has only an open tool call.
+- **A subagent's file can begin with a copy of its parent's history,** with a second `session_meta`. The first one is its own.
+- **`/proc/locks` sometimes leaves out a lock that is held,** in 47 of 1.3 million reads and more often under load. `/proc/<pid>/fdinfo` still had it.
+- **Codex ties its trust to a hook's whole entry and to its place in the list.** Another path, another time limit, or a hook put in front of it loses the trust, and that hook no longer runs. A new program at the same path keeps it.
+- **On Windows, Codex starts each hook through PowerShell** (read in its source). That start took about 0.14 seconds with 5.1 and 0.22 seconds with 7.7, tried on a test host.
 
 #### A chat in the Codex app
 
@@ -191,7 +203,7 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **It finds the hooks in a project's `.codex/hooks.json` by itself,** and lists them under Settings, Coding, Hooks. None ran before "Trust all", which also switched them on. A hook in the user's own `hooks.json` is not tried.
 - **`PermissionRequest` ran for both prompts,** while the app showed "Needs approval". As a PowerShell script it came about 2 seconds after the command was on file.
 - **After "Deny"** the command's end was on file and no `PostToolUse` came. **After "Allow once"** the end came with that of the command.
-- **"Approve for me" is the automatic reviewer,** and says "Only ask for actions detected as potentially unsafe". So it can still ask Terry. What is on file then is not tried.
+- **"Approve for me" is the automatic reviewer,** and says "Only ask for actions detected as potentially unsafe". So it can still ask Terry. What the app does then is not tried.
 - **The link `codex://threads/` and the thread's ID works.** Pasted into Chrome's address bar, it asked "Open ChatGPT?" and then went from another chat to that one. A click on a page is not tried.
 
 **Claude Code's speed** is `message.usage.speed` with each answer in the chat's file. All that we saw said `standard`, tried on 2026-12-30. What fast mode writes is not tried.
