@@ -125,9 +125,9 @@ async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() 
     }
     let begins = join_all(clients).await.into_iter().map(Result::unwrap);
 
-    // Else the clients came before or after the changes, and this test showed nothing.
+    // Else the clients came between the rounds, and this test showed nothing.
     let among: BTreeSet<usize> = begins
-        .filter(|begin| (1..CHANGES).contains(begin))
+        .filter(|begin| (1..CHANGES).contains(begin) && begin % IN_A_ROUND != 0)
         .collect();
     assert!(among.len() > 5, "Only {} came among them", among.len());
 }
