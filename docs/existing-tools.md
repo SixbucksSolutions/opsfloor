@@ -68,6 +68,10 @@ it was 0.02 seconds from the moment that Claude Code set the status, and 0.11 to
 **Whose subscription, read:** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) tell people who build products
 on the SDK to use API keys. They do not say whether a page that one person builds for himself is a product.
 
+**What a session of the app starts on Windows sees another `AppData\Local`, tried on 2026-12-29 (`#0050`).** A new folder right in it really lay in
+`AppData\Local\Packages\<the app>\LocalCache\Local`. `AppData\Local\Temp` did not have this. So a program that an agent starts there, and the same one
+started by Terry outside of the app, can have different folders. We expect the same of the app's own terminal, and have not tried it.
+
 ### Can another program see that a chat in the Claude app waits for Terry?
 
 **Yes, tried on 2026-12-29 (`#0002`).** In all six cases the status file showed `waiting` less than 0.2 seconds after Claude's request. It was one
@@ -198,6 +202,9 @@ small, and its README says that parts of its Windows support are untested. Read,
   `tsconfig.json`, and the package `@sveltejs/ts-content-mapper`, it found all planted mistakes of type and markup but the two that ESLint
   found.
 - **TypeScript 7 has a language server of its own,** `tsc --lsp --stdio`. It reported the wrong type, and found a definition.
+- **svelte-check 4.8.2 with TypeScript 7 changes an installed file at its first run after an install:** it puts a new
+  `node_modules/svelte/types/index.d.ts` in the place of the old one. Windows refuses that with `EPERM` while another program reads the file, tried on
+  GitHub's Windows machine. So our install lets it do that once, before any check runs.
 - **svelte-language-server 0.19.3** accepts TypeScript 5.9 and 6, and not 7 (read). With 6 in its own folder, it worked on a project with 7.
 - **A pre-push hook that formats** makes Git refuse that push, on Windows too: the commits to send are chosen before the hook runs. A hook that
   commits the new format and lets the push go on sends the old one.
