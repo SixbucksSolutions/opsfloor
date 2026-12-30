@@ -49,7 +49,7 @@ compile_error!("How to tell a held lock without taking it is known for Linux and
 /// a moment: when it clears away old files, repairs, renames, archives or compresses a thread (read in the source of 0.180.0).
 pub const SETTLES_WITHIN: Duration = Duration::from_millis(100);
 
-/// The longest time between two reports, unless nothing can be seen.
+/// The longest time between two reports, unless nothing can be seen. While a change settles it can be [`SETTLES_WITHIN`] more.
 pub const SPEAKS_EVERY: Duration = Duration::from_secs(10);
 
 /// How soon it looks again where the system does not report every change: on Windows, and without a watch.
@@ -72,11 +72,11 @@ pub struct OpenThread {
 pub enum Ending {
     /// Codex let go of it: it cleared the lock's file away, or its program goes on without the thread.
     LetGo,
-    /// Its program has ended and left the lock's file behind, as after a kill or a crash. In rare cases an end in order looks the
-    /// same: Codex leaves the file when another Codex is busy with the folder at that moment.
+    /// Its program has ended and left the lock's file behind. This MUST NOT be read as a crash: a kill leaves all files, and an end in
+    /// order often leaves some. Codex does that when it closes several threads at the same moment.
     ProgramEnded,
     /// The lock's file is still there and nobody holds it, and this system does not say more. On Windows that is what a kill looks
-    /// like.
+    /// like, and at times an end in order.
     Unknown,
 }
 

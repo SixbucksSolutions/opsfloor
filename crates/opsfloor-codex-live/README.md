@@ -34,9 +34,11 @@ while let Some(report) = threads.next().await {
   which Codex starts ahead of time (read in its source). Every such thread is reported like any other.
 - **Whether the thread works.** An open thread can be idle for hours.
 - **Who has it open, on Windows.** The system does not say, so `process` is `None` there.
-- **Whether a program was killed, on Windows.** The lock's file stays then, and `Closed` says `Unknown`. On Linux it says `ProgramEnded`. In rare cases an end in order looks the same.
+- **Whether a program crashed.** `ProgramEnded`, and `Unknown` on Windows, say that the lock's file was left behind. **A reader MUST NOT take that for a crash or a kill.** Codex leaves files after an end in order too, and the more threads it closes at
+  once, the more: 1 of 31 with one chat, 13 of 61 with two, and 42 of 181 with six (tried on 2026-12-30 on Linux). Its source says why: it clears a file away only when nobody else is busy with the folder at that moment.
 - **A thread that is closed and opened again within 0.1 seconds.** It counts as open the whole time.
-- **A Codex in a container that shares its home with this machine.** Linux does not list its locks here (read, and not tried).
+- **A Codex outside of the container that this crate runs in.** Linux does not list its locks in there, so it says `Snapshot` with no thread, which reads as "no agent runs". **So OpsFloor MUST NOT run in a container of its own while Codex runs outside.** The other way around works:
+  a Codex in a container is seen from outside, and its kill too (both tried on 2026-12-30, with a PID namespace alone).
 
 ## How it tells, and what it MUST NOT do
 
@@ -61,8 +63,8 @@ Two trials with a real Codex 0.180.0 show the same, both on 2026-12-30, with a p
 
 ### A look that is refused
 
-**On Windows, 8 of those 318,898 looks were refused.** That is a look at which the system did not let us open or read some file, for another reason than a held lock. The trial did not record the reason. Most likely the file was just being
-removed: Windows then refuses to open it until everybody has let go of it. No thread was refused to Codex by it.
+**On Windows, 8 of those 318,898 looks were refused.** That is a look at which the system did not let us open or read some file, for another reason than a held lock. It is us who were refused, and not
+Codex. The cause is not known: the trial did not record it. `watch-threads --all-the-time` prints it since.
 
 **It neither closes a thread nor hides one.** The whole look counts for nothing, so each thread stays as it was reported, and one that is just being opened is reported 0.1 seconds later. The next look comes after that time. Only when every
 look for 3 seconds was refused does `CannotSee` say so, and that is silence and not "closed". In the trial it never came.
@@ -85,6 +87,11 @@ At rest, watching took 0.016 seconds of a core in 20 seconds on Windows, and too
 
 **It asks each second on Windows, and that is polling.** Windows reports nothing when a lock changes hands, and does not say who holds one. On Linux everything is pushed. There it looks every 10 seconds all the same, in case
 some news was lost, and each second only while the system refuses a watch.
+
+## What may take longer
+
+- **A folder with locks that is removed and made again** can get the same number on the disk. The watch on the old one then hears nothing, and changes are seen every 10 seconds only (read by the reviewer, on Linux).
+- **A look before a `Snapshot` asks every process of this user for its open files.** If one of those lies on a network drive that does not answer, the look can hang. Nothing is reported then, no `Same` either, and that is silence, as it should be.
 
 ## Trying it
 

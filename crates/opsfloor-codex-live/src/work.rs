@@ -71,13 +71,11 @@ pub(crate) async fn watch(home: PathBuf, reports: mpsc::UnboundedSender<Report>)
         let is_soon = threads.is_unsettled()
             || now.duration_since(news_at) < LOOKS_ON_FOR
             || (fails.since.is_some() && !fails.are_told);
-        let rest = if is_soon {
-            SETTLES_WITHIN
-        } else if cfg!(windows) || fails.are_told || !watch.hears() || !holders.hears_all() {
-            LOOKS_EVERY
-        } else {
-            SPEAKS_EVERY
-        };
+        let hears_all = !cfg!(windows) && watch.hears() && holders.hears_all();
+        // A heartbeat is due only where something is seen, and nothing is in doubt.
+        let speaks_in = (fails.since.is_none() && !threads.is_unsettled())
+            .then(|| SPEAKS_EVERY.saturating_sub(now.duration_since(spoke_at)));
+        let rest = rest(is_soon, hears_all, speaks_in);
         tokio::select! {
             () = reports.closed() => return,
             () = watch.changes() => {
@@ -88,6 +86,19 @@ pub(crate) async fn watch(home: PathBuf, reports: mpsc::UnboundedSender<Report>)
             () = sleep(rest) => {}
         }
     }
+}
+
+/// How long it waits for news before the next look. A look MUST come when the next heartbeat is due, whatever was looked at since the
+/// last report.
+fn rest(is_soon: bool, hears_all: bool, speaks_in: Option<Duration>) -> Duration {
+    let rest = if is_soon {
+        SETTLES_WITHIN
+    } else if hears_all && speaks_in.is_some() {
+        SPEAKS_EVERY
+    } else {
+        LOOKS_EVERY
+    };
+    speaks_in.map_or(rest, |due| rest.min(due))
 }
 
 /// Looks that were refused, one after the other. One that was not refused ends the row.
@@ -128,6 +139,28 @@ mod tests {
     use std::io;
 
     use super::*;
+
+    #[test]
+    fn news_that_leads_to_no_report_does_not_put_off_the_heartbeat() {
+        // News comes 8.7 s after the last report, and nothing is reported. The looks after it go on for a second.
+        let news_at = Duration::from_millis(8700);
+        for hears_all in [true, false] {
+            let mut at = news_at;
+            while at < SPEAKS_EVERY {
+                let is_soon = at < news_at + LOOKS_ON_FOR;
+                at += rest(is_soon, hears_all, Some(SPEAKS_EVERY.saturating_sub(at)));
+            }
+            assert_eq!(at, SPEAKS_EVERY, "{hears_all}");
+        }
+    }
+
+    #[test]
+    fn it_looks_each_second_while_it_sees_nothing_or_does_not_hear_all() {
+        assert_eq!(rest(false, true, Some(SPEAKS_EVERY)), SPEAKS_EVERY);
+        assert_eq!(rest(false, false, Some(SPEAKS_EVERY)), LOOKS_EVERY);
+        assert_eq!(rest(false, true, None), LOOKS_EVERY);
+        assert_eq!(rest(true, true, None), SETTLES_WITHIN);
+    }
 
     #[test]
     fn a_look_that_is_refused_is_told_only_when_it_lasts() {
