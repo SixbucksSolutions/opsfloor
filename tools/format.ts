@@ -143,6 +143,14 @@ export function formatterOf(language: File["language"]): Formatter | undefined {
   );
 }
 
+/** Bytes and not letters, so that a file in another encoding is not harmed. */
+function withLineFeeds(text: Buffer): Buffer {
+  return Buffer.from(
+    text.toString("latin1").replaceAll("\r\n", "\n"),
+    "latin1",
+  );
+}
+
 /** Puts a text into the team's format, with a line feed at the end of each line. */
 export async function formatText(
   formatter: Formatter,
@@ -153,10 +161,6 @@ export async function formatText(
   if (text.length === 0) {
     return text;
   }
-  // Bytes and not letters, so that a file in another encoding is not harmed.
-  const lines = Buffer.from(
-    text.toString("latin1").replaceAll("\r\n", "\n"),
-    "latin1",
-  );
-  return formatter.format(name, lines);
+  // A program in Python writes the line ends of Windows there, whatever it has read.
+  return withLineFeeds(await formatter.format(name, withLineFeeds(text)));
 }

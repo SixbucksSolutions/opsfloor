@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { isCi, selected } from "../check.ts";
 import { uncheckedLanguages } from "../checks.ts";
 import { isRecording, languageOf } from "../files.ts";
+import { formatText } from "../format.ts";
 import { generated, outdated } from "../generate.ts";
 import { parts } from "../run.ts";
 
@@ -114,6 +115,26 @@ const describeOne = async (type: string): Promise<Map<string, Buffer>> =>
 /** The same files, all in one folder. */
 const flat = (files: ReadonlyMap<string, Buffer>): Map<string, Buffer> =>
   new Map([...files].map(([name, content]) => [path.basename(name), content]));
+
+describe("A format", () => {
+  it("Has line feeds alone, also from a program that writes the line ends of Windows", async () => {
+    const windows = {
+      check: "test",
+      tools: "node",
+      languages: [],
+      format: async (_name: string, text: Buffer): Promise<Buffer> => {
+        assert.equal(text.toString(), "a\nb\n");
+        return Promise.resolve(Buffer.from("a\r\nb\r\n"));
+      },
+    } as const;
+    const formatted = await formatText(
+      windows,
+      "test.sql",
+      Buffer.from("a\r\nb\r\n"),
+    );
+    assert.equal(formatted.toString(), "a\nb\n");
+  });
+});
 
 describe("The generated files", () => {
   it("Differ when a type does, or when a file is missing", async () => {
