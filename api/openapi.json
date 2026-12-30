@@ -45,7 +45,7 @@
     "/api/v1/calls": {
       "get": {
         "tags": ["calls"],
-        "description": "Every agent that cannot go on without a person.",
+        "description": "Everybody who cannot go on without a person, as far as OpsFloor can see. An empty list MUST NOT be shown as calm: that is for the light to say.",
         "operationId": "calls",
         "responses": {
           "200": {
@@ -86,6 +86,35 @@
               "text/event-stream": {
                 "schema": {
                   "$ref": "#/components/schemas/Event"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller is not OpsFloor's own page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/light": {
+      "get": {
+        "tags": ["calls"],
+        "description": "Whether anybody needs a person, who, and what OpsFloor cannot see.",
+        "operationId": "light",
+        "responses": {
+          "200": {
+            "description": "The light as it is now.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Light"
                 }
               }
             }
@@ -297,8 +326,15 @@
             "description": "What it does right now."
           },
           "ticket": {
-            "type": ["string", "null"],
-            "description": "The card that it works on, such as `#0046`."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Card"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The card that it works on: the one that it signed last with its `open_url`. No other sign counts."
           },
           "title": {
             "type": ["string", "null"],
@@ -327,19 +363,68 @@
         "format": "uuid",
         "description": "OpsFloor's own ID of an agent. A client MUST NOT read anything out of it."
       },
+      "Board": {
+        "type": "object",
+        "description": "A board that cards are on.",
+        "required": ["id", "name"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "The ID that its own service gives it. It MUST be unique among all boards."
+          },
+          "name": {
+            "type": "string",
+            "description": "What a person calls it. A client MUST show it as text, and MUST NOT run it."
+          }
+        }
+      },
       "Call": {
         "type": "object",
-        "description": "An agent that cannot go on without a person.",
-        "required": ["agent", "waiting_for", "began_at"],
+        "description": "Something that cannot go on without a person: a card in a lane for that, an agent that waits at a prompt, or both at once.\n\nAt least one of `card` and `agent` is there. A card is one call. An agent that waits is a call of its own only when none of its\ncards calls.",
+        "required": [
+          "id",
+          "agent",
+          "card",
+          "what",
+          "waiting_for",
+          "answer_url",
+          "began_at"
+        ],
         "properties": {
           "agent": {
-            "$ref": "#/components/schemas/AgentId",
-            "description": "Who calls."
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AgentId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who calls. It is always in the list of agents. `null` when nobody signed the card, or when the agent that did is not in the\nlist: `answer_url` is `null` in the first case alone."
+          },
+          "answer_url": {
+            "type": ["string", "null"],
+            "description": "The link that opens the chat of whoever calls: the one that the card is signed with, or else the agent's own. `null` when there\nis none. A client MUST NOT follow one that begins with `javascript:` or `data:`."
           },
           "began_at": {
             "type": "string",
             "format": "date-time",
-            "description": "Since when, as far as OpsFloor saw it."
+            "description": "Since when: the moment when the card came into its lane or when the agent began to wait, whichever was first."
+          },
+          "card": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Card"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The card that calls. `null` when an agent waits and none of its cards calls."
+          },
+          "id": {
+            "$ref": "#/components/schemas/CallId",
+            "description": "OpsFloor's own ID."
           },
           "waiting_for": {
             "oneOf": [
@@ -350,16 +435,53 @@
                 "type": "null"
               }
             ],
-            "description": "What it needs."
+            "description": "What the agent waits for at a prompt. `null` when it does not wait at one, or when its lab does not say what for. The agent's\nown `status` tells the two apart."
+          },
+          "what": {
+            "type": ["string", "null"],
+            "description": "What the person has to do, as an agent wrote it on the card. `null` when nobody wrote it: the card's title says it then, or\n`waiting_for`. It is text from an agent: a client MUST show it as text, and MUST NOT run it."
           }
         }
+      },
+      "CallId": {
+        "type": "string",
+        "format": "uuid",
+        "description": "OpsFloor's own ID of a call. A client MUST NOT read anything out of it.\n\nIt stays the same for as long as the call lasts, also when an agent that waits at a prompt gets a card for it, or when one of the\ntwo is over before the other."
+      },
+      "Card": {
+        "type": "object",
+        "description": "A card, as the API gives it. Its board and its number together name it.",
+        "required": ["board", "number", "title", "url"],
+        "properties": {
+          "board": {
+            "$ref": "#/components/schemas/Board",
+            "description": "The board that it is on."
+          },
+          "number": {
+            "$ref": "#/components/schemas/CardNumber",
+            "description": "Its number on that board."
+          },
+          "title": {
+            "type": "string",
+            "description": "Its title. It can be text from an agent: a client MUST show it as text, and MUST NOT run it."
+          },
+          "url": {
+            "type": "string",
+            "description": "The link that opens it, or its board where a card has no link of its own. So two cards can have the same one. It can begin with\n`http:` when the board is on this computer. A client MUST NOT follow one that begins with `javascript:` or `data:`."
+          }
+        }
+      },
+      "CardNumber": {
+        "type": "string",
+        "description": "The number of a card on its board, as Terry reads it: `#` and at least four digits.",
+        "examples": ["#0054"]
       },
       "Event": {
         "oneOf": [
           {
             "type": "object",
             "description": "Everything there is now. It replaces all that the client has, and may come at any time.",
-            "required": ["agents", "sites", "type"],
+            "required": ["agents", "sites", "light", "drill", "type"],
             "properties": {
               "agents": {
                 "type": "array",
@@ -367,6 +489,14 @@
                   "$ref": "#/components/schemas/Agent"
                 },
                 "description": "Every agent, in no order that means anything."
+              },
+              "drill": {
+                "type": "boolean",
+                "description": "Whether this is a drill: somebody can make a source silent on purpose. It never changes while OpsFloor runs. A client MUST\nsay so the whole time."
+              },
+              "light": {
+                "$ref": "#/components/schemas/Light",
+                "description": "Whether anybody needs a person, and who."
               },
               "sites": {
                 "type": "array",
@@ -428,6 +558,21 @@
           },
           {
             "type": "object",
+            "description": "Something about the light changed: a call began, changed or is over, or OpsFloor sees less or more than before. It holds the whole\nlight, so a client never has a call without its state.",
+            "required": ["light", "type"],
+            "properties": {
+              "light": {
+                "$ref": "#/components/schemas/Light",
+                "description": "The light as it is now."
+              },
+              "type": {
+                "type": "string",
+                "enum": ["light"]
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Nothing happened, and the connection is alive. It comes at least every 15 seconds.",
             "required": ["at", "type"],
             "properties": {
@@ -443,7 +588,27 @@
             }
           }
         ],
-        "description": "One message of `GET /events`. Each is the `data` of one server-sent event, as JSON, with no `event` and no `id` of its own.\n\nThe first message on each connection is a `snapshot`, so a client that comes back needs nothing from before. Projects and calls\nhave no event, since both follow from the agents. A client MUST pass over a `type` that it does not know. It SHOULD take the\nconnection for lost after 45 seconds with no message."
+        "description": "One message of `GET /events`. Each is the `data` of one server-sent event, as JSON, with no `event` and no `id` of its own.\n\nThe first message on each connection is a `snapshot`, so a client that comes back needs nothing from before. Projects\nhave no event, since they follow from the agents. A client MUST pass over a `type` that it does not know. It SHOULD take the\nconnection for lost after 45 seconds with no message."
+      },
+      "Gap": {
+        "type": "object",
+        "description": "Something that OpsFloor cannot see right now, so that a call there would not be known.",
+        "required": ["watched", "name", "seen_at"],
+        "properties": {
+          "name": {
+            "type": ["string", "null"],
+            "description": "What a person calls the machine or the service that does not report. `null` when OpsFloor has no source at all for this."
+          },
+          "seen_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "When it last reported. `null` when it never has."
+          },
+          "watched": {
+            "$ref": "#/components/schemas/Watched",
+            "description": "What it cannot see."
+          }
+        }
       },
       "Kind": {
         "type": "string",
@@ -454,6 +619,43 @@
         "type": "string",
         "description": "The lab that made an agent, such as `anthropic` or `openai`. It is open text and no fixed list, so that another lab fits without\na change of the API.",
         "examples": ["anthropic"]
+      },
+      "Light": {
+        "type": "object",
+        "description": "The light, with everybody who needs a person and all that OpsFloor cannot see.",
+        "required": ["state", "calls", "gaps", "unclear"],
+        "properties": {
+          "calls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Call"
+            },
+            "description": "Everybody who needs a person, the one that has waited longest first. It never holds what a source said that is silent now."
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Gap"
+            },
+            "description": "Why the light is not known, or why there may be more calls."
+          },
+          "state": {
+            "$ref": "#/components/schemas/LightState",
+            "description": "Whether it is on. It is `on` whenever there is a call. Without one, it is `calm` when `gaps` and `unclear` are\nempty, and `unknown` when not."
+          },
+          "unclear": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AgentId"
+            },
+            "description": "Agents that are `unknown` although their source reports: it cannot tell what they do, so one of them may wait. Those of a source\nthat is silent are not in here, since a gap stands for them. Each is in the list of agents."
+          }
+        }
+      },
+      "LightState": {
+        "type": "string",
+        "description": "Whether anybody needs a person.",
+        "enum": ["on", "calm", "unknown"]
       },
       "Owner": {
         "type": "string",
@@ -512,7 +714,7 @@
           },
           "reporting": {
             "type": "boolean",
-            "description": "Whether every source on it reports. When one is silent, the list of its agents may lack some, and MUST NOT be shown as\ncalm, even when it is empty."
+            "description": "Whether every source of agents on it reports. When one is silent, the list of its agents may lack some, and MUST NOT be shown as\ncalm, even when it is empty."
           },
           "seen_at": {
             "type": ["string", "null"],
@@ -540,6 +742,11 @@
         "type": "string",
         "description": "What an agent waits for.",
         "enum": ["permission", "answer", "other"]
+      },
+      "Watched": {
+        "type": "string",
+        "description": "What a source watches.",
+        "enum": ["agents", "cards"]
       }
     }
   }

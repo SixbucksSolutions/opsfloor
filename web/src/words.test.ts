@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { agent } from "../tests/made-up.ts";
 import {
+  cardLink,
   countsOf,
   dayOf,
-  modelWords,
+  needWords,
   safeLink,
-  statusWords,
+  targetOf,
   timeWords,
 } from "./words.ts";
 
@@ -29,47 +30,35 @@ describe("What the page says", () => {
     },
   );
 
-  it("Says what an agent waits for", () => {
-    const said = (["permission", "answer", "other", null] as const).flatMap(
-      (need) => {
-        const one = agent("a", { status: "waiting", waiting_for: need });
-        return [statusWords(one, false), statusWords(one, true)];
-      },
-    );
-    expect(said).toStrictEqual([
-      "Needs permission",
-      "Needed permission",
-      "Needs an answer",
-      "Needed an answer",
-      "Waiting",
-      "Was waiting",
-      "Waiting",
-      "Was waiting",
-    ]);
-  });
-
   it("Counts who waits first", () => {
     const agents = (["idle", "waiting", "ended", "idle"] as const).map(
       (status, place) => agent(String(place), { status }),
     );
-    expect(countsOf(agents)).toStrictEqual([
+    expect(countsOf(agents, new Map())).toStrictEqual([
       { status: "waiting", count: 1 },
       { status: "idle", count: 2 },
       { status: "ended", count: 1 },
     ]);
+    // The first one is idle, and its card calls.
+    expect(countsOf(agents, new Map([["0", []]]))).toStrictEqual([
+      { status: "waiting", count: 2 },
+      { status: "idle", count: 1 },
+      { status: "ended", count: 1 },
+    ]);
   });
 
-  it("Names a model with its effort, and never guesses one", () => {
-    expect(modelWords({ model: "opus", effort: "high" })).toBe("opus/high");
-    expect(modelWords({ model: "opus", effort: null })).toBe("opus");
-    expect(modelWords({ model: null, effort: "high" })).toBe(
-      "Model not known, effort high",
-    );
-    expect(modelWords({ model: null, effort: null })).toBe("Model not known");
+  it("Says what an agent at a prompt needs, and what it needed", () => {
+    expect(needWords("answer", false)).toBe("Needs an answer");
+    expect(needWords("answer", true)).toBe("Needed an answer");
+    expect(needWords(null, false)).toBe("Waiting");
   });
 
-  it("Follows only claude:// and https://", () => {
-    const good = ["claude://resume?session=made-up", "https://example.com"];
+  it("Follows only claude://, codex://threads/ and https://", () => {
+    const good = [
+      "claude://resume?session=made-up",
+      "codex://threads/made-up",
+      "https://example.com",
+    ];
     const bad = [
       // oxlint-disable-next-line eslint/no-script-url -- The page MUST NOT follow it.
       "javascript:alert(1)//https://example.com",
@@ -79,10 +68,69 @@ describe("What the page says", () => {
       "https:example.com",
       "HTTPS://example.com",
       "\nclaude://resume",
+      "codex://settings",
+      "codex://threads",
+      "codex://threads.example.com/made-up",
+      "codex:threads/made-up",
+      "CODEX://threads/made-up",
+      " codex://threads/made-up",
+      "vscode://threads/made-up",
       "",
       null,
     ];
     expect(good.map((url) => safeLink(url))).toStrictEqual(good);
     expect(bad.filter((url) => safeLink(url) !== undefined)).toStrictEqual([]);
+  });
+
+  const local = [
+    "http://127.0.0.1:8811/board/made-up",
+    "http://localhost:8811/",
+    "http://[::1]:8811/",
+    "http://localswim.localhost:8811/",
+  ];
+
+  it("Follows a card's link to a website, an app, and this computer", () => {
+    const good = [
+      ...local,
+      "https://example.com/card",
+      "claude://resume?session=made-up",
+    ];
+    expect(good.map((url) => cardLink(url))).toStrictEqual(good);
+    // An agent's own link has no use for that.
+    expect(local.filter((url) => safeLink(url) !== undefined)).toStrictEqual(
+      [],
+    );
+  });
+
+  it.for([
+    "http://127.0.0.1.example.com/",
+    "http://127.0.0.1@example.com/",
+    "http://127.0.0.1:8811@example.com/",
+    String.raw`http://example.com\@127.0.0.1/`,
+    "http://127.0.0.1\n.example.com/",
+    "http://localhost.example.com/",
+    "http://notlocalhost/",
+    "http://example.com/#.localhost",
+    "http://example.com/127.0.0.1",
+    "http://[::1",
+    "http://",
+    "HTTP://127.0.0.1/",
+    " http://127.0.0.1/",
+    "http:127.0.0.1",
+    "ftp://127.0.0.1/",
+    // oxlint-disable-next-line eslint/no-script-url -- The page MUST NOT follow it.
+    "javascript:alert(1)//http://127.0.0.1/",
+    "data:text/html,http://127.0.0.1/",
+    "",
+    null,
+  ])("Does not follow a card's link that is a trick: %s", (url) => {
+    expect(cardLink(url)).toBeUndefined();
+  });
+
+  it("Opens a website in a tab of its own, and an app in none", () => {
+    expect(targetOf("https://example.com")).toBe("_blank");
+    expect(targetOf("http://127.0.0.1:8811/")).toBe("_blank");
+    expect(targetOf("claude://resume")).toBeUndefined();
+    expect(targetOf("codex://threads/made-up")).toBeUndefined();
   });
 });

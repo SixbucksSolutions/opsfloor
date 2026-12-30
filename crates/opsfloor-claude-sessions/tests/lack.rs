@@ -36,7 +36,7 @@ async fn until_it_works(incoming: &mut Receiver<SourceReport>) {
             let all = match incoming.recv().await.unwrap().report {
                 Report::Snapshot(all) => all,
                 Report::Changed(facts) => vec![*facts],
-                Report::Heartbeat => Vec::new(),
+                Report::Cards(_) | Report::Heartbeat => Vec::new(),
                 Report::Gone(key) => panic!("{key:?} runs"),
             };
             if all.iter().any(|facts| facts.state == Some(State::Working)) {

@@ -1,4 +1,4 @@
-//! The picture of who runs, made of what every source said.
+//! The picture of who runs and who needs a person, made of what every source said.
 //!
 //! It has no clock and no thread of its own. Whoever owns it hands in each report with the time, and sends out the events that
 //! come back. In OpsFloor that is the API.
@@ -13,9 +13,14 @@ use tokio::time::Instant;
 
 use crate::{
     agent::{Agent, AgentId, Kind, Status},
+    card::{Card, CardFacts, CardKey, Signature},
     event::Event,
-    place::{Call, Project, Site, SiteId},
-    source::{Facts, Parent, Report, SILENT_AFTER, SourceId, SourceInfo, SourceReport, State},
+    light::{Call, CallId, Gap, Light, Watched},
+    place::{Project, Site, SiteId},
+    source::{
+        Facts, Parent, Report, SILENT_AFTER, SourceId, SourceInfo, SourceReport, SourceSite, State,
+        Watches,
+    },
 };
 
 /// The time, twice. One clock is for people. The other never jumps, and is what silence is measured with. A test can move that one
@@ -39,20 +44,47 @@ impl Now {
     }
 }
 
-/// A report came from a source that nobody added.
+/// Why the floor did not take a report.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("No source is named {0}")]
-pub struct UnknownSource(pub SourceId);
+pub enum Refused {
+    /// Nobody added the source.
+    #[error("No source is named {0}")]
+    Unknown(SourceId),
+    /// A source of agents reported cards, or the other way round. It does not count as a sign of life either.
+    #[error("{0} reported something that it does not watch")]
+    Misplaced(SourceId),
+}
 
 /// One source, and all that it said.
 #[derive(Debug)]
 struct Held {
-    info: SourceInfo,
+    watches: Watches,
+    /// Empty for a source of cards.
     facts: BTreeMap<AgentId, Facts>,
+    /// Empty for a source of agents.
+    cards: BTreeMap<CardKey, CardFacts>,
     /// When it last reported. `None` until its first snapshot.
     heard: Option<Now>,
     /// Whether it reports. It does not before its first snapshot, nor after [`SILENT_AFTER`] without a report.
     reporting: bool,
+}
+
+impl Held {
+    /// The machine whose agents it watches. `None` for a source of cards.
+    const fn site(&self) -> Option<&SourceSite> {
+        match &self.watches {
+            Watches::Agents(site) => Some(site),
+            Watches::Cards { .. } => None,
+        }
+    }
+
+    /// What a person calls the place that it watches.
+    fn name(&self) -> &str {
+        match &self.watches {
+            Watches::Agents(site) => &site.name,
+            Watches::Cards { name } => name,
+        }
+    }
 }
 
 /// Who runs, where, and who calls.
@@ -64,21 +96,36 @@ pub struct Floor {
     sites: BTreeMap<SiteId, Site>,
     /// Since when each agent waits, by what its source last said. A source that falls silent does not end that.
     waiting_since: BTreeMap<AgentId, Timestamp>,
+    light: Light,
+    is_drill: bool,
 }
 
 impl Floor {
     /// A floor with no source and no agent.
     #[must_use]
     pub fn new() -> Self {
-        Self::default()
+        let mut floor = Self::default();
+        // Nobody watches yet, and it says so.
+        floor.light = floor.merged_light(&BTreeMap::new());
+        floor
+    }
+
+    /// The same for a drill, in which somebody can make a source silent on purpose. It only says so.
+    #[must_use]
+    pub fn for_a_drill() -> Self {
+        Self {
+            is_drill: true,
+            ..Self::new()
+        }
     }
 
     /// Adds a source, before its first report. Until its first snapshot, its machine is shown as one that does not report. A source
     /// that is there already stays as it is.
     pub fn add_source(&mut self, info: SourceInfo, now: Now) -> Vec<Event> {
         self.sources.entry(info.id.clone()).or_insert(Held {
-            info,
+            watches: info.watches,
             facts: BTreeMap::new(),
+            cards: BTreeMap::new(),
             heard: None,
             reporting: false,
         });
@@ -90,12 +137,21 @@ impl Floor {
     ///
     /// # Errors
     ///
-    /// [`UnknownSource`] when nobody added the source. Nothing changed then.
-    pub fn take(&mut self, report: SourceReport, now: Now) -> Result<Vec<Event>, UnknownSource> {
+    /// [`Refused`] when nobody added the source, or when it reports what it does not watch. Nothing changed then.
+    pub fn take(&mut self, report: SourceReport, now: Now) -> Result<Vec<Event>, Refused> {
         let Some(held) = self.sources.get_mut(&report.source) else {
-            return Err(UnknownSource(report.source));
+            return Err(Refused::Unknown(report.source));
         };
-        if held.heard.is_none() && !matches!(report.report, Report::Snapshot(_)) {
+        let watched = match report.report {
+            Report::Snapshot(_) | Report::Changed(_) | Report::Gone(_) => Some(Watched::Agents),
+            Report::Cards(_) => Some(Watched::Cards),
+            Report::Heartbeat => None,
+        };
+        if watched.is_some_and(|watched| watched != held.watches.watched()) {
+            return Err(Refused::Misplaced(report.source));
+        }
+        if held.heard.is_none() && !matches!(report.report, Report::Snapshot(_) | Report::Cards(_))
+        {
             return Ok(Vec::new());
         }
         held.heard = Some(now);
@@ -113,6 +169,12 @@ impl Floor {
             Report::Gone(key) => {
                 held.facts.remove(&AgentId::of(&key));
             }
+            Report::Cards(all) => {
+                held.cards = all
+                    .into_iter()
+                    .map(|facts| (facts.card.key(), facts))
+                    .collect();
+            }
             Report::Heartbeat => {}
         }
         Ok(self.refresh(now))
@@ -128,7 +190,7 @@ impl Floor {
             .min()
     }
 
-    /// Makes the agents of each source that has been silent for too long `unknown`, and says what changed.
+    /// Makes the agents of each source that has been silent for too long `unknown`, ends its calls, and says what changed.
     pub fn notice_silence(&mut self, now: Now) -> Vec<Event> {
         for held in self.sources.values_mut() {
             let silent_for = held.heard.map_or(Duration::ZERO, |heard| {
@@ -147,6 +209,8 @@ impl Floor {
         Event::Snapshot {
             agents: self.agents(),
             sites: self.sites(),
+            light: self.light(),
+            drill: self.is_drill,
         }
     }
 
@@ -183,22 +247,16 @@ impl Floor {
             .collect()
     }
 
-    /// Every agent that cannot go on without a person, the one that has waited longest first.
+    /// Everybody who cannot go on without a person, the one that has waited longest first.
     #[must_use]
     pub fn calls(&self) -> Vec<Call> {
-        let mut calls: Vec<Call> = self
-            .agents
-            .values()
-            .filter_map(|agent| {
-                Some(Call {
-                    agent: agent.id,
-                    waiting_for: agent.waiting_for,
-                    began_at: agent.waiting_since?,
-                })
-            })
-            .collect();
-        calls.sort_by_key(|call| call.began_at);
-        calls
+        self.light.calls.clone()
+    }
+
+    /// Whether anybody needs a person, who, and what nobody can see.
+    #[must_use]
+    pub fn light(&self) -> Light {
+        self.light.clone()
     }
 
     /// Makes the picture anew, and says what is different from the last one.
@@ -207,6 +265,7 @@ impl Floor {
         self.waiting_since = self.waits(now);
         let sites = self.merged_sites();
         let agents = self.merged_agents();
+        let light = self.merged_light(&agents);
         let mut events = Vec::new();
         for (id, site) in &sites {
             let before = self.sites.get(id);
@@ -225,6 +284,12 @@ impl Floor {
                 }
             }
         }
+        // Between who came and who left, so a client never has a call whose agent it does not know.
+        if self.light != light {
+            events.push(Event::Light {
+                light: light.clone(),
+            });
+        }
         for kind in [Kind::Subagent, Kind::Session] {
             let left = self.agents.values().filter(|agent| agent.kind == kind);
             for agent in left.filter(|agent| !agents.contains_key(&agent.id)) {
@@ -233,6 +298,7 @@ impl Floor {
         }
         self.sites = sites;
         self.agents = agents;
+        self.light = light;
         events
     }
 
@@ -281,8 +347,10 @@ impl Floor {
     fn merged_sites(&self) -> BTreeMap<SiteId, Site> {
         let mut sites = BTreeMap::<SiteId, Site>::new();
         for held in self.sources.values() {
+            let Some(site) = held.site() else {
+                continue;
+            };
             let heard = held.heard.map(|heard| heard.wall);
-            let site = &held.info.site;
             sites
                 .entry(site.id.clone())
                 .and_modify(|known| {
@@ -302,10 +370,147 @@ impl Floor {
     }
 
     fn merged_agents(&self) -> BTreeMap<AgentId, Agent> {
-        self.known()
+        let mut agents: BTreeMap<AgentId, Agent> = self
+            .known()
             .filter(|id| self.is_on_floor(*id))
             .filter_map(|id| Some((id, self.merged_agent(id)?)))
+            .collect();
+        for (id, card) in self.tickets(&by_link(&agents)) {
+            if let Some(agent) = agents.get_mut(&id) {
+                agent.ticket = Some(card);
+            }
+        }
+        agents
+    }
+
+    /// Every card that some source knows, each once. One that reports beats a silent one.
+    fn cards(&self) -> BTreeMap<&CardKey, (&Held, &CardFacts)> {
+        let mut cards = BTreeMap::new();
+        for reporting in [true, false] {
+            for held in self.sources.values() {
+                if held.reporting == reporting {
+                    for (key, facts) in &held.cards {
+                        cards.entry(key).or_insert((held, facts));
+                    }
+                }
+            }
+        }
+        cards
+    }
+
+    /// The card that each agent works on: the one that it signed last. One from a silent source stays, as an old title does.
+    fn tickets(&self, agents: &BTreeMap<&str, AgentId>) -> BTreeMap<AgentId, Card> {
+        let mut last = BTreeMap::<AgentId, (&Signature, &Card)>::new();
+        for (_, facts) in self.cards().into_values() {
+            for signature in &facts.worked_on {
+                let Some(id) = agents.get(&*signature.link) else {
+                    continue;
+                };
+                let known = last.get(id);
+                if known.is_none_or(|(known, _)| signature.at > known.at) {
+                    last.insert(*id, (signature, &facts.card));
+                }
+            }
+        }
+        last.into_iter()
+            .map(|(id, (_, card))| (id, card.clone()))
             .collect()
+    }
+
+    /// Who needs a person, and what nobody can see.
+    fn merged_light(&self, agents: &BTreeMap<AgentId, Agent>) -> Light {
+        let mut calls = self.card_calls(agents);
+        let have_a_card: BTreeSet<AgentId> = calls.iter().filter_map(|call| call.agent).collect();
+        for agent in agents.values() {
+            if let Some(began_at) = agent.waiting_since
+                && !have_a_card.contains(&agent.id)
+            {
+                // A subagent runs inside of its session, and its prompt is answered there.
+                let session = agent.session.and_then(|id| agents.get(&id));
+                let link = agent.open_url.as_ref();
+                calls.push(Call {
+                    id: CallId::of_agent(agent.id),
+                    agent: Some(agent.id),
+                    card: None,
+                    what: None,
+                    waiting_for: agent.waiting_for,
+                    answer_url: link.or_else(|| session?.open_url.as_ref()).cloned(),
+                    began_at,
+                });
+            }
+        }
+        name_as_before(&mut calls, &self.light.calls);
+        calls.sort_by_key(|call| (call.began_at, call.id));
+        Light::of(calls, self.gaps(), self.unclear(agents))
+    }
+
+    /// Whose source reports and cannot tell what the agent does. Such an agent may wait, and nobody would know.
+    fn unclear(&self, agents: &BTreeMap<AgentId, Agent>) -> Vec<AgentId> {
+        agents
+            .keys()
+            .copied()
+            .filter(|id| {
+                self.state_of(*id)
+                    .is_some_and(|(held, state)| held.reporting && state == State::Unknown)
+            })
+            .collect()
+    }
+
+    /// A call for each card that needs a person. When its agent waits at a prompt as well, that is the same call.
+    fn card_calls(&self, agents: &BTreeMap<AgentId, Agent>) -> Vec<Call> {
+        let by_link = by_link(agents);
+        self.cards()
+            .into_iter()
+            .filter(|(_, (held, _))| held.reporting)
+            .filter_map(|(key, (_, facts))| {
+                let call = facts.call.as_ref()?;
+                let link = call.signed.as_deref();
+                let agent = link.and_then(|link| agents.get(by_link.get(link)?));
+                let waits = agent.and_then(|agent| agent.waiting_since);
+                Some(Call {
+                    id: CallId::of_card(key),
+                    agent: agent.map(|agent| agent.id),
+                    card: Some(facts.card.clone()),
+                    what: call.what.clone(),
+                    waiting_for: agent.and_then(|agent| agent.waiting_for),
+                    answer_url: call.signed.clone(),
+                    began_at: waits.map_or(call.since, |waits| waits.min(call.since)),
+                })
+            })
+            .collect()
+    }
+
+    /// What nobody can see now: each machine and each service with a silent source, and what no source watches at all.
+    fn gaps(&self) -> Vec<Gap> {
+        let mut gaps = BTreeMap::<(Watched, Option<&str>), Gap>::new();
+        for watched in [Watched::Agents, Watched::Cards] {
+            let is_watched = |held: &Held| held.watches.watched() == watched;
+            if !self.sources.values().any(is_watched) {
+                gaps.insert(
+                    (watched, None),
+                    Gap {
+                        watched,
+                        name: None,
+                        seen_at: None,
+                    },
+                );
+            }
+        }
+        for (id, held) in self.sources.iter().filter(|(_, held)| !held.reporting) {
+            let watched = held.watches.watched();
+            // Two machines can have the same name, and two sources can watch one machine.
+            let place = held.site().map_or(id.as_str(), |site| site.id.as_str());
+            let seen_at = held.heard.map(|heard| heard.wall);
+            gaps.entry((watched, Some(place)))
+                // `None` is smaller than any time, and means that one never reported.
+                .and_modify(|gap| gap.seen_at = gap.seen_at.min(seen_at))
+                .or_insert_with(|| Gap {
+                    watched,
+                    name: Some(held.name().to_owned()),
+                    seen_at,
+                });
+        }
+        gaps.into_values().collect()
     }
 
     /// Every agent that some source said anything about, each once.
@@ -389,10 +594,11 @@ impl Floor {
             parent_from: parent.map(|parent| parent.from),
             model: text(|facts| &facts.model),
             effort: text(|facts| &facts.effort),
-            site: stated_by.info.site.id.clone(),
+            site: stated_by.site()?.id.clone(),
             project: text(|facts| &facts.project),
             folder: text(|facts| &facts.folder),
-            ticket: text(|facts| &facts.ticket),
+            // No source of agents knows it.
+            ticket: None,
             title: text(|facts| &facts.title),
             status,
             waiting_for,
@@ -410,6 +616,67 @@ impl Floor {
             open_url: text(|facts| &facts.open_url),
             seen_at: stated_by.heard?.wall,
         })
+    }
+}
+
+/// Which agent has which link. A link that two agents have names neither, since nobody can tell which one signed with it.
+fn by_link(agents: &BTreeMap<AgentId, Agent>) -> BTreeMap<&str, AgentId> {
+    let mut found = BTreeMap::<&str, Option<AgentId>>::new();
+    for agent in agents.values() {
+        if let Some(link) = &agent.open_url {
+            found
+                .entry(link)
+                .and_modify(|id| *id = None)
+                .or_insert(Some(agent.id));
+        }
+    }
+    found
+        .into_iter()
+        .filter_map(|(link, id)| Some((link, id?)))
+        .collect()
+}
+
+/// Gives each call the ID that it had before, so that a page can keep it in its place.
+///
+/// It is the same call when it has the same card. It is so too when an agent that waited gets a card for it, and when the card is over
+/// and the agent still waits.
+fn name_as_before(calls: &mut [Call], before: &[Call]) {
+    let key = |call: &Call| call.card.as_ref().map(Card::key);
+    let mut taken = BTreeSet::new();
+    let mut new = Vec::new();
+    for call in calls.iter_mut() {
+        let same = before
+            .iter()
+            .find(|old| call.card.is_some() && key(old) == key(call));
+        match same {
+            Some(old) => {
+                call.id = old.id;
+                taken.insert(old.id);
+            }
+            None => new.push(call),
+        }
+    }
+    let mut unnamed = Vec::new();
+    for call in new {
+        let same = before.iter().find(|old| {
+            old.agent.is_some()
+                && old.agent == call.agent
+                && (old.card.is_none() || call.card.is_none())
+                && !taken.contains(&old.id)
+        });
+        match same {
+            Some(old) => {
+                call.id = old.id;
+                taken.insert(old.id);
+            }
+            None => unnamed.push(call),
+        }
+    }
+    for call in unnamed {
+        // An older call can still have the ID, when it began with this card and goes on without it.
+        while !taken.insert(call.id) {
+            call.id = call.id.next();
+        }
     }
 }
 

@@ -23,6 +23,8 @@ interface Row {
 
 interface Shown {
   readonly header: string;
+  /** The state of the light and how many call. For what they do is private. */
+  readonly light: string;
   readonly rows: readonly Row[];
 }
 
@@ -48,6 +50,7 @@ const began = Date.now();
 const numbers = new Map<string, number>();
 let before = new Map<string, string>();
 let header = "";
+let light = "";
 
 function say(text: string): void {
   const time = new Date().toLocaleTimeString("en-US", { hour12: false });
@@ -59,6 +62,10 @@ function take(shown: Shown): void {
   if (shown.header !== header) {
     ({ header } = shown);
     say(`Header: ${header}`);
+  }
+  if (shown.light !== light) {
+    ({ light } = shown);
+    say(`Light: ${light}`);
   }
   const now = new Map<string, string>();
   for (const { id, status, rest, texts } of shown.rows) {
@@ -106,14 +113,20 @@ await page.addInitScript(() => {
         id: row.dataset["agent"] ?? "",
         status: words(row.querySelector(".word")),
         rest: [
-          depth === 0 ? "a chat" : `a subagent, ${depth} deep`,
+          depth === 0 ? "at the top" : `${depth} deep`,
           commands?.[0] ?? "no command",
           words(row.querySelector(".model")),
         ].join(", "),
         texts: `${words(row.querySelector(".title"))}, ${words(row.querySelector(".project"))}`,
       };
     });
-    const shown = { header: words(document.querySelector("header")), rows };
+    const part = document.querySelector<HTMLElement>("[data-light]");
+    const calls = part?.querySelectorAll("[data-call]").length ?? 0;
+    const shown = {
+      header: words(document.querySelector("header")),
+      light: `${part?.dataset["light"] ?? "none"}, calls: ${calls}`,
+      rows,
+    };
     const text = JSON.stringify(shown);
     if (text !== last) {
       last = text;

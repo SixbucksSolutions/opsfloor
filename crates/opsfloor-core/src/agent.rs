@@ -1,11 +1,13 @@
 //! An agent, with the same fields for every lab.
 
+use std::fmt;
+
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use crate::place::SiteId;
+use crate::{card::Card, place::SiteId};
 
 /// The lab that made an agent, such as `anthropic` or `openai`. It is open text and no fixed list, so that another lab fits without
 /// a change of the API.
@@ -57,6 +59,12 @@ impl AgentId {
         // No lab has a line break in its name, so two different keys never give the same text.
         let text = format!("{}\n{}", key.lab.as_str(), key.lab_id);
         Self(Uuid::new_v5(&Self::NAMESPACE, text.as_bytes()))
+    }
+}
+
+impl fmt::Display for AgentId {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(formatter)
     }
 }
 
@@ -155,9 +163,9 @@ pub struct Agent {
     /// The folder that it works in.
     #[schema(required)]
     pub folder: Option<String>,
-    /// The card that it works on, such as `#0046`.
+    /// The card that it works on: the one that it signed last with its `open_url`. No other sign counts.
     #[schema(required)]
-    pub ticket: Option<String>,
+    pub ticket: Option<Card>,
     /// The title of its session. It is text from an agent: a client MUST show it as text, and MUST NOT run it.
     #[schema(required)]
     pub title: Option<String>,

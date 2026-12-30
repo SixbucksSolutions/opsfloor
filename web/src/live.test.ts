@@ -7,9 +7,9 @@ import {
   onTestFinished,
   vi,
 } from "vitest";
-import { agent, laptop } from "../tests/made-up.ts";
-import type { Agent } from "./api/types.ts";
-import { Live, type Reason } from "./live.svelte.ts";
+import { agent, call, laptop, light } from "../tests/made-up.ts";
+import type { Agent, LightState } from "./api/types.ts";
+import { lightStateOf, Live, type Reason } from "./live.svelte.ts";
 
 /** Stands in for the browser's `EventSource`, which happy-dom does not have. */
 class Stream extends EventTarget {
@@ -36,7 +36,13 @@ class Stream extends EventTarget {
   }
 
   snapshot(...agents: readonly Agent[]): void {
-    this.say({ type: "snapshot", agents, sites: [laptop()] });
+    this.say({
+      type: "snapshot",
+      agents,
+      sites: [laptop()],
+      light: light(),
+      drill: false,
+    });
   }
 
   fail(): void {
@@ -63,6 +69,9 @@ function newest(): Stream {
 
 const reasonOf = ({ link }: Live): Reason | undefined =>
   link.state === "lost" ? link.reason : undefined;
+
+const shown = ({ floor, link }: Live): LightState =>
+  lightStateOf(floor.light, link);
 
 const ids = (live: Live): string[] => [...live.floor.agents.keys()];
 
@@ -93,6 +102,36 @@ describe("The connection", () => {
     expect(live.link).toStrictEqual({ state: "live", back: undefined });
     expect(ids(live)).toStrictEqual(["b"]);
   });
+
+  it("Takes the news of the light", () => {
+    const live = begin();
+    expect(shown(live)).toBe("unknown");
+    newest().snapshot(agent("a"));
+    expect(shown(live)).toBe("calm");
+    newest().say({ type: "light", light: light({ calls: [call("a")] }) });
+    expect(shown(live)).toBe("on");
+    expect([...live.floor.light.calls.keys()]).toStrictEqual(["a"]);
+  });
+
+  it.for([
+    ["calm", light()],
+    ["on", light({ calls: [call("a")] })],
+  ] as const)(
+    "Does not know the light once it is lost, when it was %s",
+    ([state, last]) => {
+      const live = begin();
+      newest().snapshot();
+      newest().say({ type: "light", light: last });
+      expect(shown(live)).toBe(state);
+      vi.advanceTimersByTime(45 * second);
+      expect(live.link.state).toBe("lost");
+      expect(shown(live)).toBe("unknown");
+      // What was known stays, for the page to tell as the past.
+      expect(live.floor.light.state).toBe(state);
+      newest().snapshot();
+      expect(shown(live)).toBe("calm");
+    },
+  );
 
   it("Passes over a type that it does not know, which still is news", () => {
     const live = begin();
@@ -215,23 +254,24 @@ describe("The connection", () => {
     expect(reasonOf(live)?.todo).toMatch(/OpsFloor/u);
   });
 
-  it.for(["No JSON", '{"type":"snapshot"}'])(
-    "Does not show as live what it cannot read: %s",
-    (data) => {
-      const live = begin();
-      newest().snapshot(agent("a"));
-      newest().saySo(data);
-      expect(live.link).toMatchObject({
-        state: "lost",
-        reason: {
-          what: "OpsFloor sent something that this page cannot read.",
-        },
-      });
-      expect(ids(live)).toStrictEqual(["a"]);
-      vi.advanceTimersByTime(4 * second);
-      expect(Stream.all).toHaveLength(2);
-    },
-  );
+  it.for([
+    "No JSON",
+    '{"type":"snapshot"}',
+    '{"type":"snapshot","agents":[],"sites":[],"drill":false}',
+  ])("Does not show as live what it cannot read: %s", (data) => {
+    const live = begin();
+    newest().snapshot(agent("a"));
+    newest().saySo(data);
+    expect(live.link).toMatchObject({
+      state: "lost",
+      reason: {
+        what: "OpsFloor sent something that this page cannot read.",
+      },
+    });
+    expect(ids(live)).toStrictEqual(["a"]);
+    vi.advanceTimersByTime(4 * second);
+    expect(Stream.all).toHaveLength(2);
+  });
 
   it("Knows the day when midnight has passed", () => {
     const live = begin();

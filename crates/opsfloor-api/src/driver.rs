@@ -108,14 +108,15 @@ pub(crate) struct Driver {
 }
 
 impl Driver {
-    /// Starts each source on the runtime that `room` gives for it. Nothing is read from them before [`Self::run`].
+    /// Starts each source on the runtime that `room` gives for it. Nothing is read from them before [`Self::run`]. `floor` is one that
+    /// has no source yet.
     pub(crate) fn new(
+        mut floor: Floor,
         sources: Vec<Box<dyn Source>>,
         mut room: impl FnMut(&SourceId) -> io::Result<Handle>,
     ) -> (Asker, Self) {
         let (sender, reports) = reports();
         let (asker, questions) = mpsc::channel(QUESTIONS_IN_FLIGHT);
-        let mut floor = Floor::new();
         let mut running = JoinSet::new();
         let mut names = HashMap::new();
         for source in sources {
@@ -231,7 +232,7 @@ impl Driver {
             error!(
                 %source,
                 why,
-                "A source ended, and is not started again. Its agents are unknown 45 seconds after its last report"
+                "A source ended, and is not started again. What it saw is unknown 45 seconds after its last report"
             );
         }
     }

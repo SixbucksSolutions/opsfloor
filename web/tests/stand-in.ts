@@ -8,18 +8,21 @@ import {
   type ServerResponse,
 } from "node:http";
 import path from "node:path";
-import type { Event } from "../src/api/types.ts";
+import type { Event, Light } from "../src/api/types.ts";
 import { after, emptyFloor } from "../src/floor.ts";
 
 const kinds: Readonly<Record<string, string>> = {
   ".css": "text/css",
   ".html": "text/html; charset=utf-8",
+  ".ico": "image/x-icon",
   ".js": "text/javascript",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
 };
 
-/** The page has to work with it, so that text of an agent could not run even if it got into the page as HTML. */
+/** That of `crates/opsfloor/src/page.rs`. The page has to work with it, so that text of an agent could not run even if it got into the page as HTML. */
 const policy =
-  "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 export interface StandIn {
   readonly port: number;
@@ -44,6 +47,8 @@ export interface Options {
   readonly port?: number;
   /** The folder of the built page. */
   readonly page?: string;
+  /** Whether it says that this is a drill. */
+  readonly drill?: boolean;
 }
 
 function write(stream: ServerResponse, event: Event): void {
@@ -58,8 +63,11 @@ function json(answer: ServerResponse, status: number, body: unknown): void {
 export async function startStandIn({
   port = 0,
   page,
+  drill = false,
 }: Options = {}): Promise<StandIn> {
   let floor = emptyFloor;
+  /** Letter by letter as it was sent. In `floor` it is in the page's own words. */
+  let light: Light = { state: "unknown", calls: [], gaps: [], unclear: [] };
   let refusal: string | undefined;
   let isMuted = false;
   const streams = new Set<ServerResponse>();
@@ -85,6 +93,8 @@ export async function startStandIn({
           type: "snapshot",
           agents: [...floor.agents.values()],
           sites: [...floor.sites.values()],
+          light,
+          drill,
         });
       }
     } else {
@@ -137,8 +147,12 @@ export async function startStandIn({
     port: address.port,
     asked,
     send: (...events): void => {
-      for (const event of events) {
+      for (const sent of events) {
+        const event = sent.type === "snapshot" ? { ...sent, drill } : sent;
         floor = after(floor, event);
+        if ("light" in event) {
+          ({ light } = event);
+        }
         for (const stream of streams) {
           write(stream, event);
         }

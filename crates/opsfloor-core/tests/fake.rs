@@ -7,10 +7,12 @@
 
 use std::time::Duration;
 
+use jiff::Timestamp;
 use opsfloor_core::{
-    agent::Status,
+    agent::{AgentId, Status},
     event::Event,
-    fake::{FakeSource, Recorded, Step, TITLE_WITH_HTML, laptop, record, story},
+    fake::{FakeSource, Recorded, STORY_LASTS, Step, TITLE_WITH_HTML, key, laptop, record, story},
+    light::{Call, Light, LightState, Watched},
     source::{HEARTBEAT_EVERY, Report, Reporter, Source, SourceInfo, SourceReport, reports},
 };
 use tokio::{sync::mpsc, time::Instant};
@@ -19,17 +21,16 @@ fn info() -> SourceInfo {
     SourceInfo::new("fake", laptop())
 }
 
+fn start() -> Timestamp {
+    "2026-01-01T12:00:00Z".parse().unwrap()
+}
+
 async fn play_story() -> Vec<Recorded> {
-    let sources = story()
+    let sources = story(start())
         .into_iter()
         .map(|source| -> Box<dyn Source> { Box::new(source) })
         .collect();
-    record(
-        sources,
-        "2026-01-01T12:00:00Z".parse().unwrap(),
-        Duration::from_mins(1),
-    )
-    .await
+    record(sources, start(), STORY_LASTS).await
 }
 
 /// The next report, and how many seconds after the start it came.
@@ -61,19 +62,116 @@ async fn an_agent_starts_changes_ends_and_turns_unknown() {
     for expected in [
         (0, "made-up-architect Working"),
         (500, "made-up-architect/helper Working"),
-        (1000, "made-up-architect Waiting"),
-        (2000, "made-up-architect Working"),
-        (3000, "made-up-visitor Idle"),
-        (4000, "Left"),
-        (5000, "Left"),
-        (50_000, "made-up-architect Unknown"),
-        (50_000, "made-up-dev-lead Unknown"),
+        (500, "made-up-dev-lead/reader Working"),
+        (2000, "made-up-dev-lead Idle"),
+        (3000, "made-up-architect Waiting"),
+        (5000, "made-up-architect Working"),
+        (7000, "made-up-visitor Idle"),
+        (8000, "Left"),
+        (9000, "Left"),
+        (54_000, "made-up-architect Unknown"),
+        (54_000, "made-up-dev-lead Unknown"),
+        (60_000, "made-up-architect Working"),
     ] {
         assert!(
             seen.contains(&(expected.0, expected.1.to_owned())),
             "{expected:?} is missing in {seen:#?}"
         );
     }
+}
+
+/// The light as a page has it after everything that came up to this moment.
+fn light_at(story: &[Recorded], moment: u64) -> Light {
+    story
+        .iter()
+        .take_while(|recorded| recorded.after_ms <= moment)
+        .filter_map(|recorded| match &recorded.event {
+            Event::Snapshot { light, .. } | Event::Light { light } => Some(light.clone()),
+            _ => None,
+        })
+        .last()
+        .unwrap()
+}
+
+/// A call in short: who, on which card, for what, and since how many seconds after the start.
+fn in_short(call: &Call) -> String {
+    let who = ["architect", "dev-lead"].into_iter().find(|name| {
+        let labs = ["anthropic", "openai"].map(|lab| key(lab, &format!("made-up-{name}")));
+        labs.iter().any(|key| Some(AgentId::of(key)) == call.agent)
+    });
+    let since = call.began_at.duration_since(start()).as_secs();
+    let card = call.card.as_ref().map(|card| card.number.as_str());
+    let what = call.waiting_for.map(|what| format!("{what:?}"));
+    format!(
+        "{} {} {} {since}",
+        who.unwrap_or("nobody"),
+        card.unwrap_or("-"),
+        what.as_deref().unwrap_or("-"),
+    )
+}
+
+/// The table at `story`, with a look before and after each of its moments.
+#[tokio::test(start_paused = true)]
+async fn the_story_has_the_right_calls_at_every_moment() {
+    use LightState::{Calm, On, Unknown};
+    use Watched::{Agents, Cards};
+
+    let lamp = "dev-lead #0007 - 2";
+    let unsigned = "nobody #0012 - 5";
+    let stranger = "nobody #1021 - 6";
+    let moments: [(u64, LightState, &[&str], &[Watched]); 16] = [
+        (0, Unknown, &[], &[Agents, Cards]),
+        (500, Unknown, &[], &[Cards]),
+        (1000, Calm, &[], &[]),
+        (2000, On, &[lamp], &[]),
+        (3000, On, &[lamp, "architect - Permission 3"], &[]),
+        (4000, On, &[lamp, "architect #0003 Permission 3"], &[]),
+        (5000, On, &[lamp], &[]),
+        (6000, On, &[lamp, unsigned, stranger], &[]),
+        (9000, Calm, &[], &[]),
+        (54_000, Unknown, &[], &[Agents]),
+        (56_000, On, &["dev-lead #0007 - 56"], &[Agents]),
+        (58_000, Unknown, &[], &[Agents]),
+        (60_000, Calm, &[], &[]),
+        (103_000, Unknown, &[], &[Cards]),
+        (105_000, On, &["architect - Answer 105"], &[Cards]),
+        (107_000, Unknown, &[], &[Cards]),
+    ];
+    let story = play_story().await;
+    let mut ends = moments.iter().skip(1).map(|(moment, ..)| *moment);
+    for (moment, state, calls, gaps) in &moments {
+        let end = ends.next().unwrap_or(109_000);
+        for look in [*moment, end - 1] {
+            let light = light_at(&story, look);
+            let said: Vec<String> = light.calls.iter().map(in_short).collect();
+            let missing: Vec<Watched> = light.gaps.iter().map(|gap| gap.watched).collect();
+            assert_eq!(
+                (light.state, said, missing),
+                (
+                    *state,
+                    calls.iter().map(|call| (*call).to_owned()).collect(),
+                    gaps.to_vec()
+                ),
+                "At {look} ms"
+            );
+        }
+    }
+    assert_eq!(light_at(&story, 109_000).state, Calm);
+    let keeper = AgentId::of(&key("anthropic", "made-up-keeper"));
+    for look in [111_000, 112_999] {
+        let light = light_at(&story, look);
+        assert_eq!((light.state, light.unclear), (Unknown, vec![keeper]));
+    }
+    assert_eq!(light_at(&story, 113_000).state, Calm);
+
+    // The architect's prompt and its card are one call, which stays the same one.
+    let ids = |moment| {
+        light_at(&story, moment)
+            .calls
+            .into_iter()
+            .map(|call| call.id)
+    };
+    assert!(ids(3000).eq(ids(4000)));
 }
 
 #[tokio::test(start_paused = true)]

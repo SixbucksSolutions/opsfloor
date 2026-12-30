@@ -898,6 +898,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "opsfloor-localswim"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "futures",
+ "jiff",
+ "opsfloor-core",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "opsfloor-recordings"
 version = "0.1.0"
 dependencies = [

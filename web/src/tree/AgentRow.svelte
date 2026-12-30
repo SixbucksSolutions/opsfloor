@@ -3,14 +3,18 @@
   there as text.
 -->
 <script lang="ts">
+  import type { AgentId, Call } from "../api/types.ts";
+  import { cardLink, safeLink, targetOf, timeWords } from "../words.ts";
   import AgentRow from "./AgentRow.svelte";
   import StatusMark from "./StatusMark.svelte";
   import type { Branch } from "./tree.ts";
-  import { modelWords, safeLink, statusWords, timeWords } from "./words.ts";
+  import { modelWords, statusWords } from "./words.ts";
 
   interface Props {
     readonly branch: Branch;
     readonly depth?: number;
+    /** Every agent that needs a person, as `callersOf` gives them. */
+    readonly callers: ReadonlyMap<AgentId, readonly Call[]>;
     /** Whether the page has lost its connection, so that all of this may have changed. */
     readonly isOld: boolean;
     /** The day that it is now. */
@@ -19,13 +23,28 @@
     readonly siteName: (id: string) => string | undefined;
   }
 
-  const { branch, depth = 0, isOld, today, siteName }: Props = $props();
+  const {
+    branch,
+    depth = 0,
+    callers,
+    isOld,
+    today,
+    siteName,
+  }: Props = $props();
 
   const agent = $derived(branch.agent);
   const link = $derived(safeLink(agent.open_url));
+  const card = $derived(agent.ticket);
+  const cardUrl = $derived(cardLink(card?.url ?? null));
+  const calls = $derived(callers.get(agent.id));
   const since = $derived.by(() => {
     if (agent.status === "waiting" && agent.waiting_since !== null) {
       return `Since ${timeWords(agent.waiting_since, today)}`;
+    }
+    // Its card calls, whatever it does itself. The first call is the oldest one that the page knows.
+    const [call] = calls ?? [];
+    if (call !== undefined) {
+      return `${isOld ? "Needed" : "Needs"} you since ${timeWords(call.began_at, today)}`;
     }
     return agent.status === "unknown"
       ? `Last seen ${timeWords(agent.seen_at, today)}`
@@ -34,7 +53,6 @@
   const details = $derived.by(() => {
     const count = agent.commands ?? 0;
     return [
-      agent.ticket,
       count > 0 ? `${count} ${count === 1 ? "command" : "commands"}` : null,
       siteName(agent.site),
       agent.title === null ? agent.folder : null,
@@ -46,12 +64,16 @@
 <!-- eslint-disable-next-line svelte/no-inline-styles -- CSS cannot count how deep it is. It is a number of ours, and no text of an agent. -->
 <li style:--depth={Math.min(depth, 8)}>
   <div
-    class={["row", agent.status, { nested: depth > 0 }]}
+    class={[
+      "row",
+      agent.status,
+      { nested: depth > 0, needs: calls !== undefined },
+    ]}
     data-agent={agent.id}
   >
     <div class="state">
       <div class="status">
-        <StatusMark status={agent.status} />
+        <StatusMark status={calls === undefined ? agent.status : "waiting"} />
         <span class="word">{statusWords(agent, isOld)}</span>
       </div>
       <div class="since">{since}</div>
@@ -63,7 +85,23 @@
       <bdi>{agent.title ?? "No title"}</bdi>
     </div>
     <div class="details" title={details.join(", ") || undefined}>
-      {#each details as text, place (place)}<bdi>{text}</bdi>{/each}
+      {#if card !== null}
+        {#if cardUrl === undefined}
+          <bdi title={card.title}>{card.number}</bdi>
+        {:else}
+          <a
+            href={cardUrl}
+            rel="noopener noreferrer"
+            target={targetOf(cardUrl)}
+            title={card.title}
+          >
+            <bdi>{card.number}</bdi>
+          </a>
+        {/if}
+      {/if}
+      {#each details as text, place (place)}
+        <bdi>{text}</bdi>
+      {/each}
     </div>
     <div
       class={["project", { missing: agent.project === null }]}
@@ -82,7 +120,7 @@
         <a
           href={link}
           rel="noopener noreferrer"
-          target={link.startsWith("https:") ? "_blank" : undefined}
+          target={targetOf(link)}
           aria-label="Open {agent.title ?? 'the agent without a title'}"
         >
           Open
@@ -93,7 +131,14 @@
   {#if branch.children.length > 0}
     <ul>
       {#each branch.children as child (child.agent.id)}
-        <AgentRow branch={child} depth={depth + 1} {isOld} {today} {siteName} />
+        <AgentRow
+          branch={child}
+          depth={depth + 1}
+          {callers}
+          {isOld}
+          {today}
+          {siteName}
+        />
       {/each}
     </ul>
   {/if}
@@ -176,8 +221,13 @@
     grid-area: details;
   }
 
-  .details > bdi + bdi {
-    margin-inline-start: 1rem;
+  .details > * {
+    margin-inline-end: 0.75rem;
+  }
+
+  /* The line cuts off what is outside of it, and the frame of a chosen link with it. */
+  .details > a {
+    outline-offset: -2px;
   }
 
   .nested .title {
@@ -218,21 +268,6 @@
 
   a {
     color: var(--link);
-  }
-
-  /* Only this one fills its whole row with a color. */
-  .waiting {
-    --mark-cut: var(--alarm);
-    --quiet: var(--on-alarm);
-    --link: var(--on-alarm);
-
-    background: var(--alarm);
-    border-inline-start-color: var(--on-alarm);
-    color: var(--on-alarm);
-  }
-
-  .waiting .word {
-    font-weight: 800;
   }
 
   .working {
@@ -278,7 +313,26 @@
     color: inherit;
   }
 
-  @media (width < 60rem) {
+  /* It needs a person: it waits, or its card calls. Only this one fills its whole row with a color, whatever else is true of it. */
+  .needs {
+    --mark-cut: var(--call);
+    --quiet: var(--on-call);
+    --link: var(--on-call);
+
+    background: var(--call);
+    border-inline-start: 0.375rem solid var(--on-call);
+    color: var(--on-call);
+  }
+
+  .needs .status {
+    color: inherit;
+  }
+
+  .needs .word {
+    font-weight: 800;
+  }
+
+  @container (width < 60rem) {
     .row {
       --step: 0.75rem;
 
@@ -316,16 +370,17 @@
       border-inline-start-color: Canvas;
     }
 
-    .waiting {
-      --alarm: Highlight;
-      --on-alarm: HighlightText;
-
-      forced-color-adjust: none;
-    }
-
     .working,
     .unknown {
       border-inline-start-color: CanvasText;
+    }
+
+    .needs {
+      --call: Highlight;
+      --on-call: HighlightText;
+
+      border-inline-start-color: var(--on-call);
+      forced-color-adjust: none;
     }
   }
 </style>

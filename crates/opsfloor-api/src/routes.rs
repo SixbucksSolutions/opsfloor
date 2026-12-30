@@ -12,10 +12,11 @@ use axum::{
 use futures::{Stream, stream};
 use opsfloor_core::{
     agent::Agent,
-    description::{AGENTS, CALLS, EVENTS, PROJECTS, Problem, SITES},
+    description::{AGENTS, CALLS, EVENTS, LIGHT, PROJECTS, Problem, SITES},
     event::Event,
     floor::Floor,
-    place::{Call, Project, Site},
+    light::{Call, Light},
+    place::{Project, Site},
 };
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
@@ -37,6 +38,7 @@ pub(crate) fn router(asker: Asker) -> Router {
         .route(PROJECTS, get(projects))
         .route(SITES, get(sites))
         .route(CALLS, get(calls))
+        .route(LIGHT, get(light))
         .route(EVENTS, get(events))
         .method_not_allowed_fallback(wrong_method)
         .with_state(asker)
@@ -73,6 +75,10 @@ async fn sites(State(asker): State<Asker>) -> Answer<Vec<Site>> {
 
 async fn calls(State(asker): State<Asker>) -> Answer<Vec<Call>> {
     asker.read(Floor::calls).await.map(Json)
+}
+
+async fn light(State(asker): State<Asker>) -> Answer<Light> {
+    asker.read(Floor::light).await.map(Json)
 }
 
 async fn events(

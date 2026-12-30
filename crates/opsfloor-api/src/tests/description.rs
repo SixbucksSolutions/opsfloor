@@ -8,7 +8,10 @@ use std::{collections::BTreeSet, time::Duration};
 use axum::{Router, body::to_bytes, http::Method};
 use opsfloor_core::{
     agent::{Owner, ParentFrom, WaitingFor},
+    card::{CardFacts, Signature},
+    description::LIGHT,
     fake::{Director, FakeSource, Step, key, laptop},
+    light::LightState,
     place::{SiteId, SiteKind},
     source::{AgentKind, Facts, Parent, Report, Source, SourceInfo, SourceSite, State},
 };
@@ -16,8 +19,9 @@ use serde_json::{Value, from_slice, from_str, json};
 use tokio::time::timeout;
 
 use super::{
+    calls, cards,
     clock::start,
-    directed,
+    directed, directed_cards,
     page::{Page, ask},
     snapshot,
 };
@@ -216,7 +220,6 @@ fn every_value() -> Vec<Facts> {
             effort: Some("high".to_owned()),
             project: Some("Lighthouse".to_owned()),
             folder: Some("/work/lighthouse".to_owned()),
-            ticket: Some("#0007".to_owned()),
             title: Some("Two\nlines, \"quotes\" and \u{2028}".to_owned()),
             commands: Some(2),
             owner: Some(Owner::Other),
@@ -244,6 +247,42 @@ fn every_value() -> Vec<Facts> {
         session("ended", State::Ended),
         session("unknown", State::Unknown),
     ]
+}
+
+/// A card that the architect works on and calls with, and one that nobody signed.
+fn every_card() -> Vec<CardFacts> {
+    let link = "https://example.com/chat";
+    let signature = Signature {
+        link: link.to_owned(),
+        at: "2026-01-01T12:00:00Z".parse().unwrap(),
+    };
+    vec![
+        CardFacts {
+            worked_on: vec![signature],
+            ..calls(7, Some(link))
+        },
+        calls(8, None),
+    ]
+}
+
+/// The light when nobody watches, when nobody calls, and when the cards are silent.
+async fn every_light() -> Vec<Value> {
+    let light = async |router: &Router| body(router, Method::GET, LIGHT, 200).await;
+    let mut lights = vec![light(&start(Vec::new())).await];
+    let (source, director) = directed("sessions");
+    let (boards, on_boards) = directed_cards();
+    let router = start(vec![source, boards]);
+    director.tell(snapshot(Vec::new()));
+    on_boards.tell(cards(Vec::new()));
+    let mut page = Page::open(&router).await;
+    page.until(|page| page.light.state == LightState::Calm)
+        .await;
+    lights.push(light(&router).await);
+    on_boards.tell(Step::GoSilent);
+    page.until(|page| page.light.state == LightState::Unknown)
+        .await;
+    lights.push(light(&router).await);
+    lights
 }
 
 /// A source on a machine of another sort.
@@ -280,7 +319,8 @@ async fn the_answers_are_as_described_and_nothing_described_is_missing() {
     let (source, director) = directed("sessions");
     let (aws, on_aws) = elsewhere(SiteKind::Aws, "aws");
     let (other, on_other) = elsewhere(SiteKind::Other, "other");
-    let router = start(vec![source, aws, other]);
+    let (boards, on_boards) = directed_cards();
+    let router = start(vec![source, aws, other, boards]);
 
     let events = answer("/api/v1/events", "text/event-stream");
     let mut page = Page::open(&router).await;
@@ -289,8 +329,9 @@ async fn the_answers_are_as_described_and_nothing_described_is_missing() {
     director.tell(Step::Say(Report::Gone(key("anthropic", "idle"))));
     on_aws.tell(snapshot(Vec::new()));
     on_other.tell(snapshot(Vec::new()));
+    on_boards.tell(cards(every_card()));
     let mut kinds = BTreeSet::new();
-    while kinds.len() < 5 {
+    while kinds.len() < 6 {
         let text = timeout(Duration::from_secs(20), page.next_text()).await;
         let event: Value = from_str(&text.unwrap().unwrap()).unwrap();
         description.check(&events, &event);
@@ -338,6 +379,10 @@ async fn the_answers_are_as_described_and_nothing_described_is_missing() {
             let missing = body(&router, method, path, 404).await;
             description.check(PROBLEM, &missing);
         }
+    }
+
+    for light in every_light().await {
+        description.check(&answer(LIGHT, "application/json"), &light);
     }
 
     answers.push(PROBLEM.to_owned());

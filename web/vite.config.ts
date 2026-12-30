@@ -8,6 +8,8 @@ const name = "opsfloor.localhost";
 
 export default defineConfig({
   plugins: [svelte()],
+  // By itself Vite writes a small image into the code, as a `data:` address. The page's content policy allows only images from OpsFloor itself.
+  build: { assetsInlineLimit: 0 },
   // The tests run the page as a browser does, with its effects. Without the condition they would get Svelte for a server.
   test: {
     environment: "happy-dom",

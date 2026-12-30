@@ -1,4 +1,4 @@
-//! A source with made-up agents, for tests and for working on the page.
+//! A source with made-up agents or cards, for tests and for working on the page.
 //!
 //! It says what it is told to, in the order that it is told, and sends its heartbeats by itself. Under Tokio's paused clock its
 //! waits take no time, and always end in the same order.
@@ -15,6 +15,7 @@ use tokio::{
 
 use crate::{
     agent::{AgentKey, Lab, ParentFrom, WaitingFor},
+    card::{Board, Card, CardCall, CardFacts, CardNumber, Signature},
     event::Event,
     floor::{Floor, Now},
     place::{SiteId, SiteKind},
@@ -142,106 +143,294 @@ pub fn key(lab: &str, lab_id: &str) -> AgentKey {
     }
 }
 
-/// The title of the visitor in the [`story`]. A page that runs any of it has a hole.
+/// The title of the visitor, and of a card, in the [`story`]. A page that runs any of it has a hole.
 pub const TITLE_WITH_HTML: &str =
     "<b>Not bold</b> & <img src=x onerror=\"document.title='Broken into'\">";
 
-/// Two sources that tell one story together, as the two readers of a lab's records do: one knows what each session does and in
-/// which folder, and the other knows all the rest.
-///
-/// | After | What happens |
-/// |---|---|
-/// | 0 s | The architect works, and the dev lead of another lab, which the architect started, is idle |
-/// | 0.5 s | Both get their title, project, model and effort, and the architect has a helper |
-/// | 1 s | The architect waits for permission |
-/// | 2 s | The architect works again, with two commands |
-/// | 3 s | A visitor comes, idle, with HTML in its title |
-/// | 4 s | The helper ends |
-/// | 5 s | The visitor ends |
-/// | 6 s | The first source goes silent. It last spoke at 5 s, so its agents are unknown at 50 s |
-#[must_use]
-pub fn story() -> Vec<FakeSource> {
-    let architect = key("anthropic", "made-up-architect");
-    let helper = key("anthropic", "made-up-architect/helper");
-    let dev_lead = key("openai", "made-up-dev-lead");
-    let visitor = key("anthropic", "made-up-visitor");
+/// How long the [`story`] takes. Its last moment is a few seconds before the end.
+pub const STORY_LASTS: Duration = Duration::from_secs(115);
 
-    let does = |key: &AgentKey, state| Facts {
+/// The links of those that sign a card in the [`story`]. Each but the last is an agent's `open_url`.
+const KEEPER_CHAT: &str = "claude://claude.ai/epitaxy/made-up-keeper";
+const ARCHITECT_CHAT: &str = "claude://claude.ai/epitaxy/made-up-architect";
+const DEV_LEAD_CHAT: &str = "https://example.com/made-up-dev-lead";
+const STRANGER_CHAT: &str = "claude://claude.ai/epitaxy/made-up-stranger";
+
+/// Three sources that tell one story together. Two are as the readers of a lab's records: one knows what each session does, in which
+/// folder and by which link it opens, and the other knows all the rest. The third knows the cards.
+///
+/// It is the demo of sprint 02, with what can go wrong beside it. The tree has four levels: the keeper started the architect, that one
+/// the dev lead of another lab, and that one a reader. The architect has a helper too.
+///
+/// | After | What happens | The light |
+/// |---|---|---|
+/// | 0 s | The keeper is idle, and the architect and the dev lead work. The cards are not read yet | Not known |
+/// | 0.5 s | Each gets its title, project, model and effort, and both subagents are there | Not known |
+/// | 1 s | The cards are there: the architect works on `#0003`, and the dev lead on `#0007`. **Step 1 of the demo** | Calm |
+/// | 2 s | The dev lead is idle, and its card needs a person. **Step 2** | On, 1 call |
+/// | 3 s | The architect waits for permission. **Steps 3 and 4:** its branch can be folded | On, 2 calls |
+/// | 4 s | The architect's card needs a person too. That is the same call as its prompt | On, 2 calls |
+/// | 5 s | The architect works again, with two commands, and its card needs nobody | On, 1 call |
+/// | 6 s | Two more cards on another board: one that nobody signed, with HTML in its title, and one signed by a chat that is not in the list | On, 3 calls |
+/// | 7 s | A visitor comes, idle, with HTML in its title | On, 3 calls |
+/// | 8 s | The helper ends | On, 3 calls |
+/// | 9 s | The visitor ends, and everything is answered. **Step 5** | Calm |
+/// | 10 s | The source of the sessions goes silent. It last spoke at 9 s | Calm |
+/// | 54 s | So its agents are unknown. **Step 6** | Not known, for the agents |
+/// | 56 s | The dev lead's card needs a person again | On, 1 call, and maybe more |
+/// | 58 s | It is answered | Not known, for the agents |
+/// | 60 s | The source of the sessions is back. **Step 7.** The source of the cards goes silent. It last spoke at 58 s | Calm |
+/// | 103 s | So nobody knows the cards | Not known, for the cards |
+/// | 105 s | The architect waits for an answer | On, 1 call, and maybe more |
+/// | 107 s | It works again | Not known, for the cards |
+/// | 109 s | The source of the cards is back | Calm |
+/// | 111 s | Nobody can tell what the keeper does, although its source reports | Not known, for the keeper |
+/// | 113 s | The keeper is idle again | Calm |
+///
+/// `start` is when the story begins, for the times that the cards have.
+#[must_use]
+pub fn story(start: Timestamp) -> Vec<FakeSource> {
+    vec![
+        FakeSource::scripted(
+            SourceInfo::new("fake-sessions", laptop()),
+            at_moments(story_of_the_sessions()),
+        ),
+        FakeSource::scripted(
+            SourceInfo::new("fake-details", laptop()),
+            at_moments(story_of_the_details()),
+        ),
+        FakeSource::scripted(
+            SourceInfo::of_cards("fake-cards", "Made-up boards"),
+            at_moments(story_of_the_cards(start)),
+        ),
+    ]
+}
+
+/// The steps with the waits between them. Each has its moment, in milliseconds after the start.
+fn at_moments(moments: Vec<(u64, Step)>) -> Vec<Step> {
+    let mut now = 0;
+    let mut steps = Vec::new();
+    for (moment, step) in moments {
+        if moment > now {
+            steps.push(Step::Wait(Duration::from_millis(moment - now)));
+            now = moment;
+        }
+        steps.push(step);
+    }
+    steps
+}
+
+fn changed(facts: Facts) -> Step {
+    Step::Say(Report::Changed(Box::new(facts)))
+}
+
+fn keeper() -> AgentKey {
+    key("anthropic", "made-up-keeper")
+}
+
+fn architect() -> AgentKey {
+    key("anthropic", "made-up-architect")
+}
+
+fn helper() -> AgentKey {
+    key("anthropic", "made-up-architect/helper")
+}
+
+fn dev_lead() -> AgentKey {
+    key("openai", "made-up-dev-lead")
+}
+
+fn reader() -> AgentKey {
+    key("openai", "made-up-dev-lead/reader")
+}
+
+fn visitor() -> AgentKey {
+    key("anthropic", "made-up-visitor")
+}
+
+/// What each session does.
+fn story_of_the_sessions() -> Vec<(u64, Step)> {
+    let does = |key: AgentKey, link: Option<&str>, state| Facts {
         state: Some(state),
         folder: Some("/work/lighthouse".to_owned()),
-        ..Facts::new(key.clone(), AgentKind::Session)
+        open_url: link.map(str::to_owned),
+        ..Facts::new(key, AgentKind::Session)
     };
-    let changed = |facts| Step::Say(Report::Changed(Box::new(facts)));
-    let sessions = vec![
-        Step::Say(Report::Snapshot(vec![
-            does(&architect, State::Working),
-            does(&dev_lead, State::Idle),
-        ])),
-        Step::Wait(Duration::from_secs(1)),
-        changed(does(
-            &architect,
-            State::Waiting(Some(WaitingFor::Permission)),
-        )),
-        Step::Wait(Duration::from_secs(1)),
-        changed(does(&architect, State::Working)),
-        Step::Wait(Duration::from_secs(1)),
-        changed(does(&visitor, State::Idle)),
-        Step::Wait(Duration::from_secs(2)),
-        Step::Say(Report::Gone(visitor.clone())),
-        Step::Wait(Duration::from_secs(1)),
-        Step::GoSilent,
-    ];
+    let the_keeper = |state| does(keeper(), Some(KEEPER_CHAT), state);
+    let the_architect = |state| does(architect(), Some(ARCHITECT_CHAT), state);
+    let the_dev_lead = |state| does(dev_lead(), Some(DEV_LEAD_CHAT), state);
+    vec![
+        (
+            0,
+            Step::Say(Report::Snapshot(vec![
+                the_keeper(State::Idle),
+                the_architect(State::Working),
+                the_dev_lead(State::Working),
+            ])),
+        ),
+        (2000, changed(the_dev_lead(State::Idle))),
+        (
+            3000,
+            changed(the_architect(State::Waiting(Some(WaitingFor::Permission)))),
+        ),
+        (5000, changed(the_architect(State::Working))),
+        (7000, changed(does(visitor(), None, State::Idle))),
+        (9000, Step::Say(Report::Gone(visitor()))),
+        (10_000, Step::GoSilent),
+        (
+            60_000,
+            Step::Say(Report::Snapshot(vec![
+                the_keeper(State::Idle),
+                the_architect(State::Working),
+                the_dev_lead(State::Idle),
+            ])),
+        ),
+        (
+            105_000,
+            changed(the_architect(State::Waiting(Some(WaitingFor::Answer)))),
+        ),
+        (107_000, changed(the_architect(State::Working))),
+        (111_000, changed(the_keeper(State::Unknown))),
+        (113_000, changed(the_keeper(State::Idle))),
+    ]
+}
 
-    let about = |key: &AgentKey, title: &str, model: &str, effort: &str| Facts {
+/// What each session runs on, who started it, and the subagents.
+fn story_of_the_details() -> Vec<(u64, Step)> {
+    let about = |key: AgentKey, title: &str, model: &str, effort: &str| Facts {
         title: Some(title.to_owned()),
         model: Some(model.to_owned()),
         effort: Some(effort.to_owned()),
         project: Some("Lighthouse".to_owned()),
         commands: Some(0),
-        ..Facts::new(key.clone(), AgentKind::Session)
+        ..Facts::new(key, AgentKind::Session)
     };
-    let architect_facts = about(&architect, "Lighthouse architect", "opus", "high");
-    let details = vec![
-        Step::Wait(Duration::from_millis(500)),
-        Step::Say(Report::Snapshot(vec![
-            architect_facts.clone(),
-            Facts {
-                state: Some(State::Working),
-                kind: AgentKind::Subagent {
-                    session: architect.clone(),
-                },
-                folder: Some("/work/lighthouse".to_owned()),
-                parent: Some(Parent {
-                    key: architect.clone(),
-                    from: ParentFrom::Lab,
-                }),
-                ..about(&helper, "Read the lamp's manual", "sonnet", "medium")
-            },
-            Facts {
-                parent: Some(Parent {
-                    key: architect,
-                    from: ParentFrom::Person,
-                }),
-                ticket: Some("#0007".to_owned()),
-                ..about(&dev_lead, "Lamp dev lead", "astra", "high")
-            },
-        ])),
-        Step::Wait(Duration::from_millis(1500)),
-        changed(Facts {
-            commands: Some(2),
-            ..architect_facts
-        }),
-        Step::Wait(Duration::from_secs(1)),
-        changed(about(&visitor, TITLE_WITH_HTML, "haiku", "low")),
-        Step::Wait(Duration::from_secs(1)),
-        Step::Say(Report::Gone(helper)),
-        Step::Wait(Duration::from_secs(1)),
-        Step::Say(Report::Gone(visitor)),
-    ];
-
+    let started_by = |key, from| Some(Parent { key, from });
+    let works_for = |session: AgentKey, facts: Facts| Facts {
+        kind: AgentKind::Subagent {
+            session: session.clone(),
+        },
+        state: Some(State::Working),
+        folder: Some("/work/lighthouse".to_owned()),
+        parent: started_by(session, ParentFrom::Lab),
+        ..facts
+    };
+    let the_architect = Facts {
+        parent: started_by(keeper(), ParentFrom::Lab),
+        ..about(architect(), "Lighthouse architect", "opus", "high")
+    };
     vec![
-        FakeSource::scripted(SourceInfo::new("fake-sessions", laptop()), sessions),
-        FakeSource::scripted(SourceInfo::new("fake-details", laptop()), details),
+        (
+            500,
+            Step::Say(Report::Snapshot(vec![
+                about(keeper(), "Lighthouse keeper", "sonnet", "medium"),
+                the_architect.clone(),
+                works_for(
+                    architect(),
+                    about(helper(), "Read the lamp's manual", "sonnet", "medium"),
+                ),
+                Facts {
+                    parent: started_by(architect(), ParentFrom::Person),
+                    ..about(dev_lead(), "Lamp dev lead", "astra", "high")
+                },
+                works_for(
+                    dev_lead(),
+                    about(reader(), "Count the lamp's steps", "astra", "low"),
+                ),
+            ])),
+        ),
+        (
+            5000,
+            changed(Facts {
+                commands: Some(2),
+                ..the_architect
+            }),
+        ),
+        (
+            7000,
+            changed(about(visitor(), TITLE_WITH_HTML, "haiku", "low")),
+        ),
+        (8000, Step::Say(Report::Gone(helper()))),
+        (9000, Step::Say(Report::Gone(visitor()))),
+    ]
+}
+
+/// The two cards that agents work on, and those that need a person.
+fn story_of_the_cards(start: Timestamp) -> Vec<(u64, Step)> {
+    let card = |board: &str, number, title: &str| {
+        let id = format!("made-up-{}", board.to_lowercase());
+        CardFacts::new(Card {
+            url: format!("http://127.0.0.1:8811/board/{id}"),
+            board: Board {
+                id,
+                name: board.to_owned(),
+            },
+            number: CardNumber::new(number),
+            title: title.to_owned(),
+        })
+    };
+    let worked_on = |link: &str, facts: CardFacts| CardFacts {
+        worked_on: vec![Signature {
+            link: link.to_owned(),
+            at: start,
+        }],
+        ..facts
+    };
+    let calls = move |seconds, what: Option<&str>, signed: Option<&str>, facts| CardFacts {
+        call: Some(CardCall {
+            what: what.map(str::to_owned),
+            signed: signed.map(str::to_owned),
+            since: start + Duration::from_secs(seconds),
+        }),
+        ..facts
+    };
+    let lighthouse = || {
+        worked_on(
+            ARCHITECT_CHAT,
+            card("Lighthouse", 3, "Build the lighthouse"),
+        )
+    };
+    let lamp = || worked_on(DEV_LEAD_CHAT, card("Lighthouse", 7, "Make the lamp turn"));
+    let lamp_calls = |seconds| {
+        let what = "Choose the color of the lamp";
+        calls(seconds, Some(what), Some(DEV_LEAD_CHAT), lamp())
+    };
+    let all = |cards| Step::Say(Report::Cards(cards));
+    vec![
+        (1000, all(vec![lighthouse(), lamp()])),
+        (2000, all(vec![lighthouse(), lamp_calls(2)])),
+        (
+            4000,
+            all(vec![
+                calls(
+                    4,
+                    Some("Allow the new lens"),
+                    Some(ARCHITECT_CHAT),
+                    lighthouse(),
+                ),
+                lamp_calls(2),
+            ]),
+        ),
+        (5000, all(vec![lighthouse(), lamp_calls(2)])),
+        (
+            6000,
+            all(vec![
+                lighthouse(),
+                lamp_calls(2),
+                calls(5, None, None, card("Harbor", 12, TITLE_WITH_HTML)),
+                calls(
+                    6,
+                    Some("Say which rope is right"),
+                    Some(STRANGER_CHAT),
+                    card("Harbor", 1021, "Tie up the boats"),
+                ),
+            ]),
+        ),
+        (9000, all(vec![lighthouse(), lamp()])),
+        (56_000, all(vec![lighthouse(), lamp_calls(56)])),
+        (58_000, all(vec![lighthouse(), lamp()])),
+        (60_000, Step::GoSilent),
+        (109_000, all(vec![lighthouse(), lamp()])),
     ]
 }
 

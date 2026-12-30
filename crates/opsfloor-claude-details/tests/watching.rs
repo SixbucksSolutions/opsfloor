@@ -299,7 +299,7 @@ async fn it_says_all_it_knows_first_and_never_falls_silent() {
                 assert_ne!(agent.status, Status::Unknown);
             }
             Event::AgentLeft { .. } => panic!("Nobody left"),
-            Event::Snapshot { .. } | Event::Heartbeat { .. } => {}
+            Event::Snapshot { .. } | Event::Light { .. } | Event::Heartbeat { .. } => {}
         }
     }
     assert!(last_site.unwrap().reporting);

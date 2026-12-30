@@ -1,5 +1,5 @@
 // Puts each agent under the one that started it.
-import type { Agent, AgentId } from "./api/types.ts";
+import type { Agent, AgentId } from "../api/types.ts";
 
 /** An agent, and those that stand under it. */
 export interface Branch {

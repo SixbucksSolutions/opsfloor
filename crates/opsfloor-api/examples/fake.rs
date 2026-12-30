@@ -5,15 +5,16 @@
 
 use std::{env, error::Error, net::Ipv4Addr, time::Duration};
 
+use jiff::Timestamp;
 use opsfloor_api::start;
 use opsfloor_core::{
-    fake::story,
+    fake::{STORY_LASTS, story},
     source::{Reporter, Running, Source, SourceInfo},
 };
 use tokio::{net::TcpListener, time::timeout};
 
-/// How long one round takes. One source is silent from 5 s on, so its agents are unknown from 50 s until the next round.
-const ROUND: Duration = Duration::from_secs(70);
+/// How long one round takes.
+const ROUND: Duration = STORY_LASTS;
 
 /// One source of the story, which starts over after each round.
 struct Again {
@@ -30,7 +31,7 @@ impl Source for Again {
     fn run(self: Box<Self>, reporter: Reporter) -> Running {
         Box::pin(async move {
             loop {
-                let source = story()
+                let source = story(Timestamp::now())
                     .into_iter()
                     .nth(self.place)
                     .ok_or("The story lost a source")?;
@@ -51,7 +52,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
         Ok(port) => port.parse()?,
         Err(_) => 8822,
     };
-    let sources = story()
+    let sources = story(Timestamp::now())
         .iter()
         .enumerate()
         .map(|(place, source)| -> Box<dyn Source> {
@@ -68,7 +69,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     );
     println!("It has NO GUARD: every program and every web page on this machine can read it.");
     println!(
-        "The story begins again every {} seconds. Its agents are unknown for the last 20 of them.",
+        "The story begins again every {} seconds. Its table is at `story` in crates/opsfloor-core/src/fake.rs.",
         ROUND.as_secs()
     );
     axum::serve(listener, start(sources).0).await?;

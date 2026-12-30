@@ -41,7 +41,7 @@ async fn a_change_reaches_every_client_within_a_second() {
     director.tell(snapshot(vec![titled("0")]));
     let mut pages = join_all(repeat_with(|| Page::connect(&address)).take(10)).await;
     for page in &mut pages {
-        page.until(|page| page.status("chat").is_some()).await;
+        page.until(Page::has_the_chat).await;
     }
 
     let told = Instant::now();
@@ -59,7 +59,7 @@ async fn a_client_that_comes_back_is_right_again() {
     let address = serve(vec![source]).await;
     director.tell(snapshot(vec![titled("0")]));
     let mut page = Page::connect(&address).await;
-    page.until(|page| page.status("chat").is_some()).await;
+    page.until(Page::has_the_chat).await;
     let mut witness = Page::connect(&address).await;
 
     drop(page);
@@ -92,7 +92,7 @@ async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() 
     let address = serve(vec![source]).await;
     director.tell(snapshot(vec![titled("0")]));
     let mut first = Page::connect(&address).await;
-    first.until(|page| page.status("chat").is_some()).await;
+    first.until(Page::has_the_chat).await;
 
     for change in 1..=CHANGES {
         director.tell(changed(titled(&change.to_string())));
@@ -136,7 +136,7 @@ async fn a_client_that_does_not_read_holds_up_nobody() {
     let address = serve(vec![source]).await;
     director.tell(snapshot(vec![long(0)]));
     let mut quick = Page::connect(&address).await;
-    quick.until(|page| page.status("chat").is_some()).await;
+    quick.until(Page::has_the_chat).await;
     let mut slow = Page::connect(&address).await;
 
     for round in 0..ROUNDS {

@@ -79,7 +79,7 @@ impl Desk {
                 Report::Gone(key) => {
                     self.floor.remove(&key).unwrap();
                 }
-                Report::Heartbeat => {}
+                Report::Cards(_) | Report::Heartbeat => {}
             }
         }
         reports

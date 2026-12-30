@@ -61,7 +61,8 @@ impl Hidden {
                     missing.remove(&AgentId::of(key));
                 }
             }
-            Report::Heartbeat => {}
+            // Cards have no subagents.
+            Report::Cards(_) | Report::Heartbeat => {}
         }
     }
 
@@ -82,7 +83,10 @@ impl Hidden {
                         missing.retain(|_, one| AgentId::of(&one.session) != *id);
                     }
                 }
-                Event::Snapshot { .. } | Event::Site { .. } | Event::Heartbeat { .. } => {}
+                Event::Snapshot { .. }
+                | Event::Site { .. }
+                | Event::Light { .. }
+                | Event::Heartbeat { .. } => {}
             }
         }
     }

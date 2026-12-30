@@ -27,9 +27,9 @@ mod built {
 /// The file that a browser gets at `/`.
 const START: &str = "index.html";
 
-/// The page loads only its own files, and talks only to us. So text from an agent that got into the page as code would not run.
+/// The page loads only its own files, its images too, and talks only to us. An image inside of a `data:` address is refused. So text from an agent that got into the page as code would not run.
 const POLICY: HeaderValue = HeaderValue::from_static(
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'",
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'",
 );
 
 /// The page's build gives these files a new name whenever they change.
@@ -118,7 +118,7 @@ pub(crate) fn router(files: Vec<File>) -> (Router, Vec<String>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{NoPage, of, router};
+    use super::{NoPage, POLICY, kind, of, router};
 
     fn built(names: &[&str]) -> Result<Vec<String>, NoPage> {
         let files = names
@@ -133,6 +133,23 @@ mod tests {
             built(&["index.html", "assets/index-1.js"]),
             Ok(vec!["/".to_owned(), "/assets/index-1.js".to_owned()])
         );
+    }
+
+    /// The logos and the icon of the browser's tab are files of the page.
+    #[test]
+    fn the_page_may_show_its_own_images_and_no_others() {
+        let policy = POLICY;
+        let policy = policy.to_str().unwrap();
+        let images = policy.split("; ").find(|rule| rule.starts_with("img-src"));
+        assert_eq!(images, Some("img-src 'self'"));
+        assert!(policy.starts_with("default-src 'none'"));
+        for (name, wanted) in [
+            ("assets/lab-1.svg", "image/svg+xml"),
+            ("assets/lab-1.png", "image/png"),
+            ("favicon.ico", "image/vnd.microsoft.icon"),
+        ] {
+            assert_eq!(kind(name), Some(wanted));
+        }
     }
 
     #[test]

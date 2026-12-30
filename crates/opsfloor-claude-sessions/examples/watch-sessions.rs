@@ -83,6 +83,7 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
             }
             Report::Changed(facts) => show("Changed", &facts),
             Report::Gone(key) => println!("{now} Gone {}", short(&key.lab_id)),
+            Report::Cards(_) => println!("{now} Cards, which it does not have"),
             Report::Heartbeat => println!("{now} Heartbeat"),
         }
     }
