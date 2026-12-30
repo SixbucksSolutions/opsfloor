@@ -110,7 +110,10 @@ throwaway chat in the Claude app 20.3155.2 on Windows, with Claude Code 2.1.358 
 - **It is the same outside the app, tried the same day:** in a terminal (a question and a permission prompt), and in sessions that a program drives
   through `claude -p` (a question answered, denied and interrupted, a permission denied and interrupted).
 - **Each case was seen once.** The numbers show the size of the delay, and are no average.
-- **Not tried:** a prompt of a subagent, the approval of a plan, a chat that runs on another machine over SSH, macOS, and the app right after an
+- **A prompt of a subagent, tried on 2026-12-30** in a chat of the Claude app (`#0029`): the chat that had started it showed `waiting`, for permission. OpsFloor had the
+  subagent itself as working, since nothing that we read names it. One case.
+- **Archiving a chat in the Claude app ends its program, tried the same day:** it left OpsFloor's page within about a second. One case.
+- **Not tried:** the approval of a plan, a chat that runs on another machine over SSH, macOS, and the app right after an
   update. Nor the other things that a session can wait for by the [documentation](https://code.claude.com/docs/en/agent-view) (read):
   `sandbox request`, `worker request`, `dialog open`, and an MCP server's request for input, which counts as `input needed`.
 
