@@ -56,17 +56,23 @@ their messages, resumes one by ID and streams the answer.
 - The fields and the status values are [documented](https://code.claude.com/docs/en/agent-view). Subagents are not in the list.
 
 **The same status can be pushed, tried:** Claude Code keeps a small file for each running session in `~/.claude/sessions`. A program that
-watched the folder saw the change to `waiting` 0.02 seconds after Claude asked. The files are not documented.
+watched the folder saw the change to `waiting` 0.02 seconds after Claude asked, by the first test. What that counted from is not on record. In `#0002`
+it was 0.02 seconds from the moment that Claude Code set the status, and 0.11 to 0.19 from Claude's request. The files are not documented.
+
+**A prompt and a question can be answered from outside, tried:** the program that started the session got both, and its answers were used.
+
+**Whose subscription, read:** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) tell people who build products
+on the SDK to use API keys. They do not say whether a page that one person builds for himself is a product.
 
 ### Can another program see that a chat in the Claude app waits for Terry?
 
-**Yes, tried on 2026-12-29 (`#0002`),** with no hook, and in less than 0.2 seconds. It was one throwaway chat in the Claude app 20.3155.2 on
-Windows, with Claude Code 2.1.358 and the permission mode Manual. Terry clicked. A program watched `~/.claude/sessions`, and asked
-`claude agents --json` at each change and 1.5 seconds after it.
+**Yes, tried on 2026-12-29 (`#0002`).** In all six cases the status file showed `waiting` less than 0.2 seconds after Claude's request. It was one
+throwaway chat in the Claude app 20.3155.2 on Windows, with Claude Code 2.1.358 and the permission mode Manual. Terry clicked. A program watched
+`~/.claude/sessions`, and asked `claude agents --json` each time that a file had changed, and again 1.5 seconds later.
 
-| What Terry did | The app said | It waits for | Seen after | Stood for | Next status | Gone after | Both sources agree |
+| What Terry did | The app said | It waits for | Seen after | `waiting` lasted | Next status | Gone after | Both sources agree |
 |---|---|---|---|---|---|---|---|
-| **Permission, allowed** ("Always allow") | Not noted | `permission prompt` | 0.13 s | 15.9 s | `busy` | 0.02 s | Yes |
+| **Permission, allowed** ("Always allow", which switched the chat to Accept edits) | Not noted | `permission prompt` | 0.13 s | 15.9 s | `busy` | 0.02 s | Yes |
 | **Permission, denied** (Deny) | "Denied" | `permission prompt` | 0.19 s | 1.8 s | `idle` | 0.03 s | Yes |
 | **Permission, Esc** | "Denied" | `permission prompt` | 0.16 s | 26.0 s | `idle` | 0.02 s | Yes |
 | **Permission, interrupted** (stop button) | "Stopped" | `permission prompt` | 0.13 s | 31.5 s | `idle` | 0.02 s | Yes |
@@ -74,27 +80,31 @@ Windows, with Claude Code 2.1.358 and the permission mode Manual. Terry clicked.
 | **Question, interrupted** (Esc) | "Stopped" | `input needed` | 0.14 s | 32.2 s | `idle` | 0.03 s | Yes |
 | **Question, denied** | Not possible | | | | | | |
 
-- **The status was `waiting` in every case,** from the prompt to the click.
+- **No hook is needed. That is a conclusion:** a hook that only logged was in the chat's folder during all six cases. It decided nothing. Its
+  `PermissionRequest` ran after the status had changed, but its `PreToolUse` ran 0.01 to 0.07 seconds before. Two terminal sessions in a folder
+  with no hook showed `waiting` in the same way. A prompt in the app with no hook at all is not tried.
+- **"Seen after"** counts from the moment that Claude's request was written into the chat, until the program saw `waiting` in the status file.
+  **"Gone after"** counts from the moment that Claude Code set the next status. The program saw each status 0.01 to 0.03 seconds after it was set.
+- **How long `waiting` stays on after a click was not measured,** since nothing recorded the moment of the click. We only know how long `waiting`
+  lasted as a whole, and that Claude worked on or stopped after it.
+- **Both sources agreed in every case.** The command took 0.2 to 0.5 seconds to answer, so its answer comes later than the file, and can be that
+  much out of date. The documentation calls it the supported way to read the status from outside (read).
 - **A question cannot be denied in the app:** its card has no button for that. So the table has five of the six planned cases, and Esc at a
   permission prompt as one more.
-- **What can be told apart from outside:** a permission from a question, and an answer (Claude works on) from an end without one (Claude stops).
-- **What the status does not show:** "Denied" or "Stopped". It was the same for Deny, Esc and the stop button, and so was the `Interrupt` hook.
-  The chat's own file in `~/.claude/projects` does tell them apart: a denial has the field `toolDenialByPerson`, and a stop has
-  `interruptedByCancel`. Neither field is known to be documented. That Deny and Esc were two different clicks is on no record.
-- **"Seen after"** counts from the moment that Claude's request was written into the chat, and **"gone after"** from the moment that Claude Code
-  set the new status. The program saw each new status 0.01 to 0.03 seconds after it was set. No change was missed.
-- **Both sources agreed in every case.** The command took 0.2 to 0.5 seconds to answer, so its answer can be that much out of date.
-- **Before `idle` the status was `busy` for 0.01 to 0.02 seconds,** so a program sees two changes. The status does not say what the answer was.
-- **A tool that needs no permission never shows `waiting`.** One file was written before the chat was in Manual, with no prompt.
+- **What can be told apart from the status:** a permission from a question, and an answer (Claude works on) from an end without one (Claude stops).
+- **What the status does not show:** "Denied" or "Stopped", nor what the answer was. The `Interrupt` hook was the same for both too. The chat's own
+  file in `~/.claude/projects` does tell them apart: a denial has the field `toolDenialByPerson`, and a stop has `interruptedByCancel`. We do
+  not know whether these fields are documented. In none of these places did Deny differ from Esc at a permission prompt.
+- **Before `idle` the status was `busy` for 0.01 to 0.02 seconds,** so a program sees two changes.
+- **A file that Claude wrote without a prompt did not show `waiting`.** That is one case, in auto mode, before Terry set the chat to Manual.
+- **The watch missed no prompt:** the hook logged six, and the program saw six. It also read the whole folder once a second, and found no change that
+  the watch had not reported. A change that came and went between two of those readings would not have been noticed.
 - **It is the same outside the app, tried the same day:** in a terminal (a question and a permission prompt), and in sessions that a program drives
   through `claude -p` (a question answered, denied and interrupted, a permission denied and interrupted).
 - **Each case was seen once.** The numbers show the size of the delay, and are no average.
-- **Not tried:** a prompt of a subagent, the approval of a plan, a chat that runs on another machine, macOS, and the app right after an update.
-
-**A prompt and a question can be answered from outside, tried:** the program that started the session got both, and its answers were used.
-
-**Whose subscription, read:** [Anthropic's terms](https://code.claude.com/docs/en/legal-and-compliance) tell people who build products
-on the SDK to use API keys. They do not say whether a page that one person builds for himself is a product.
+- **Not tried:** a prompt of a subagent, the approval of a plan, a chat that runs on another machine over SSH, macOS, and the app right after an
+  update. Nor the other things that a session can wait for by the [documentation](https://code.claude.com/docs/en/agent-view) (read):
+  `sandbox request`, `worker request`, `dialog open`, and an MCP server's request for input, which counts as `input needed`.
 
 ## Codex
 
@@ -116,19 +126,20 @@ on the SDK to use API keys. They do not say whether a page that one person build
 
 ## Hooks: how an app can say that it waits
 
-Codex's are read, and Claude Code's were tried on 2026-12-29 where the list below says so. No hook is needed to see a prompt in the Claude app
+Codex's are read, and Claude Code's were tried on 2026-12-29 where the list below says so. No hook seems to be needed to see a prompt in the Claude app
 ([the table](#can-another-program-see-that-a-chat-in-the-claude-app-waits-for-terry)). Both labs report a waiting agent with no hook: see
 `claude agents --json` and `waitingOnApproval` above.
 
 | | Claude Code | Codex |
 |---|---|---|
-| **Waits for permission** | `Notification` with `permission_prompt`, after about 6 seconds | `PermissionRequest`, just before it asks |
-| **Asks a question** | `PreToolUse` on `AskUserQuestion` | No documented event |
+| **Waits for permission** | `PermissionRequest`, at once, and `Notification` with `permission_prompt`, after about 6 seconds | `PermissionRequest`, just before it asks |
+| **Asks a question** | `PreToolUse` and `PermissionRequest` on `AskUserQuestion`, and the same `Notification` | No documented event |
 | **Is interrupted** | `Interrupt`, from Claude Code 2.1.335 | `Interrupt` |
 
 - **Claude Code's hooks in the Claude app, tried** in the settings of the throwaway folder: `PermissionRequest` ran for a permission and for a
-  question, 0.05 to 0.11 seconds after the status file had changed. `Notification` came 6 seconds later, and not at all for a prompt that was
-  gone by then. `Interrupt` ran after a denial too. So the status files are faster, and need no settings.
+  question, 0.07 to 0.12 seconds after the status was set. `Notification` came 6 seconds later, and not at all for a prompt that was
+  gone by then. `Interrupt` ran after a denial too. So the status files are faster than
+  `PermissionRequest`, and need no settings. `PreToolUse` came first, but it runs for every tool, whether or not a prompt follows.
 - **Codex runs a hook only after somebody has trusted it.**
 - **`UserPromptSubmit` in Claude Code is no proof that Terry wrote.** It also fires for turns that Claude starts itself.
 - **Codex's `notify` setting on the laptop is taken** by Codex's own computer-use program.
