@@ -41,6 +41,8 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
   - It MUST say what sets the pace, and what each machine buys. A machine that buys no time MUST NOT be in it.
   - It MUST be sized from measured use where there is some, and MUST say where there is none.
   - It MUST give a difference in price as a percent. agentspace's own rules for sizes and test hosts apply.
+  - **A test host that nobody will use in the next 30 minutes or so SHOULD be stopped, and not retired.** Terry, 2026-12-30: "prudent-not-frugal with compute when stop/start is so time-cheap".
+    Stopping keeps its disk, and a start takes about a minute, read in agentspace's guide on 2026-12-30. The keeper does both, and SHOULD be asked 10 minutes ahead.
 
 ### The steps of laying out an epic
 
