@@ -178,6 +178,11 @@ impl Records {
         !self.unread.is_empty()
     }
 
+    /// Whether the system refuses to watch some folder. Then nothing may be reported, and only [`Look::All`] helps.
+    pub(crate) const fn is_blind(&self) -> bool {
+        self.watches.is_blind()
+    }
+
     /// Looks at the files, and gives what is new since the last time.
     pub(crate) fn look(&mut self, why: Look) -> Vec<Report> {
         let mut paths = BTreeSet::new();
@@ -195,9 +200,6 @@ impl Records {
                 paths = mem::take(&mut self.unread);
                 self.known_projects.clear();
                 self.unchecked = true;
-                if self.watches.is_blind() {
-                    paths.extend([self.sessions.clone(), self.projects.clone()]);
-                }
             }
         }
         // Watching a folder can show that there is more to read and to watch in it
@@ -213,6 +215,11 @@ impl Records {
             if paths.is_empty() {
                 break;
             }
+        }
+        if self.is_blind() {
+            // Silence makes the agents unknown, and that is true. Once we see again, everything is reported anew
+            self.reported = None;
+            return Vec::new();
         }
         self.report()
     }

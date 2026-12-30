@@ -51,6 +51,9 @@ const SOON: Duration = Duration::from_millis(50);
 /// How often to look which programs still run, and to say that this source is alive.
 const TICK: Duration = Duration::from_secs(10);
 
+/// How soon to ask again when the system refuses to watch. Another program can hold all that it allows a user.
+const ASK_AGAIN: Duration = Duration::from_secs(15);
+
 const _: () = assert!(TICK.as_secs() < HEARTBEAT_EVERY.as_secs());
 
 /// Says which project a folder belongs to.
@@ -66,6 +69,8 @@ pub struct ClaudeDetails {
     site: SourceSite,
     project_of: ProjectOf,
     running: Running,
+    tick: Duration,
+    ask_again: Duration,
 }
 
 impl fmt::Debug for ClaudeDetails {
@@ -86,6 +91,8 @@ impl ClaudeDetails {
             site,
             project_of: Arc::new(project::of_folder),
             running: Arc::new(programs::running),
+            tick: TICK,
+            ask_again: ASK_AGAIN,
         }
     }
 
@@ -103,12 +110,16 @@ impl ClaudeDetails {
         self
     }
 
-    async fn watch(self, reporter: Reporter) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let inbox = Arc::new(Inbox::default());
-        let watches = Watches::new(Arc::clone(&inbox));
+    async fn watch(
+        self,
+        reporter: Reporter,
+        inbox: Arc<Inbox>,
+        watches: Watches,
+    ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let mut records = Records::new(&self.root, self.project_of, self.running, watches);
         let mut why = Look::All;
-        let mut tick = interval(TICK);
+        // A clock of its own: no report sets it back, so a killed session is found on a busy floor too
+        let mut tick = interval(self.tick);
         tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
         tick.tick().await;
         let mut soon = SOON;
@@ -123,6 +134,14 @@ impl ClaudeDetails {
             // It goes into OpsFloor's log as it is, so it MUST NOT hold more than fixed words
             .map_err(|_why| "Reading the records of Claude Code failed at an unforeseen place")?;
             records = back;
+            if records.is_blind() {
+                tokio::select! {
+                    () = reporter.closed() => return Ok(()),
+                    () = sleep(self.ask_again) => {}
+                }
+                why = Look::All;
+                continue;
+            }
             if is_tick && reports.is_empty() {
                 reports.push(Report::Heartbeat);
             }
@@ -157,6 +176,11 @@ impl Source for ClaudeDetails {
     }
 
     fn run(self: Box<Self>, reporter: Reporter) -> SourceRunning {
-        Box::pin(self.watch(reporter))
+        let inbox = Arc::new(Inbox::default());
+        let watches = Watches::new(Arc::clone(&inbox));
+        Box::pin(self.watch(reporter, inbox, watches))
     }
 }
+
+#[cfg(test)]
+mod tests;

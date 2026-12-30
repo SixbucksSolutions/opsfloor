@@ -70,8 +70,8 @@ pub(crate) struct Watches {
     /// `None` while the system gives us none.
     watcher: Option<Box<dyn Watcher + Send>>,
     armed: BTreeMap<PathBuf, RecursiveMode>,
-    /// Why something is not watched although it is there. Then only looking at everything shows what is new.
-    trouble: Option<&'static str>,
+    /// Whether some folder is not watched although it is there. Then nobody would notice what is new in it.
+    is_blind: bool,
 }
 
 impl Watches {
@@ -91,13 +91,13 @@ impl Watches {
             ask,
             watcher: None,
             armed: BTreeMap::new(),
-            trouble: None,
+            is_blind: false,
         }
     }
 
     /// Whether some folder is not watched although it is there.
     pub(crate) const fn is_blind(&self) -> bool {
-        self.trouble.is_some()
+        self.is_blind
     }
 
     /// Watches these folders and no others, and tries again what the system refused before. Returns those that are watched from now
@@ -135,16 +135,16 @@ impl Watches {
                 }
             }
         }
-        if self.trouble != trouble {
-            if let Some(why) = trouble {
-                tracing::warn!(
-                    "{why}. Until that is over, changes in Claude Code's records are found only every 10 seconds"
-                );
-            } else {
-                tracing::info!("The system watches all of Claude Code's records again");
-            }
-            self.trouble = trouble;
+        if let Some(why) = &trouble
+            && !self.is_blind
+        {
+            tracing::warn!(
+                "{why}. Until the system watches Claude Code's records again, nothing is reported of them"
+            );
+        } else if trouble.is_none() && self.is_blind {
+            tracing::info!("The system watches Claude Code's records again");
         }
+        self.is_blind = trouble.is_some();
         new
     }
 
@@ -159,21 +159,29 @@ impl Watches {
     }
 }
 
-/// Why the system refuses, in fixed words: its own can name a folder, and so what somebody works on.
-fn in_plain_words(why: &notify::Error) -> &'static str {
+/// Why the system refuses. Its own words can name a folder, and so what somebody works on, so only its number for the reason and
+/// what that stands for are taken over.
+fn in_plain_words(why: &notify::Error) -> String {
     /// What Unix calls `EMFILE`. An `io::ErrorKind` has no name for it.
     const TOO_MANY_OPEN: i32 = 24;
     match &why.kind {
         ErrorKind::MaxFilesWatch => {
-            "This user's programs watch as many folders as the system allows (on Linux: fs.inotify.max_user_watches)"
+            "The programs of this user watch as many folders as the system allows (on Linux: fs.inotify.max_user_watches)".to_owned()
         }
-        ErrorKind::Io(why) if cfg!(unix) && why.raw_os_error() == Some(TOO_MANY_OPEN) => {
-            "This user's programs have as many watchers as the system allows (on Linux: fs.inotify.max_user_instances), or this \
-             program has too many open files"
-        }
-        ErrorKind::Io(why) if why.kind() == io::ErrorKind::PermissionDenied => {
-            "The system does not permit us to watch some folder of Claude Code's records"
-        }
-        _ => "The system does not watch some folder of Claude Code's records",
+        ErrorKind::Io(why) => why.raw_os_error().map_or_else(
+            || format!("The system does not watch a folder: {}", why.kind()),
+            |number| {
+                let reason = io::Error::from_raw_os_error(number);
+                if cfg!(unix) && number == TOO_MANY_OPEN {
+                    format!(
+                        "The programs of this user have as many watchers as the system allows (on Linux: \
+                         fs.inotify.max_user_instances), or this one has too many open files: {reason}"
+                    )
+                } else {
+                    format!("The system does not watch a folder: {reason}")
+                }
+            },
+        ),
+        _ => "The system does not watch a folder, and gives no reason that we know".to_owned(),
     }
 }

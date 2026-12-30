@@ -942,55 +942,40 @@ impl Watcher for Limited {
     }
 }
 
-/// Nobody notices anything here, so only a look from time to time finds it.
-fn assert_finds_all_by_looking(desk: &mut Desk) {
-    assert!(desk.records.watches.is_blind());
-    assert_eq!(desk.agents(), ["chat"]);
-    let note = desk.root.path().join(HOME).join("chat/subagents");
-    fs::create_dir_all(&note).unwrap();
-    fs::write(note.join("agent-a1.meta.json"), "{}").unwrap();
-    desk.look(Look::Tick);
-    assert_eq!(desk.agents(), ["chat", "chat/a1"]);
-    assert!(desk.records.watches.is_blind());
-    fs::write(note.join("agent-a1.meta.json"), r#"{"finished": true}"#).unwrap();
-    desk.look(Look::Tick);
-    assert_eq!(desk.agents(), ["chat"]);
-
-    // What came before the system watches is read then
-    fs::write(note.join("agent-a2.meta.json"), "{}").unwrap();
-}
-
 #[test]
-fn without_any_watcher_it_looks_from_time_to_time_and_asks_again() {
-    let mut desk = Desk::with_session();
-    let has_some = Arc::new(Mutex::new(false));
-    let asked = Arc::clone(&has_some);
-    desk.records.watches = Watches::by(Box::new(move || {
-        if *asked.lock().unwrap() {
-            Ok(Box::new(NullWatcher))
-        } else {
-            // What Linux says when all instances are taken
-            Err(notify::Error::io(io::Error::from_raw_os_error(24)))
-        }
-    }));
-    desk.look(Look::Again);
-    assert_finds_all_by_looking(&mut desk);
-    *has_some.lock().unwrap() = true;
-    desk.look(Look::Again);
-    assert_eq!(desk.agents(), ["chat", "chat/a2"]);
-    assert!(!desk.records.watches.is_blind());
-}
-
-#[test]
-fn without_enough_watches_it_looks_from_time_to_time_and_tries_again() {
+fn a_folder_that_the_system_does_not_watch_silences_everything_until_it_does() {
     let mut desk = Desk::with_session();
     let left = Arc::new(AtomicUsize::new(0));
     let limit = Arc::clone(&left);
     desk.records.watches = Watches::by(Box::new(move || Ok(Box::new(Limited(Arc::clone(&limit))))));
-    desk.look(Look::Again);
-    assert_finds_all_by_looking(&mut desk);
+    assert_eq!(desk.look(Look::All), []);
+    assert!(desk.records.is_blind());
+    // What it finds by chance is not said either
+    assert_eq!(desk.note("chat", "a1", &json!({})), []);
     left.store(100, Ordering::Relaxed);
-    desk.look(Look::Again);
-    assert_eq!(desk.agents(), ["chat", "chat/a2"]);
-    assert!(!desk.records.watches.is_blind());
+    let reports = desk.look(Look::All);
+    assert!(matches!(reports.as_slice(), [Report::Snapshot(all)] if all.len() == 2));
+    assert!(!desk.records.is_blind());
+}
+
+#[test]
+fn it_lets_go_of_old_folders_before_it_takes_new_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let left = Arc::new(AtomicUsize::new(1));
+    let limit = Arc::clone(&left);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    let mut watches = Watches::by(Box::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+        Ok(Box::new(Limited(Arc::clone(&limit))))
+    }));
+    // The last one that the system allows is enough for one folder after the other, and for one watcher
+    for name in ["one", "two", "three"] {
+        let folder = root.path().join(name);
+        fs::create_dir_all(&folder).unwrap();
+        let wanted = BTreeMap::from([(folder.clone(), RecursiveMode::NonRecursive)]);
+        assert_eq!(watches.set(&wanted), BTreeSet::from([folder]));
+        assert!(!watches.is_blind());
+    }
+    assert_eq!(asked.load(Ordering::Relaxed), 1);
 }
