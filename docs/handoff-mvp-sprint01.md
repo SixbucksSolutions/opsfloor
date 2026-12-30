@@ -34,7 +34,7 @@ Since 2026-12-29 there are two sessions, as in agentspace and Xpired. They talk 
 | **Runs at** | Opus/high | Sonnet/medium |
 | **Owns** | The design, the cards, the briefs, the reviews and the merges | The lease, everything that needs the laptop, and the board watcher |
 | **Starts** | Each session on the host: `#0046`, `#0052` | Each session on the laptop: `#0002`, `#0047`, with the architect's brief |
-| **Asks agentspace's keeper** | For test hosts, directly. Terry approved those requests in advance on 2026-12-29. That keeper still asks him before it retires a host or deletes a disk | On the architect's request, or Terry's word |
+| **Asks agentspace's keeper** | For test hosts, directly. Terry approved those requests in advance on 2026-12-29, and by that keeper's word also to retire a test host and delete its disk. OpsFloor's keeper takes the leases | On the architect's request, or Terry's word |
 
 - **The keeper MUST NOT archive, delete or stop the architect's session,** and MUST NOT let the lease end while there is work. It renews in time.
 - **The keeper MUST raise each dev lead that it starts to Opus/high,** and confirm it with `get_session`, since a session starts at its
