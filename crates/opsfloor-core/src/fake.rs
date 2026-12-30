@@ -146,8 +146,8 @@ pub fn key(lab: &str, lab_id: &str) -> AgentKey {
 pub const TITLE_WITH_HTML: &str =
     "<b>Not bold</b> & <img src=x onerror=\"document.title='Broken into'\">";
 
-/// Two sources that tell one story together, as the two readers of a lab's records do: one knows what each session does, and the
-/// other knows all the rest.
+/// Two sources that tell one story together, as the two readers of a lab's records do: one knows what each session does and in
+/// which folder, and the other knows all the rest.
 ///
 /// | After | What happens |
 /// |---|---|
@@ -168,6 +168,7 @@ pub fn story() -> Vec<FakeSource> {
 
     let does = |key: &AgentKey, state| Facts {
         state: Some(state),
+        folder: Some("/work/lighthouse".to_owned()),
         ..Facts::new(key.clone(), Kind::Session)
     };
     let changed = |facts| Step::Say(Report::Changed(Box::new(facts)));
@@ -196,7 +197,6 @@ pub fn story() -> Vec<FakeSource> {
         model: Some(model.to_owned()),
         effort: Some(effort.to_owned()),
         project: Some("Lighthouse".to_owned()),
-        folder: Some("/work/lighthouse".to_owned()),
         commands: Some(0),
         ..Facts::new(key.clone(), Kind::Session)
     };
@@ -208,6 +208,7 @@ pub fn story() -> Vec<FakeSource> {
             Facts {
                 state: Some(State::Working),
                 kind: Kind::Subagent,
+                folder: Some("/work/lighthouse".to_owned()),
                 parent: Some(Parent {
                     key: architect.clone(),
                     from: ParentFrom::Lab,

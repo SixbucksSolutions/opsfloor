@@ -33,7 +33,12 @@ own explanation, and `cargo doc --open` shows them.
 
 ## Two sources, one agent
 
-A Claude session is seen by two sources. One knows its status, the other its title, model, effort, subagents and commands.
+A Claude session is seen by two sources, and each field has one owner:
+
+| Source | States |
+|---|---|
+| `opsfloor-claude-sessions` | Of a session: its status and what it waits for, `folder`, `open_url` |
+| `opsfloor-claude-details` | Of a session: `project`, `title`, `model`, `effort`, `commands`. Of a subagent: everything, its status and `folder` too |
 
 - **An agent's ID is made from its lab and the lab's own ID.** So both sources name the same agent, on every machine and after every start, and
   neither has to know of the other. Both MUST name it with the functions in `opsfloor-claude`.

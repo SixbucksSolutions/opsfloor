@@ -1,9 +1,9 @@
 //! The source that knows what each Claude Code session runs on, and which subagents it has.
 //!
 //! `#0048` fills this crate. It implements [`opsfloor_core::source::Source`]. It states the project, title, model, effort and number
-//! of commands of sessions, named with [`opsfloor_claude::session`], and never their `state`. It states everything about subagents,
-//! their `state` too, named with [`opsfloor_claude::subagent`]. The folder with Claude Code's records is an argument, so that a test
-//! can point at a recording.
+//! of commands of sessions, named with [`opsfloor_claude::session`], and never their `state`, `folder` or `open_url`. It states
+//! everything about subagents, their `state` and `folder` too, named with [`opsfloor_claude::subagent`]. The folder with Claude
+//! Code's records is an argument, so that a test can point at a recording.
 
 // Until the story uses them, so that every story finds its libraries in the lock file, and none has to change it. Cargo reports a
 // dependency that nobody uses. The story removes this block, and from Cargo.toml what it did not need.
