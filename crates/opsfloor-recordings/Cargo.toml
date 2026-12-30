@@ -1,6 +1,6 @@
 [package]
 name = "opsfloor-recordings"
-description = "Recordings of what Claude Code writes while it runs, and the check that keeps private data out of them"
+description = "Recordings of what Claude Code and Codex write while they run, and the check that keeps private data out of them"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

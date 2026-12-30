@@ -21,15 +21,20 @@ pub const FAMILIES: [&str; 2] = ["launched", "cleared"];
 pub const SYSTEMS: [&str; 2] = ["windows", "linux"];
 /// Every file of this crate, apart from the recordings. A new one has to be added here, so that no raw recording lies beside
 /// them unseen.
-const FILES: [&str; 10] = [
+const FILES: [&str; 15] = [
     "Cargo.toml",
     "README.md",
     "src/bin/clean.rs",
+    "src/bin/record-codex.rs",
     "src/bin/record.rs",
     "src/clean.rs",
+    "src/codex.rs",
+    "src/codex/clean.rs",
+    "src/codex/kinds.rs",
     "src/lib.rs",
     "src/patterns.rs",
     "src/schema.rs",
+    "tests/codex.rs",
     "tests/private_data.rs",
     "tests/replay.rs",
 ];
@@ -312,7 +317,7 @@ pub fn check_crate(root: &Path) -> io::Result<Vec<Finding>> {
     Ok(found)
 }
 
-/// Checks a folder that holds a folder for each system, with the recordings in it.
+/// Checks a folder that holds a folder for each system, with the recordings in it, and one for those of Codex.
 ///
 /// # Errors
 /// When a file or a folder cannot be read.
@@ -324,6 +329,9 @@ pub fn check_recordings(folder: &Path) -> io::Result<Vec<Finding>> {
         match SYSTEMS.iter().find(|system| name == **system) {
             Some(system) if entry.file_type()?.is_dir() => {
                 check_system(&entry.path(), system, &mut found)?;
+            }
+            None if name == "codex" && entry.file_type()?.is_dir() => {
+                found.extend(crate::codex::check_recordings(&entry.path())?);
             }
             _ => found.push(unknown_entry()),
         }
@@ -353,12 +361,12 @@ fn check_system(folder: &Path, system: &str, found: &mut Vec<Finding>) -> io::Re
 }
 
 /// Whether it is a file that lies here itself, and no link to one.
-fn is_own(kind: FileType) -> bool {
+pub(crate) fn is_own(kind: FileType) -> bool {
     !kind.is_symlink() && !kind.is_dir()
 }
 
 /// The name itself is left out, because it may be private.
-fn unknown_entry() -> Finding {
+pub(crate) fn unknown_entry() -> Finding {
     Finding {
         place: "A file or a folder".to_owned(),
         what: "does not belong here: compare what lies there with the lists in src/schema.rs",
