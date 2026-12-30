@@ -1,0 +1,82 @@
+# opsfloor-codex-hook
+
+RFC 2119 keywords; the capitals are load-bearing.
+
+While a Codex chat waits for permission, nothing about that is on disk. Codex runs a hook just before it asks. This crate is that hook, a small program, and the library that reads what it leaves.
+How Terry sets it up is in [`docs/codex-hook.md`](../../docs/codex-hook.md).
+
+"Tried" below means on 2026-12-30 with Codex 0.180.0 on Linux for ARM, in throwaway chats, each case once. "Read" means in Codex's public source at that version.
+
+## A note
+
+Each run leaves one empty file in `~/.opsfloor/codex-hook`, and its name says everything:
+
+```text
+1798643165414.asks.<chat>.<subagent, or ->.<turn, or ->.<process>.note
+```
+
+- **The first part is the moment,** in milliseconds since 1970, when Codex started the hook.
+- **The second is the kind:** `asks` for `PermissionRequest`, `turn` for `UserPromptSubmit`, `subagent` for `SubagentStart`.
+- **No text can get into it.** Everything but the moment, the kind and the process has to be a UUID, or it is left out. A test compares the whole name, and gives the program an input with a mark in every text.
+- **An empty file is there at once or not at all,** so nobody reads half a note, and a watch on the folder tells of each note once.
+
+## What Codex can count on
+
+- **The program always ends with success and prints nothing,** so Codex goes on as if it were not there.
+- **It gives itself half a second at the most,** also when Codex never closes the pipe or the disk hangs. Tests hold it to that for the pipe.
+- **When it is missing, Codex notes a failed hook and asks as always,** tried.
+
+How long it takes, from its start until Codex would go on. Codex itself measured 1 to 15 ms in real chats on Linux.
+
+| How it is started, 20 runs each | Linux |
+|---|---|
+| **Directly** | 0.6 ms |
+| **Through a shell, as Codex does** | 1.0 ms |
+
+```text
+cargo run --release -p opsfloor-codex-hook --example as-codex -- <path of the built program>
+```
+
+## Reading notes
+
+`Notes::of_this_user()` knows the folder, `folder()` is what to watch, and `read()` gives every note, the oldest first. A folder that is not there means that the hook has never run for this user.
+
+**A reader MUST NOT delete a note.** The program does that itself when a turn starts: it takes away the notes of that thread's earlier turns, and all that are older than 30 days. So there is about one
+note for each thread of the last 30 days. A note that is gone is over.
+
+### Who answers
+
+**The hook also runs when Codex's automatic reviewer answers,** and then nobody needs Terry. The hook cannot tell, and **the settings in the chat's file MUST NOT be used for it:** they were wrong in both
+directions once somebody had switched them in the middle of a turn.
+
+| Tried | `approvals_reviewer` in the chat's file | Who answered | The reviewer's own thread |
+|---|---|---|---|
+| **Policy `on-request`** | `auto_review` | The reviewer | A turn, 0.02 seconds or less after the note |
+| **Policy `untrusted`** | `auto_review` | **The person** | None |
+| **Switched to `user` for the running turn** | `auto_review` | **The person** | None |
+| **Switched to `user` for the chat, during a turn** | `user` | The reviewer | A turn |
+| **The reviewer refuses** | `auto_review` | The reviewer. The person was not asked | A turn |
+
+So this rule holds, and it was right in each of those cases:
+
+> A note of the kind `asks` is no call when a thread of the reviewer has a turn that is open at the note's moment, or that starts within about a second after it. Otherwise it is a call.
+
+- **The reviewer's thread** has `{"subagent": {"other": "guardian"}}` as its `source`, and in `parent_thread_id` the thread that asked. For a subagent's prompt that is the subagent, and not the chat.
+- **"Open at that moment" is needed for two prompts at once.** While the reviewer works on one, Codex has the next one reviewed by a copy that leaves no file.
+- **The end of the reviewer's turn does not end the note.** A command that it allowed ran for 9 seconds after that, and nobody was needed.
+
+### When a wait is over
+
+The hook does not say it. It shows in the thread's own file: a denial at once, and an allowed command when it has ended. A new turn of the same thread ends every wait of the turns before.
+
+### Whether a chat's hook runs at all
+
+- **`turn` comes only for a message of a person,** also for one that is sent during a turn. A turn that a subagent's answer starts has none (read).
+- **`subagent` comes at the first turn of a subagent alone.** Its second turn had no note, and its prompt in that turn did have one (tried).
+
+So a chat MUST be judged by the last turn that a person started, and a subagent by its chat.
+
+## What it does not see
+
+- **A question that a connected tool asks** (an MCP server) runs no `PermissionRequest` hook, tried. Codex's server said `waitingOnApproval`, and the file had an open call of a tool, as for any that takes long.
+- **A chat in the Codex app that was open before the hook was trusted.** None of the trial's hooks ran in one.
