@@ -106,6 +106,19 @@ pub enum WaitingFor {
     Other,
 }
 
+/// How fast its model answers, by what its lab was asked for. Each source puts the word of its lab into one of these, and what it does
+/// not know into none: never into `standard`.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Speed {
+    /// The usual one.
+    Standard,
+    /// Faster than the usual one. Codex writes `priority` for it.
+    Fast,
+    /// Faster still.
+    Ultrafast,
+}
+
 /// How we know who started an agent. A later one in this list beats an earlier one, when two sources differ.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
@@ -155,6 +168,9 @@ pub struct Agent {
     /// How hard the model thinks, as the lab writes it.
     #[schema(required)]
     pub effort: Option<String>,
+    /// How fast the model answers. `null` when nobody knows, which a client MUST NOT show as `standard`.
+    #[schema(required)]
+    pub speed: Option<Speed>,
     /// Where it runs.
     pub site: SiteId,
     /// The project that it works on.

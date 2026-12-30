@@ -441,7 +441,26 @@ impl Floor {
         }
         name_as_before(&mut calls, &self.light.calls);
         calls.sort_by_key(|call| (call.began_at, call.id));
-        Light::of(calls, self.gaps(), self.unclear(agents))
+        Light::of(
+            calls,
+            self.gaps(),
+            self.unclear(agents),
+            self.prompts_unseen(agents),
+        )
+    }
+
+    /// Of whom a source says that a prompt would not be noticed. One that is unknown is in `unclear`, or a gap stands for it, and one that
+    /// has ended asks nothing.
+    fn prompts_unseen(&self, agents: &BTreeMap<AgentId, Agent>) -> Vec<AgentId> {
+        agents
+            .values()
+            .filter(|agent| !matches!(agent.status, Status::Unknown | Status::Ended))
+            .map(|agent| agent.id)
+            .filter(|id| {
+                self.said_of(*id)
+                    .any(|(held, facts)| held.reporting && facts.prompts_unseen)
+            })
+            .collect()
     }
 
     /// Whose source reports and cannot tell what the agent does. Such an agent may wait, and nobody would know.
@@ -594,6 +613,7 @@ impl Floor {
             parent_from: parent.map(|parent| parent.from),
             model: text(|facts| &facts.model),
             effort: text(|facts| &facts.effort),
+            speed: self.said_of(id).find_map(|(_, facts)| facts.speed),
             site: stated_by.site()?.id.clone(),
             project: text(|facts| &facts.project),
             folder: text(|facts| &facts.folder),
@@ -619,11 +639,15 @@ impl Floor {
     }
 }
 
-/// Which agent has which link. A link that two agents have names neither, since nobody can tell which one signed with it.
+/// Which agent has which link. A link that two agents have names neither, since nobody can tell which one signed with it. A subagent
+/// that has the link of its own session does not count: the link opens the session.
 fn by_link(agents: &BTreeMap<AgentId, Agent>) -> BTreeMap<&str, AgentId> {
     let mut found = BTreeMap::<&str, Option<AgentId>>::new();
     for agent in agents.values() {
-        if let Some(link) = &agent.open_url {
+        let session = agent.session.and_then(|id| agents.get(&id));
+        if let Some(link) = &agent.open_url
+            && session.is_none_or(|session| session.open_url.as_ref() != Some(link))
+        {
             found
                 .entry(link)
                 .and_modify(|id| *id = None)

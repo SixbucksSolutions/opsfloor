@@ -1,0 +1,27 @@
+[package]
+name = "opsfloor-codex"
+description = "What every reader of Codex's records shares: how its agents are named, and what the file of one thread says"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version.workspace = true
+
+# What the story that fills this crate can be seen to need. It MAY take out what it does not use.
+[dependencies]
+jiff.workspace = true
+opsfloor-core.workspace = true
+ruzstd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+opsfloor-recordings = { path = "../opsfloor-recordings" }
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

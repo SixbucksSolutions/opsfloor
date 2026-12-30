@@ -7,7 +7,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 use axum::{Router, body::to_bytes, http::Method};
 use opsfloor_core::{
-    agent::{Owner, ParentFrom, WaitingFor},
+    agent::{Owner, ParentFrom, Speed, WaitingFor},
     card::{CardFacts, Signature},
     description::LIGHT,
     fake::{Director, FakeSource, Step, key, laptop},
@@ -218,6 +218,8 @@ fn every_value() -> Vec<Facts> {
             parent: started_by(ParentFrom::Person),
             model: Some("opus".to_owned()),
             effort: Some("high".to_owned()),
+            speed: Some(Speed::Fast),
+            prompts_unseen: true,
             project: Some("Lighthouse".to_owned()),
             folder: Some("/work/lighthouse".to_owned()),
             title: Some("Two\nlines, \"quotes\" and \u{2028}".to_owned()),
@@ -243,8 +245,14 @@ fn every_value() -> Vec<Facts> {
         },
         session("waits", State::Waiting(Some(WaitingFor::Other))),
         session("waits for something", State::Waiting(None)),
-        session("idle", State::Idle),
-        session("ended", State::Ended),
+        Facts {
+            speed: Some(Speed::Standard),
+            ..session("idle", State::Idle)
+        },
+        Facts {
+            speed: Some(Speed::Ultrafast),
+            ..session("ended", State::Ended)
+        },
         session("unknown", State::Unknown),
     ]
 }

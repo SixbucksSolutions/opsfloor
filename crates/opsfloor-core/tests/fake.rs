@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use opsfloor_core::{
-    agent::{AgentId, Status},
+    agent::{AgentId, Speed, Status},
     event::Event,
     fake::{FakeSource, Recorded, STORY_LASTS, Step, TITLE_WITH_HTML, key, laptop, record, story},
     light::{Call, Light, LightState, Watched},
@@ -172,6 +172,49 @@ async fn the_story_has_the_right_calls_at_every_moment() {
             .map(|call| call.id)
     };
     assert!(ids(3000).eq(ids(4000)));
+}
+
+/// Whoever works on the light or on the marks of the speeds needs nothing but the story.
+#[tokio::test(start_paused = true)]
+async fn the_story_has_every_speed_and_every_light_with_and_without_unseen_prompts() {
+    let story = play_story().await;
+    let reader = AgentId::of(&key("openai", "made-up-dev-lead/reader"));
+    for (moment, state, unseen) in [
+        (1000, LightState::Calm, true),
+        (2000, LightState::On, true),
+        (5000, LightState::On, false),
+        (9000, LightState::Calm, false),
+        (54_000, LightState::Unknown, true),
+        (56_000, LightState::On, true),
+        (60_000, LightState::Calm, false),
+        (103_000, LightState::Unknown, false),
+    ] {
+        let light = light_at(&story, moment);
+        let expected = if unseen { vec![reader] } else { Vec::new() };
+        assert_eq!(
+            (light.state, light.prompts_unseen),
+            (state, expected),
+            "At {moment} ms"
+        );
+    }
+
+    let speed_of = |name: &str| {
+        story
+            .iter()
+            .rev()
+            .find_map(|recorded| match &recorded.event {
+                Event::Agent { agent } if agent.lab_id == name => Some(agent.speed),
+                _ => None,
+            })
+    };
+    for (name, speed) in [
+        ("made-up-keeper", Some(Speed::Standard)),
+        ("made-up-architect", Some(Speed::Fast)),
+        ("made-up-dev-lead", Some(Speed::Ultrafast)),
+        ("made-up-visitor", None),
+    ] {
+        assert_eq!(speed_of(name), Some(speed), "{name}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

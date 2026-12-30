@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::{
-    agent::{AgentKey, Kind, Owner, ParentFrom, Status, WaitingFor},
+    agent::{AgentKey, Kind, Owner, ParentFrom, Speed, Status, WaitingFor},
     card::CardFacts,
     light::Watched,
     place::{SiteId, SiteKind},
@@ -198,6 +198,8 @@ pub struct Facts {
     pub model: Option<String>,
     /// How hard the model thinks, as the lab writes it.
     pub effort: Option<String>,
+    /// How fast the model answers. `None` for a word of the lab that this source does not know.
+    pub speed: Option<Speed>,
     /// The project that it works on.
     pub project: Option<String>,
     /// The folder that it works in.
@@ -210,6 +212,10 @@ pub struct Facts {
     pub owner: Option<Owner>,
     /// The link that opens it in its own app.
     pub open_url: Option<String>,
+    /// Whether this source knows that a prompt of this agent would not be noticed, such as when the hook that tells of one does not run.
+    /// It is `false` when a prompt would be noticed, when none can come, and when this source cannot say. It never changes the light's
+    /// state (docs/adr/0004).
+    pub prompts_unseen: bool,
 }
 
 impl Facts {
@@ -223,12 +229,14 @@ impl Facts {
             parent: None,
             model: None,
             effort: None,
+            speed: None,
             project: None,
             folder: None,
             title: None,
             commands: None,
             owner: None,
             open_url: None,
+            prompts_unseen: false,
         }
     }
 }

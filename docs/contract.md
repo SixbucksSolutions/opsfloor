@@ -12,19 +12,25 @@ own explanation, and `cargo doc --open` shows them.
 | `crates/opsfloor-claude` | How an agent of Claude Code is named, for the two sources that read its records | `#0046` |
 | `crates/opsfloor-claude-sessions` | The source that knows what each session does | `#0006` |
 | `crates/opsfloor-claude-details` | The source that knows what a session runs on, and its subagents | `#0048` |
-| `crates/opsfloor-recordings` | What Claude Code really wrote, cleaned, to test the two sources with | `#0047` |
+| `crates/opsfloor-codex` | How an agent of Codex is named, what is known of one thread, and the reader of its file | `#0082`, `#0085` |
+| `crates/opsfloor-codex-live` | Which Codex threads a running program has open | `#0083` |
+| `crates/opsfloor-codex-hook` | The program that Codex runs before a prompt, and what it notes | `#0084` |
+| `crates/opsfloor-codex-threads` | The source that knows the agents of Codex | `#0007` |
+| `crates/opsfloor-recordings` | What Claude Code and Codex really wrote, cleaned, to test their sources with | `#0047`, `#0081` |
 | `crates/opsfloor-localswim` | The source that knows the cards | `#0059` |
 | `crates/opsfloor-api` | The API, and the clock of the floor | `#0008` |
 | `crates/opsfloor-guard` | The guard before the API | `#0050` |
 | `crates/opsfloor` | The program that puts all of it together | `#0051` |
 | `web/src/tree/` | The tree on the left of the page | `#0010` |
 | `web/src/light/` | The light at the top of the right side | `#0009` |
+| `web/src/speed/` | The marks for Fast and Ultrafast | `#0086` |
 | The rest of `web/` | The page around both, its connection, and what both share | `#0049`, `#0054` |
 | `tools/`, `.githooks/`, and the settings at the root | The commands, the checks and the hook | `#0046` |
 
 - **A story SHOULD change only its own place.** A new crate joins the workspace by its folder alone.
 - **A library that a story needs is in the root's `Cargo.toml` already, at an exact version.** Each empty crate names those that its story can be
   seen to need. The story removes that block, and what it did not use. That changes `Cargo.lock`, which is committed with it.
+- **A crate of ours that no other one uses yet cannot be in the root's `Cargo.toml`,** since Cargo refuses an entry without a user. The first that uses it adds it there, or names it by its path.
 - **An exemption from a rule stands beside the code that it is for,** and not in the root's list.
 - **A change of `opsfloor-core` while others build on it** goes to the architect first. The same goes for what the tree and the light share: `App.svelte`, `floor.ts`,
   `live.svelte.ts` and `words.ts` in `web/src`.
@@ -45,9 +51,11 @@ A Claude session is seen by two sources, and each field has one owner:
 | Source | States |
 |---|---|
 | `opsfloor-claude-sessions` | Of a session: its status and what it waits for, `folder`, `open_url` |
-| `opsfloor-claude-details` | Of a session: `parent`, `project`, `title`, `model`, `effort`, `commands`. Of a subagent: everything, its status and `folder` too |
+| `opsfloor-claude-details` | Of a session: `parent`, `project`, `title`, `model`, `effort`, `speed`, `commands`. Of a subagent: everything, its status and `folder` too |
 
 A new session gets a second for its first status, since its file came up to 0.6 seconds before that on Linux. After that it is `unknown`.
+
+A Codex agent is seen by one source alone, `opsfloor-codex-threads`, which states all of it ([its rules](#the-agents-of-codex)).
 
 An agent's `ticket` comes from no source of agents. The floor takes it from the cards.
 
@@ -76,6 +84,136 @@ An agent's `ticket` comes from no source of agents. The floor takes it from the 
   for a moment. It MUST NOT leave such a session out of a `Snapshot` either. The floor would forget the session's subagents, and they would stay away
   until the other source has something new to say about them.
 - **A field that no source states is `null`.**
+- **`speed` is `standard`, `fast` or `ultrafast`, the same for every lab.** Each source puts its lab's word into one of these. A word that it does not know, or none, is `null`, and MUST NOT become `standard`.
+- **`opsfloor_core::project::of_folder` says which project a folder belongs to, and every source MUST ask it.** One project MUST NOT show up under two names. It is the one part of `opsfloor-core` that reads the disk, so a source calls it where waiting is allowed.
+
+## The agents of Codex
+
+What Codex writes, and how we know it, is in [existing-tools.md](existing-tools.md#what-codex-writes-and-whether-a-waiting-chat-can-be-seen). A **thread** is what Codex calls a chat. A subagent has a thread of its own.
+
+### Which threads are agents
+
+| Thread | On the list? |
+|---|---|
+| **A chat** | While a running program holds its lock, idle or not |
+| **A subagent** | While its program holds the lock **and** it is in a turn. It leaves when the turn is over, as Claude's do, and comes back with its next one. One that still has an open question stays |
+| **One that Codex runs for itself,** such as its automatic reviewer | No |
+| **A lock that nobody holds** | No. Its program is dead, whatever the thread's file says |
+| **A lock with no thread's file** | No. A new chat has its file from its first message on, so it comes then. `.coordination.lock` is no thread at all |
+| **One whose file is there and cannot be read** | Yes, as a session that is `unknown`, so that the light names it. When its first line is only not whole yet, it waits for the rest |
+
+- **A held lock says that a program has the thread open, and not that it works.** The app keeps the locks of idle chats and of finished subagents for minutes at least.
+- **OpsFloor MUST NOT take a lock, not for a moment.** Codex would refuse the thread.
+
+### What an agent of Codex has
+
+`opsfloor_codex::thread::Thread` holds what a file says, and `Thread::facts` makes the agent of it by this table. So `opsfloor-codex-threads` adds only what the last two rows say.
+
+| Field | Comes from |
+|---|---|
+| **Its name in OpsFloor** | `opsfloor_codex::agent`: the lab `openai` and the thread's ID. That is enough for a subagent too |
+| **`session`, `parent`** | `session_id` in the first line is the thread at the top, for a subagent of a subagent too, and `parent_thread_id` is the one that started it. A subagent's file can go on with a copy of its parent's lines, a first line of the parent too, and nothing of that copy counts |
+| **`status`** | `working` while its last turn has no end on file and [the thread was not opened again since](#a-thread-that-was-opened-again), and `idle` otherwise. `waiting` for an answer while a question is open, **also when its turn is over:** newer models ask and end their turn (tried by `#0081`) |
+| **`title`** | The name that somebody gave the thread. Without one, what Codex takes for its title: the first line of its first message, cut to a row, and for a subagent the name of its task |
+| **`speed`** | `service_tier`: `default` is `standard`, `priority` is `fast`, `ultrafast` is that. Often there is none, and then it is `null` |
+| **`project`** | The folder, by `opsfloor_core::project::of_folder`, as for Claude's agents |
+| **`commands`, `owner`** | Not known, so `null` |
+| **`open_url`** | `codex://threads/` and the ID, for a subagent that of the thread at the top. A link that a subagent shares with its session is the session's for a card that is signed with it |
+| **`waiting` for permission** | The hook, see below. The file says nothing of it |
+| **`prompts_unseen`** | The hook, see below |
+
+- **A name is not in the thread's file.** It is in `session_index.jsonl` in Codex's folder, where the last line about a thread counts (tried on 2026-12-30 with 0.180.0 on Linux). `opsfloor_codex::names` reads that text, and `opsfloor-codex-threads` MUST watch that file too.
+- **A missing `~/.codex` is a computer without Codex.** The source then reports an empty `Snapshot` and its heartbeats, and MUST NOT make the light stale. One that is there and cannot be read is silence.
+
+### A thread that was opened again
+
+Codex writes nothing when it opens a thread. So a chat that was killed in a turn, and is open again, has a turn without an end on file until its next message (tried by `#0081` on
+2026-12-30). It MUST NOT show as `working`, nor call for a prompt that is gone.
+
+**The rule: a turn that began before the thread was last opened is over, and so are its open calls and its prompts.** `opsfloor_codex::opening::Opening` finds the moment, and
+`Thread::end_turns_from_before` ends the turns. `#0007` MUST ask both after each read, since a reader knows the lines alone. The first of these that is known counts:
+
+| `#0007` knows | A turn is over when it began before |
+|---|---|
+| **When the thread closed** | That moment. Every turn on file by then is over |
+| **When it was opened,** and not that it closed | 2 seconds before the report of that. A new chat's first turn begins about 0.02 seconds after its lock. The report comes 0.1 seconds later, and up to about 1.1 seconds on Windows, when a program that runs already opens a chat whose lock file was left behind (1.06 measured by `#0083` on 2026-12-30) |
+| **When the program began that holds the lock,** since OpsFloor itself started later | That moment |
+
+- **When another program takes a thread over, both reports come at once,** and its first turn can have begun just before them. So the moment is never later than 2 seconds before the report of
+  the opening.
+- **It holds for a reviewer's thread too,** by its own moment and by that of the thread that it answers: a review from before the chat was opened again answers no prompt.
+- **An open question is not ended by this,** since nobody answered it. [Its own rule](#a-question-to-a-person) says when it is over.
+- **`Thread::can_wait_for` says whether a noted prompt can still wait:** only when the thread is in a turn that began before it.
+- **Known gaps, both only when OpsFloor started later than the program that holds the lock.** On Windows nobody says which program that is, so a turn that was broken off looks open until the
+  chat's next message. And so it does on every system when that program was running already before the turn began, such as an app that opened the chat again after another program was killed.
+
+### Who fills what
+
+| Part | Fills it | Uses it |
+|---|---|---|
+| `Thread` with its rules, `Opening`, `names` | Done, `#0082` | `#0085`, `#0007` |
+| `read::open`, which gives a `Reader` for a file | `#0085` | `#0007` |
+| `opsfloor-codex-threads` | `#0007` | The program, `#0089` |
+
+- **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone. It takes a question out of `Thread::questions` when that is over, by [the rule below](#a-question-to-a-person).
+- **`#0085` MUST fill the turns with `Thread::begin_turn` and `Thread::end_turn`.** They know which turns to keep.
+- **`#0007` MUST take what opens a reader as a value, `read::Open`.** Its tests then give it made-up threads, and it needs nothing of `#0085`. Until `#0085` is merged, `read::open` gives a reader that says that it cannot read.
+- **A `Reader` waits for the disk,** and a long thread can have 100 MB. So it MUST run where waiting is allowed, and MUST NOT hold up the heartbeat.
+
+### A prompt for permission
+
+The floor needs two things of `opsfloor-codex-live` and `opsfloor-codex-hook`, whose interfaces are their own:
+
+- **Of the first:** which threads a running program has open, each change of that, and whether it can see it at all.
+- **Of the second, for each prompt and each turn's start:** the thread that waits, a subagent's own when it is one, and the moment. The turn's ID is in what Codex gives the hook (tried on 2026-12-30), and SHOULD be noted: it settles which turn a note belongs to.
+
+A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `false`) is Terry's, unless Codex's reviewer answers it. `Thread::reviewed` holds that rule, as `#0084` tried it on 2026-12-30:
+
+| Codex's reviewer for that very thread | The agent is |
+|---|---|
+| **Was in a turn at the note's time,** or began one within 1 second after it | Not `waiting` for `permission`, also when the prompt stays open for long: an allowed command does |
+| **Neither, or there is none** | `waiting` for `permission` |
+
+- **The reviewer has a thread and a file of its own,** with the source `guardian` and the waiting thread as its parent. That is the subagent's own thread when a subagent asks. So the source MUST read those threads too, and MUST NOT report them.
+- **A source SHOULD wait that second before it reports a call,** so that the light does not flicker at each prompt that the reviewer answers.
+- **A reviewer's `Thread` holds all of its turns,** and any other one the last 16 and the last one of a person. An allowed command can run on while the reviewer answers many others, and it MUST
+  NOT become a call by that.
+- **`approvals_reviewer` in the file MUST NOT be used.** After a switch it was wrong in both directions.
+- **`codex exec` answers by itself** (`answers_itself`), so such a thread never waits for permission.
+- **A question that waits and a prompt at the same moment** are one call, for `permission`.
+- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
+- **`waiting` can last until an allowed command has ended,** since nothing on file says earlier that it was allowed.
+
+### A question to a person
+
+`Thread::questions` holds each question that is open. `#0081` tried on 2026-12-30 what begins and ends one, with 0.180.0 on Linux, and the reader of `#0085` MUST go by it:
+
+| The model | A question is open from | Until the first of these in the same file |
+|---|---|---|
+| **A newer one,** which asks and goes on or ends its turn | Its `AgentMessage` with the `delivery` `async`. The question's ID is the `call_id` | A later `UserMessage`, or a `turn_aborted` of the turn that asked |
+| **An older one,** which waits inside its turn | The call that asks | The call's output, or the end of its turn. A next turn's beginning is that end too, when none is on file |
+
+- **Known gap: OpsFloor does not see an older model's question,** and shows the agent as `working`. The file has an `exec` call like any other, and only the text of its input names the question
+  tool. A reader MUST NOT search a command's text for that name: a command that only mentions it would be a false call. The GPT-6 models, the present ones, ask in the way that the reader sees.
+  So `#0085` leaves the second row out. It stands here for a day when Codex marks such a question.
+- **For a newer model, the start of the next turn MUST NOT end a question,** since a message can come inside a turn that runs. The call's output MUST NOT end it either: it is there at once, says `accepted`, and is no answer.
+- **OpsFloor does not claim that a question was answered.** Codex does not say whether it was answered or dropped, so all that is known is that it is over.
+- **No line marks a question whose chat was closed.** The chat leaves the list, and its question with it. When the chat is opened again, the question counts again.
+- **An older model's wait ends with its turn by our reasoning, and that is not tried.** A chat that is killed while it waits never writes the output, and would call Terry for good. When it is
+  opened again, the question counts until the next message, as any other one does.
+
+### Prompts that nobody would see
+
+A source sets `prompts_unseen` on an agent when it knows that a prompt of it would not be noticed. For Codex:
+
+- **A chat is judged by the last turn that a person's message started** (`Thread::last_turn_of_a_person`): when the hook has noted no turn of that chat at or after the beginning of that one, it is not set up, not trusted or off. `Thread::misses_prompts` holds the rule. The hook does not run at the start of a turn that a subagent's answer began (tried by `#0084`).
+- **Any note of a turn of that chat since then will do, and not only that turn's own.** A person who writes into a turn that a subagent's answer began makes a new note, and the hook then deletes
+  the older one.
+- **It is `true` while the chat is in a turn,** of a person or not. An idle one cannot ask.
+- **A subagent is judged by its chat,** and it is `true` while the subagent itself is in a turn.
+- **It is `false` for a thread that answers its prompts by itself.**
+- **The note comes after the turn's first line in the file.** In a chat of five turns it came 2.36 seconds after it for the first turn and 0.01 to 0.16 seconds for the others, and never before it
+  (tried on 2026-12-30 with 0.180.0 on Linux). So the source SHOULD wait 5 seconds after a turn's beginning (`HOOK_SPEAKS_WITHIN`) before it says `true`, or the light flickers.
 
 ## Cards, calls and the light
 
@@ -133,13 +271,20 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
 - **`gaps`: a source is silent.** Each gap says whether the agents or the cards are missing, on which machine or in which service, and when it last reported.
 - **`unclear`: an agent is `unknown` although its source reports,** such as a session whose file cannot be read. It may wait, and nobody would know. The agents of a silent source are not in here,
   since the gap stands for them.
+
+**`prompts_unseen` changes none of this.** It names each agent that OpsFloor sees and whose prompts it would not notice, by what a source says of it.
+- **The state stays as it is,** `calm` too, by Terry's decision of 2026-12-30 ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). So the page MUST say in words which agents these are, where nobody has to click or point to read it.
+- **An agent is in one of the lists at most.** One that is `unknown` is in `unclear`, one of a silent source is in neither, and one that has ended is in none.
+
+More on the table:
+
 - **Terry decided the second row** on 2026-12-30: a known call wins over a silent source.
 - **What a silent source said is not known anymore.** So its own calls are over with it, and come back with their old `began_at` once it speaks again. A card's call keeps its agent while the
   agents are silent.
 - **A source that has never reported is silent,** and so is one that is not there at all. Its gap then has no `seen_at`. It has no `name` only when
   OpsFloor has no source at all for what is missing.
 - **The program has all three sources since `#0061`:** the two of Claude Code and `opsfloor-localswim`. Without a localswim, that one is silent from the start, and the light cannot tell.
-- **The light comes whole:** `state`, `calls`, `gaps` and `unclear` are one value, in the `snapshot`, in a `light` event at each change, and at `GET /api/v1/light`. So a page never has a call without its state.
+- **The light comes whole:** `state`, `calls`, `gaps`, `unclear` and `prompts_unseen` are one value, in the `snapshot`, in a `light` event at each change, and at `GET /api/v1/light`. So a page never has a call without its state.
 - **An agent needs Terry when a call names it,** also when it is idle. The tree MUST go by the calls, and not by the status `waiting` alone.
 - **A page that has lost OpsFloor shows the light as not known,** whatever it said last.
 
@@ -231,7 +376,8 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
 
 - **`FakeSource::scripted`** does a list of steps, and **`FakeSource::directed`** does what a test tells it: report, wait, go silent.
 - **`story()`** is the demo of sprint 02, told by three sources in 115 seconds, always the same. It has two labs, a tree of four levels, both kinds of call and one that is both, a card that nobody
-  signed, one signed by a stranger, HTML in two titles, a silent source of agents, then a silent source of cards, and an agent that nobody can tell about. Its table of moments, with the light at each, is
+  signed, one signed by a stranger, HTML in two titles, a silent source of agents, then a silent source of cards, and an agent that nobody can tell about. It has
+  an agent at each speed and one with none, and a subagent whose prompts nobody would see, in each state of the light with it and without it. Its table of moments, with the light at each, is
   [in the code](../crates/opsfloor-core/src/fake.rs), and a test holds it.
 - **`record()`** runs any sources with a clock that takes no time, and gives every event that a page would have got. A test of a real source MAY
   use it for what the source finds at its start. A test of a change that the system reports, such as a file that is written, MUST use the real
