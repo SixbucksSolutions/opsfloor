@@ -713,11 +713,14 @@ mod the_cards {
                 |agents| matches!(agents, [one] if one["status"] == "working"),
             )
             .await;
-        assert!(program.reports(&cookie).await);
-        let light = program.light(&cookie).await;
+        // The other source of this computer may take longer than the one that found the agent.
+        let light = program
+            .light_until(&cookie, |light| {
+                matches!(light["gaps"].as_array().unwrap().as_slice(), [gap] if gap["watched"] == "cards")
+            })
+            .await;
         assert_eq!(light["state"], "unknown");
-        assert_eq!(light["gaps"].as_array().unwrap().len(), 1, "{light}");
-        assert_eq!(light["gaps"][0]["watched"], "cards");
+        assert!(program.reports(&cookie).await);
     }
 
     /// A test runs once more, on a computer that has a localswim of its own, as an agent's host and the person's laptop do.
