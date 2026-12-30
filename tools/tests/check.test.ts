@@ -4,13 +4,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { describe, it } from "node:test";
 import { isCi, selected } from "../check.ts";
 import { uncheckedLanguages } from "../checks.ts";
 import { isRecording, languageOf } from "../files.ts";
 import { formatText } from "../format.ts";
 import { generated, outdated } from "../generate.ts";
-import { parts } from "../run.ts";
+import { parts, run } from "../run.ts";
 
 const nothing = (): Uint8Array => new Uint8Array();
 const text = (words: string) => (): Uint8Array => Buffer.from(words);
@@ -118,13 +119,16 @@ const flat = (files: ReadonlyMap<string, Buffer>): Map<string, Buffer> =>
 
 describe("A format", () => {
   it("Has line feeds alone, also from a program that writes the line ends of Windows", async () => {
+    const given: string[] = [];
     const windows = {
       check: "test",
       tools: "node",
       languages: [],
-      format: async (_name: string, text: Buffer): Promise<Buffer> => {
-        assert.equal(text.toString(), "a\nb\n");
-        return Promise.resolve(Buffer.from("a\r\nb\r\n"));
+      format: async (_name: string, input: Buffer): Promise<Buffer> => {
+        given.push(input.toString());
+        const program = String.raw`process.stdout.write('a\r\nb\r\n')`;
+        const { stdout } = await run(process.execPath, ["-e", program]);
+        return stdout;
       },
     } as const;
     const formatted = await formatText(
@@ -132,6 +136,7 @@ describe("A format", () => {
       "test.sql",
       Buffer.from("a\r\nb\r\n"),
     );
+    assert.deepEqual(given, ["a\nb\n"]);
     assert.equal(formatted.toString(), "a\nb\n");
   });
 });
