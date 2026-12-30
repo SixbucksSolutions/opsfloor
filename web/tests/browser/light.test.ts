@@ -540,9 +540,12 @@ describe("The light in a browser", () => {
       await shows(page, news.state).waitFor();
       shown.push(await tabOf(page));
       const icon = page.locator('link[rel="icon"]');
-      const url = await icon.evaluate((one: HTMLLinkElement) => one.href);
-      const answer = await fetch(url);
-      kinds.add(answer.headers.get("content-type"));
+      // The page asks for it, since Node on Windows does not know the page's address.
+      const kind = await icon.evaluate(async (one: HTMLLinkElement) => {
+        const answer = await fetch(one.href);
+        return answer.ok ? answer.headers.get("content-type") : null;
+      });
+      kinds.add(kind);
     }
     expect(shown).toStrictEqual([
       notKnown,
