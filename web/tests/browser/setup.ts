@@ -243,8 +243,14 @@ export const lookOf = async (within: Locator): Promise<Look> =>
 export const stands = (fill: string | undefined, ground: string): boolean =>
   fill !== undefined && !fill.endsWith(", 0)") && fill !== ground;
 
-/** Every text in this part of the page with less than this contrast. It runs in the page. */
-export function faintTexts({ within = "body", limit = 4.5 } = {}): string[] {
+/** Every text in these parts of the page with less than this contrast. It runs in the page. */
+export function faintTexts({
+  within = "body",
+  limit = 4.5,
+}: {
+  within?: string;
+  limit?: number;
+}): string[] {
   // oxlint-disable-next-line unicorn/consistent-function-scoping -- The page gets this one function, and nothing around it.
   const numbers = (color: string): number[] =>
     (color.match(/[\d.]+/gu) ?? []).map(Number);
@@ -294,7 +300,7 @@ export function faintTexts({ within = "body", limit = 4.5 } = {}): string[] {
     Math.min(
       ...chain(element).map((one) => Number(getComputedStyle(one).opacity)),
     );
-  return [...document.querySelectorAll(`${within} *`)]
+  return [...document.querySelectorAll(`:is(${within}), :is(${within}) *`)]
     .filter((element) => hasText(element))
     .map((element) => {
       const { color } = getComputedStyle(element);

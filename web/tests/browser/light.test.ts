@@ -336,15 +336,39 @@ describe("The light in a browser", () => {
     async (colorScheme) => {
       const { page } = await open({ colorScheme, floor: [lit()] });
       await shows(page, "calm").waitFor();
-      const { fill, ink } = await lookOf(sign(page));
-      expect(ink).toBe("rgb(255, 255, 255)");
-      const [red = 0, green = 0, blue = 0] = (fill.match(/\d+/gu) ?? []).map(
-        Number,
-      );
-      expect(green).toBeGreaterThan(2 * Math.max(red, blue));
+      await expect(lookOf(sign(page))).resolves.toMatchObject({
+        fill: "rgb(0, 101, 46)",
+        ink: "rgb(255, 255, 255)",
+      });
       await expect(
         page.evaluate(faintTexts, { within: "[data-light] .sign", limit: 7 }),
       ).resolves.toStrictEqual([]);
+    },
+  );
+
+  it.for(["light", "dark"] as const)(
+    "WCAG calls every text on yellow AAA, in %s",
+    async (colorScheme) => {
+      const { page } = await open({
+        colorScheme,
+        floor: [
+          at(laptop()),
+          ...all(busyFloor),
+          lit({ ...busyLight, gaps: [silentLaptop] }),
+        ],
+      });
+      await shows(page, "on").waitFor();
+      for (const within of [
+        "[data-light] .sign",
+        "[data-call] a",
+        ".row.waiting",
+        ".counts > .waiting",
+      ]) {
+        await expect(page.locator(within).count()).resolves.toBeGreaterThan(0);
+        await expect(
+          page.evaluate(faintTexts, { within, limit: 7 }),
+        ).resolves.toStrictEqual([]);
+      }
     },
   );
 

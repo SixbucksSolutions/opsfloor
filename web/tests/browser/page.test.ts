@@ -414,10 +414,10 @@ describe("The page in a browser", () => {
         ],
       });
       await row(page, "silent").waitFor();
-      await expect(page.evaluate(faintTexts)).resolves.toStrictEqual([]);
+      await expect(page.evaluate(faintTexts, {})).resolves.toStrictEqual([]);
       await stop();
       await noAnswer(page).waitFor();
-      await expect(page.evaluate(faintTexts)).resolves.toStrictEqual([]);
+      await expect(page.evaluate(faintTexts, {})).resolves.toStrictEqual([]);
     },
   );
 
