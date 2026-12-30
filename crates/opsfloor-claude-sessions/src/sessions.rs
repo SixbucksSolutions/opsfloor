@@ -252,7 +252,10 @@ impl Sessions {
         };
         match waited {
             Waited::Ended => self.forget(pid),
-            Waited::Failed => program.is_waited_for = false,
+            Waited::Failed => {
+                program.is_waited_for = false;
+                warn_of_unwaited(pid);
+            }
         }
     }
 
@@ -360,7 +363,11 @@ impl Sessions {
                 Found::Runs(handle) => {
                     let token = self.next_token;
                     self.next_token += 1;
-                    (token, is_vouched_for, self.wait_for(pid, token, handle))
+                    let is_waited_for = self.wait_for(pid, token, handle);
+                    if !is_waited_for {
+                        warn_of_unwaited(pid);
+                    }
+                    (token, is_vouched_for, is_waited_for)
                 }
             }
         };
@@ -394,6 +401,13 @@ impl Sessions {
         self.unsure.remove(&pid);
         self.asked.remove(&pid);
     }
+}
+
+fn warn_of_unwaited(pid: u32) {
+    warn!(
+        pid,
+        "The system does not tell when this session's process ends, so each heartbeat looks for it"
+    );
 }
 
 /// A record made of an entry of the list, and of what was known about the process before.

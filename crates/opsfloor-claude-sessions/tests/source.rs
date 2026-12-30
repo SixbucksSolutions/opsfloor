@@ -423,6 +423,18 @@ async fn a_killed_session_leaves_though_its_file_stays() {
 }
 
 #[tokio::test]
+async fn a_file_that_a_killed_session_left_is_no_session() {
+    let claude = Claude::new();
+    let mut program = Program::start();
+    claude.write(&program, &program.status("killed", "busy").to_string());
+    program.kill();
+    let mut watching = Watching::start(claude.source()).await;
+    assert_eq!(watching.all(), BTreeMap::new());
+    claude.write(&program, &program.status("killed", "idle").to_string());
+    watching.hears_nothing_for(SETTLES_WITHIN * 3).await;
+}
+
+#[tokio::test]
 async fn a_process_that_got_the_number_of_a_killed_one_is_no_session() {
     let claude = Claude::new();
     let mut program = Program::start();
