@@ -1,6 +1,6 @@
 //! The whole program, started as a person starts it: with the page, the guard, the API and every source.
 //!
-//! It gets folders of its own, so it sees no chat of this computer and touches no file of the person's `OpsFloor`.
+//! It gets folders of its own, so it sees no chat of this computer, of either lab, and touches no file of the person's `OpsFloor`.
 //!
 //! **No test here may reach the person's localswim,** whose cards are real. So the program gets an environment that is empty but for what
 //! [`Place::other_window`] names. Neither the address nor the token is in it, and the program has no other way to either. Every test MUST start the
@@ -12,6 +12,17 @@
     reason = "A test stops at a surprise. Clippy knows that of the tests, and not of what they share"
 )]
 
+#[path = "program/both_labs.rs"]
+mod both_labs;
+#[expect(
+    dead_code,
+    clippy::panic,
+    clippy::panic_in_result_fn,
+    clippy::unwrap_in_result,
+    reason = "The tests of the source need more of it, and it stops at a surprise as they do"
+)]
+#[path = "../../opsfloor-codex-threads/tests/made_up/codex.rs"]
+mod codex;
 #[expect(dead_code, reason = "The tests of the source need more of it")]
 #[path = "../../opsfloor-localswim/src/tests/made_up.rs"]
 mod made_up;
@@ -35,13 +46,16 @@ use reqwest::{Client, Method, RequestBuilder, Response, StatusCode, redirect::Po
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+/// How long a test waits for what has to come. GitHub's Windows is slow, and it comes much sooner.
+const COMES_WITHIN: Duration = Duration::from_secs(30);
+
 /// Folders for a program that has nothing to do with this computer's own.
 struct Place {
     folder: TempDir,
     /// It can change at a start: see [`Self::start_with`].
     port: Cell<u16>,
-    /// What leads the program to a made-up localswim. Nothing does, unless a test says so.
-    localswim: Vec<(&'static str, OsString)>,
+    /// What else its environment has. Without it, nothing leads to a localswim, and there is no Codex.
+    more: Vec<(&'static str, OsString)>,
 }
 
 /// A port that nobody has right now. It is free again right after this, so another program can take it before ours does.
@@ -58,7 +72,7 @@ impl Place {
         Self {
             folder,
             port,
-            localswim: Vec::new(),
+            more: Vec::new(),
         }
     }
 
@@ -80,11 +94,14 @@ impl Place {
             .env("LOCALAPPDATA", self.folder.path())
             .env("XDG_STATE_HOME", self.folder.path())
             .env("CLAUDE_CONFIG_DIR", self.folder.path().join("claude"))
+            // Codex and the notes of its hook, on Linux and on Windows. Without a name, the system would say where the real home is.
+            .env("HOME", self.folder.path())
+            .env("USERPROFILE", self.folder.path())
             // So that it does not find the command `claude`, which knows the real chats.
             .env("PATH", "")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .envs(self.localswim.iter().cloned());
+            .envs(self.more.iter().cloned());
         // Without it, Windows gives a program no network.
         #[cfg(windows)]
         command.env("SystemRoot", std::env::var_os("SystemRoot").unwrap());
@@ -277,7 +294,7 @@ impl Program {
             if is_right(&agents) {
                 return;
             }
-            assert!(began.elapsed() < Duration::from_secs(10), "{agents:?}");
+            assert!(began.elapsed() < COMES_WITHIN, "{agents:?}");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }
@@ -625,7 +642,7 @@ mod the_cards {
     use std::{env, sync::Arc};
 
     use super::{
-        Command, Duration, Instant, Place, Program, TempDir, Value, json,
+        COMES_WITHIN, Command, Duration, Instant, Place, Program, TempDir, Value, json,
         made_up::{AGENT, MadeUp, World},
         named,
     };
@@ -633,27 +650,31 @@ mod the_cards {
     const LINK: &str = "claude://claude.ai/epitaxy/local_a-1";
 
     impl Program {
-        async fn light(&self, cookie: &str) -> Value {
+        pub(super) async fn light(&self, cookie: &str) -> Value {
             let answer = self.get("/api/v1/light").header("cookie", cookie);
             answer.send().await.unwrap().json().await.unwrap()
         }
 
         /// Gives the first light that is right.
-        async fn light_until(&self, cookie: &str, is_right: impl Fn(&Value) -> bool) -> Value {
+        pub(super) async fn light_until(
+            &self,
+            cookie: &str,
+            is_right: impl Fn(&Value) -> bool,
+        ) -> Value {
             let began = Instant::now();
             loop {
                 let light = self.light(cookie).await;
                 if is_right(&light) {
                     return light;
                 }
-                assert!(began.elapsed() < Duration::from_secs(10), "{light}");
+                assert!(began.elapsed() < COMES_WITHIN, "{light}");
                 tokio::time::sleep(Duration::from_millis(20)).await;
             }
         }
     }
 
     /// A localswim with a token that Windows takes too.
-    async fn made_up(world: World) -> Arc<MadeUp> {
+    pub(super) async fn made_up(world: World) -> Arc<MadeUp> {
         let localswim = MadeUp::start(world).await;
         localswim.start_again(named::TOKEN).await;
         localswim
@@ -667,7 +688,7 @@ mod the_cards {
         world.comment("One", 1, AGENT, &format!("Signed: {LINK}"));
         let localswim = made_up(world).await;
         let mut place = Place::new();
-        place.localswim = named::name(place.folder.path(), &localswim.credential());
+        place.more = named::name(place.folder.path(), &localswim.credential());
         let program = place.start();
         let cookie = program.open(&place.secret()).await;
         place.chat(&json!({ "status": "busy", "hostSessionId": "local_a-1" }));
@@ -741,14 +762,11 @@ mod the_cards {
 
         // A program that is told of it does ask, so the silence above says something.
         let mut place = Place::new();
-        place.localswim = named::name(place.folder.path(), &own.credential());
+        place.more = named::name(place.folder.path(), &own.credential());
         let _program = place.start();
         let began = Instant::now();
         while own.asked().is_empty() {
-            assert!(
-                began.elapsed() < Duration::from_secs(10),
-                "It is never asked"
-            );
+            assert!(began.elapsed() < COMES_WITHIN, "It is never asked");
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
     }

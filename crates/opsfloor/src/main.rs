@@ -27,6 +27,9 @@ use axum::{Router, extract::connect_info::IntoMakeServiceWithConnectInfo};
 use opsfloor_api::Ending;
 use opsfloor_claude_details::ClaudeDetails;
 use opsfloor_claude_sessions::ClaudeSessions;
+use opsfloor_codex::read;
+use opsfloor_codex_hook::Notes;
+use opsfloor_codex_threads::CodexThreads;
 use opsfloor_core::{
     place::{SiteId, SiteKind},
     source::{Source, SourceSite},
@@ -43,7 +46,12 @@ use crate::{
     say::{Clock, say, say_wrong},
 };
 
-/// How many threads serve the pages. It is one person's page, and each thread costs memory.
+/// How many threads serve the pages. Without a number, Tokio starts one for each core, and each takes 2 MB before it has done anything.
+///
+/// One would do: with three open pages, 500 answers took as long with one as with two, four or 32 (0.06 ms the middle one, 0.12 ms the longest, on
+/// 2026-12-30). The second is for the day when something holds the first one, such as a window that takes no more output.
+///
+/// No source runs here. Each has a thread of its own, and reads files on further ones that come and go (`opsfloor-api`).
 const THREADS: usize = 2;
 
 /// How long an answer that is on its way has at the end. An open page never ends by itself, so with one it always takes this long.
@@ -127,14 +135,15 @@ async fn serve(options: &Options) -> Result<Ending, Box<dyn Error>> {
     let address = guard.address();
 
     let claude = folders::of_claude()?;
+    let codex = folders::of_codex()?;
     let (pages, paths) = page::router(page);
     let (api, ending, sources) = if options.is_drill {
-        let drill = drill::of(sources(&claude));
+        let drill = drill::of(sources(&claude, &codex));
         let (api, ending) = opsfloor_api::start_drill(drill.sources);
         (api.merge(drill.orders), ending, drill.names)
     } else {
         // Nothing stands between the sources and the API, so nothing can silence one.
-        let (api, ending) = opsfloor_api::start(sources(&claude));
+        let (api, ending) = opsfloor_api::start(sources(&claude, &codex));
         (api, ending, Vec::new())
     };
     let service = guard.around(api.merge(pages), paths)?;
@@ -165,6 +174,13 @@ async fn serve(options: &Options) -> Result<Ending, Box<dyn Error>> {
             "Claude Code has no folder at {}. So OpsFloor sees none of its agents until there is one. If yours is elsewhere, name it in \
              CLAUDE_CONFIG_DIR and start OpsFloor again.",
             claude.display()
+        ));
+    }
+    if !codex.is_dir() {
+        // Many a computer has no Codex, and the page is right to be calm then. But a wrong name would look the same.
+        lines.push(format!(
+            "Codex has no folder at {}. If you use Codex, name its folder in CODEX_HOME and start OpsFloor again.",
+            codex.display()
         ));
     }
     if options.is_drill {
@@ -210,9 +226,9 @@ async fn serve_one(
         .await
 }
 
-/// Both readers of what Claude Code writes on this computer, and the one of the cards. That one needs no localswim to be there: until it is, the
-/// light says that it cannot tell.
-fn sources(claude: &Path) -> Vec<Box<dyn Source>> {
+/// Both readers of what Claude Code writes on this computer, the one of what Codex writes, and the one of the cards. A computer without Codex has no
+/// agents of it, and that is no silence. The last one needs no localswim to be there: until it is, the light says that it cannot tell.
+fn sources(claude: &Path, codex: &Path) -> Vec<Box<dyn Source>> {
     let site = SourceSite {
         id: SiteId::new("laptop"),
         kind: SiteKind::Laptop,
@@ -220,7 +236,13 @@ fn sources(claude: &Path) -> Vec<Box<dyn Source>> {
     };
     vec![
         Box::new(ClaudeSessions::new(site.clone(), claude)),
-        Box::new(ClaudeDetails::new(claude.to_owned(), site)),
+        Box::new(ClaudeDetails::new(claude.to_owned(), site.clone())),
+        Box::new(CodexThreads::new(
+            site,
+            codex,
+            Notes::of_this_user(),
+            Box::new(read::open),
+        )),
         Box::new(Localswim::new()),
     ]
 }

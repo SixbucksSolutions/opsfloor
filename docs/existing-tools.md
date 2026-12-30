@@ -188,6 +188,8 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 
 **More of what was tried on 2026-12-30, on Linux:**
 
+- **Codex's terminal program writes `~/.codex/config.toml` by itself,** if there is none: it noted there that it had looked for a screen reader. `codex exec` did not.
+- **A chat in the terminal leaves OpsFloor's page as its program ends,** within 0.03 seconds, by Ctrl+C, a kill or the closed terminal.
 - **A question to Terry can outlive its turn.** The GPT-6 models ask with `request_user_input_async`. Its output is there at once, the turn ends and the chat is idle, with the question still open. An older model waits inside the turn.
 - **A connected tool that asks a person something runs no hook,** and the file has only an open tool call.
 - **A subagent's file can begin with a copy of its parent's history,** with a second `session_meta`. The first one is its own.
@@ -212,7 +214,13 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **`PermissionRequest` ran for both prompts,** while the app showed "Needs approval". As a PowerShell script it came about 2 seconds after the command was on file.
 - **After "Deny"** the command's end was on file and no `PostToolUse` came. **After "Allow once"** the end came with that of the command.
 - **"Approve for me" is the automatic reviewer,** and says "Only ask for actions detected as potentially unsafe". So it can still ask Terry. What the app does then is not tried.
-- **The link `codex://threads/` and the thread's ID works.** Pasted into Chrome's address bar, it asked "Open ChatGPT?" and then went from another chat to that one. A click on a page is not tried.
+- **The link `codex://threads/` and the thread's ID works.** Pasted into Chrome's address bar, it asked "Open ChatGPT?" and then went from another chat to that one. A click on "Open" on OpsFloor's page did the same,
+  tried by Terry that day. Chrome asks each time, unless its box "Always allow" is ticked, which counts for that one address.
+- **Its list of chats shows no dot for a chat that has an open question.** Terry, 2026-12-30: "I am in chatgpt app and they don't give dots in chatgpt or codex mode". That chat's question had outlived its turn by almost a day.
+- **A chat that began in Codex's terminal program is in the app's list like any other,** seen in Terry's picture on 2026-12-30, with one chat. Nothing in the list set it apart, though its question was still open.
+  `codex://threads/` and its ID, pasted into Chrome, opened it.
+- **Who wrote to a chat is not on file, as far as we know.** The app had chats open whose `originator` is `codex-tui` and not `Codex Desktop`, read on Terry's laptop on 2026-12-30. So they began in Codex's terminal program, which a person or another agent can use.
+  Both kinds had `vscode` as `source` and `user` as `thread_source`. So OpsFloor calls Terry for a question in each of them, also when it was meant for an agent that drives the chat.
 
 **Claude Code's speed** is `message.usage.speed` with each answer in the chat's file. All 10,100 answers that we saw said `standard`, tried on 2026-12-30. What fast mode writes is not tried. The rest is read in
 the documentation of [Claude Code](https://code.claude.com/docs/en/fast-mode) and of [the API](https://platform.claude.com/docs/en/build-with-claude/fast-mode) on 2026-12-30:

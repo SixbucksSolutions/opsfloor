@@ -14,6 +14,9 @@ jiff.workspace = true
 opsfloor-api.workspace = true
 opsfloor-claude-details.workspace = true
 opsfloor-claude-sessions.workspace = true
+opsfloor-codex.workspace = true
+opsfloor-codex-hook = { path = "../opsfloor-codex-hook" }
+opsfloor-codex-threads = { path = "../opsfloor-codex-threads" }
 opsfloor-core.workspace = true
 opsfloor-guard.workspace = true
 opsfloor-localswim.workspace = true
@@ -35,6 +38,8 @@ tempfile.workspace = true
 # Lets a test wait 45 seconds in no time.
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
+# For the made-up Codex, whose code is that of `opsfloor-codex-threads`.
+uuid.workspace = true
 
 [target."cfg(windows)".dev-dependencies]
 # Protects the made-up token as localswim does.
