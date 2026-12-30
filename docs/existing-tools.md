@@ -52,11 +52,43 @@ their messages, resumes one by ID and streams the answer.
 **`claude agents --json` says who is open and who waits, tried:**
 - It lists the open sessions on the machine with their ID, folder, name and status, and the Claude app's sessions are among them.
 - A session that was stopped at a permission prompt had the status `waiting`, for `permission prompt`. One that had asked a question waited for
-  `input needed`. Both were throwaway sessions. A prompt in the Claude app itself is not tried.
+  `input needed`. Both were throwaway sessions. Prompts in the Claude app show up in the same way: see the table below.
 - The fields and the status values are [documented](https://code.claude.com/docs/en/agent-view). Subagents are not in the list.
 
 **The same status can be pushed, tried:** Claude Code keeps a small file for each running session in `~/.claude/sessions`. A program that
 watched the folder saw the change to `waiting` 0.02 seconds after Claude asked. The files are not documented.
+
+### Can another program see that a chat in the Claude app waits for Terry?
+
+**Yes, tried on 2026-12-29 (`#0002`),** with no hook, and in less than 0.2 seconds. It was one throwaway chat in the Claude app 20.3155.2 on
+Windows, with Claude Code 2.1.358 and the permission mode Manual. Terry clicked. A program watched `~/.claude/sessions`, and asked
+`claude agents --json` at each change and 1.5 seconds after it.
+
+| What Terry did | The app said | It waits for | Seen after | Stood for | Next status | Gone after | Both sources agree |
+|---|---|---|---|---|---|---|---|
+| **Permission, allowed** ("Always allow") | Not noted | `permission prompt` | 0.13 s | 15.9 s | `busy` | 0.02 s | Yes |
+| **Permission, denied** (Deny) | "Denied" | `permission prompt` | 0.19 s | 1.8 s | `idle` | 0.03 s | Yes |
+| **Permission, Esc** | "Denied" | `permission prompt` | 0.16 s | 26.0 s | `idle` | 0.02 s | Yes |
+| **Permission, interrupted** (stop button) | "Stopped" | `permission prompt` | 0.13 s | 31.5 s | `idle` | 0.02 s | Yes |
+| **Question, answered** | Not noted | `input needed` | 0.11 s | 21.4 s | `busy` | 0.01 s | Yes |
+| **Question, interrupted** (Esc) | "Stopped" | `input needed` | 0.14 s | 32.2 s | `idle` | 0.03 s | Yes |
+| **Question, denied** | Not possible | | | | | | |
+
+- **The status was `waiting` in every case,** from the prompt to the click.
+- **A question cannot be denied in the app:** its card has no button for that. So the table has five of the six planned cases, and Esc at a
+  permission prompt as one more.
+- **What can be told apart from outside:** a permission from a question, and an answer (Claude works on) from an end without one (Claude stops).
+- **What only the screen shows:** "Denied" or "Stopped". The status, the chat's own record and the `Interrupt` hook were the same for Deny, Esc and
+  the stop button.
+- **"Seen after"** counts from the moment that Claude's request was written into the chat, and **"gone after"** from the moment that Claude Code
+  set the new status. The program saw each new status 0.01 to 0.03 seconds after it was set. No change was missed.
+- **Both sources agreed in every case.** The command took 0.2 to 0.5 seconds to answer, so its answer can be that much out of date.
+- **Before `idle` the status was `busy` for 0.01 to 0.02 seconds,** so a program sees two changes. The status does not say what the answer was.
+- **A tool that needs no permission never shows `waiting`.** One file was written before the chat was in Manual, with no prompt.
+- **It is the same outside the app, tried the same day:** in a terminal (a question and a permission prompt), and in sessions that a program drives
+  through `claude -p` (a question answered, denied and interrupted, a permission denied and interrupted).
+- **Each case was seen once.** The numbers show the size of the delay, and are no average.
+- **Not tried:** a prompt of a subagent, the approval of a plan, a chat that runs on another machine, macOS, and the app right after an update.
 
 **A prompt and a question can be answered from outside, tried:** the program that started the session got both, and its answers were used.
 
@@ -83,8 +115,9 @@ on the SDK to use API keys. They do not say whether a page that one person build
 
 ## Hooks: how an app can say that it waits
 
-Read, and none tried. `#0002` looks at prompts in the Claude app, and tries its hook only if they cannot be seen without one. Both labs also report a waiting agent with no hook: see `claude agents --json` and
-`waitingOnApproval` above.
+Codex's are read, and Claude Code's were tried on 2026-12-29 where the list below says so. No hook is needed to see a prompt in the Claude app
+([the table](#can-another-program-see-that-a-chat-in-the-claude-app-waits-for-terry)). Both labs report a waiting agent with no hook: see
+`claude agents --json` and `waitingOnApproval` above.
 
 | | Claude Code | Codex |
 |---|---|---|
@@ -92,6 +125,9 @@ Read, and none tried. `#0002` looks at prompts in the Claude app, and tries its 
 | **Asks a question** | `PreToolUse` on `AskUserQuestion` | No documented event |
 | **Is interrupted** | `Interrupt`, from Claude Code 2.1.335 | `Interrupt` |
 
+- **Claude Code's hooks in the Claude app, tried** in the settings of the throwaway folder: `PermissionRequest` ran for a permission and for a
+  question, 0.05 to 0.11 seconds after the status file had changed. `Notification` came 6 seconds later, and not at all for a prompt that was
+  gone by then. `Interrupt` ran after a denial too. So the status files are faster, and need no settings.
 - **Codex runs a hook only after somebody has trusted it.**
 - **`UserPromptSubmit` in Claude Code is no proof that Terry wrote.** It also fires for turns that Claude starts itself.
 - **Codex's `notify` setting on the laptop is taken** by Codex's own computer-use program.
