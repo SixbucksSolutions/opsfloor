@@ -8,14 +8,20 @@ text in session".
 - No program MAY raise or clear it by having a model read a chat.
 - A card in the Needs Terry lane of any localswim board lights it. Terry on swimcoach: "Red is "a card in needs terry"".
 - OpsFloor reads that lane from localswim itself.
-- When OpsFloor cannot tell, the light is gray, and MUST NOT look calm.
+- When OpsFloor cannot tell, the light MUST NOT look calm. It was gray at first, and is caution tape now (see below).
 
 **Added on 2026-12-30.** Terry, on four suggestions of the architect for sprint 02 (`#0030`): "Take all four".
 - **An agent signs its card** with the link to its own chat, when it starts on the card and when it moves it to Needs Terry. OpsFloor finds the agent of a card by that
   signature alone, and MUST NOT guess it. The exact form is the work of `#0058`.
 - **"Needs Terry" is yellow** on the whole page. Terry's "Red" above was about swimcoach.
 - **All open boards count,** and not only the pinned ones.
-- **A known call wins over a silent source.** The light then stays yellow and MUST say that there may be more. It is gray when no call is known and a source is silent.
+- **A known call wins over a silent source.** The light then stays yellow and MUST say that there may be more. When no call is known and a source is silent, OpsFloor cannot tell.
+
+**Changed on 2026-12-30, in the demo of sprint 02 (`#0031`).** Terry saw the gray light and chose another one:
+- **A light that cannot tell is caution tape:** diagonal stripes in yellow and black, and the word "STALE". Terry: "high viz yellow/black of universal CAUTION".
+- **It means that things are not normal, and not that something is broken.** Terry: "It's not red of BROKEN but it is "hey be aware things aren't normal/happy"". So it MUST NOT be red.
+- **It MUST NOT look like a call.** A call is full yellow with a number, and the tape is always striped and has none. Terry: "going diagonal plus black&yellow ensures it'll never look like N3T". N3T is "needs Terry".
+- **A light that nobody needs is white on a full green,** which WCAG calls AAA, as black on the yellow is.
 
 **Why not the Claude app's own yellow dot.** On 2026-12-29 it was wrong in both directions at the same time:
 - MileageDollarTracker had a card in Needs Terry, a demo that only he can do. The Claude app showed nothing yellow for that project,

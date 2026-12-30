@@ -141,7 +141,7 @@ async function tabOf(
   };
 }
 
-const notKnown = { title: "Cannot tell | OpsFloor", icon: "unknown" };
+const notKnown = { title: "STALE | OpsFloor", icon: "unknown" };
 
 /** What the page says instead of everything else. */
 const cannotShow = (page: Page): Locator =>
@@ -211,6 +211,29 @@ function isYellow(color: string): boolean {
   const [red = 0, green = 0, blue = 0] = colorsOf(color);
   return red > 200 && green > 0.8 * red && blue < 0.4 * red;
 }
+
+/** What the sign's stripes are: whether they slant and nothing takes their color, and whether each is yellow. */
+async function tapeOf(page: Page): Promise<object> {
+  const { pattern } = await lookOf(sign(page));
+  const filters = await sign(page).evaluate((from) => {
+    const found: string[] = [];
+    for (
+      let one: Element | null = from;
+      one !== null;
+      one = one.parentElement
+    ) {
+      found.push(getComputedStyle(one).filter);
+    }
+    return [...new Set(found)];
+  });
+  const colors = new Set(pattern.match(/rgb\([^)]*\)/gu));
+  return {
+    slants: pattern.startsWith("repeating-linear-gradient(-45deg"),
+    filters,
+    yellow: [...colors].map((color) => isYellow(color)),
+  };
+}
+const caution = { slants: true, filters: ["none"], yellow: [false, true] };
 
 /** What moves on a light that is on. */
 const moving = async (
@@ -395,6 +418,30 @@ describe("The light in a browser", () => {
     },
   );
 
+  it.for(["light", "dark"] as const)(
+    "When it cannot tell it is diagonal tape in the yellow and black of a call, in %s",
+    async (colorScheme) => {
+      const { page, standIn } = await open({
+        colorScheme,
+        floor: [lit({ gaps: [silentLaptop] })],
+      });
+      await shows(page, "unknown").waitFor();
+      await expect(sign(page).getByRole("heading").textContent()).resolves.toBe(
+        "STALE",
+      );
+      await expect(tapeOf(page)).resolves.toStrictEqual(caution);
+      await expect(
+        page.evaluate(faintTexts, { within: "[data-light] .words", limit: 7 }),
+      ).resolves.toStrictEqual([]);
+      // A call is full, and never has stripes.
+      standIn.send(lit({ calls: [call("a")], gaps: [silentLaptop] }));
+      await shows(page, "on").waitFor();
+      await expect(lookOf(sign(page))).resolves.toMatchObject({
+        pattern: "none",
+      });
+    },
+  );
+
   it("It is not known before OpsFloor has said it", async () => {
     const { page } = await open();
     await expect(see(shows(page, "unknown"))).resolves.toBe(true);
@@ -404,7 +451,7 @@ describe("The light in a browser", () => {
     ["calm", light()],
     ["on", busyLight],
   ] as const)(
-    "A lost page shows neither calm nor yellow, when it was %s",
+    "A lost page shows caution and no call, when it was %s",
     async ([state, last]) => {
       const { page, stop } = await open({
         losesConnection: true,
@@ -414,10 +461,12 @@ describe("The light in a browser", () => {
       await stop();
       await noAnswer(page).waitFor();
       await expect(see(shows(page, "unknown"))).resolves.toBe(true);
-      const gray = page.getByRole("main");
-      await expect(
-        gray.evaluate((main) => getComputedStyle(main).filter),
-      ).resolves.toBe("grayscale(1)");
+      for (const old of [".tree", "[data-light] .list"]) {
+        await expect(
+          page.locator(old).evaluate((one) => getComputedStyle(one).filter),
+        ).resolves.toBe("grayscale(1)");
+      }
+      await expect(tapeOf(page)).resolves.toStrictEqual(caution);
       const { fill } = await lookOf(row(page, "harbor"));
       expect(fill).not.toSatisfy(isYellow);
     },

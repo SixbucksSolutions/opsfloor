@@ -96,7 +96,7 @@ await page.addInitScript(() => {
   let last = "";
   const look = (): void => {
     const rows = [
-      ...document.querySelectorAll<HTMLElement>("[data-agent]"),
+      ...document.querySelectorAll<HTMLElement>("[data-agent]:not([inert])"),
     ].map((row) => {
       const depth = Number(row.getAttribute("aria-level") ?? "1") - 1;
       const commands = /\d+ commands?/u.exec(
