@@ -10,6 +10,7 @@ disable = [
     "MD040",  # A block that shows a command or an output has no language.
     "MD060",  # Lined up columns make one longer cell change every row, so two stories that touch one table collide.
     "MD063",  # Our headings are sentences.
+    "MD097",  # The head of a table MAY name a field or a file as code.
 ]
 # These are reported and not corrected. The formatter would change what a page says, and only its writer knows what was meant.
 unfixable = [

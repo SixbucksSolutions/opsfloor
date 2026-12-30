@@ -116,6 +116,10 @@ variant_size_differences = "warn"
 # What must not be passed over says so with `must_use`. The rest that it finds is `insert`, `reset` and builders.
 unused_results = "allow"
 
+# Our documentation is always built with its private items, so such a link leads somewhere.
+[workspace.lints.rustdoc]
+private_intra_doc_links = "allow"
+
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 cargo = { level = "warn", priority = -1 }
