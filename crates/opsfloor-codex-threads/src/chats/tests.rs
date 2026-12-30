@@ -1,6 +1,6 @@
 //! A made-up disk stands in for Codex's files, and each piece of news can come before or after any other.
 
-use opsfloor_codex::thread::{Question, Turn};
+use opsfloor_codex::thread::{Failure, Question, Turn};
 use uuid::Uuid;
 
 use super::*;
@@ -34,7 +34,7 @@ fn turn(began: i64, ended: Option<i64>) -> Turn {
         began_at: at(began),
         ended_at: ended.map(at),
         started_by_a_person: true,
-        failed: false,
+        failed: None,
     }
 }
 
@@ -357,7 +357,7 @@ fn a_review_that_fails_makes_it_a_call_and_an_answer_ends_that() {
         &|world| world.write(&reviewer(LEAD, vec![turn(1015, None)])),
     ];
     let failed = Turn {
-        failed: true,
+        failed: Some(Failure::ForGood),
         ..turn(1015, Some(7000))
     };
     for is_closed in [false, true] {
@@ -823,7 +823,7 @@ fn an_output_during_a_review_that_fails_hides_no_call() {
         world.until(7000);
         assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
         let failed = Turn {
-            failed: true,
+            failed: Some(Failure::ForGood),
             ..turn(1015, Some(7000))
         };
         world.write(&reviewer(LEAD, vec![failed]));
@@ -845,7 +845,7 @@ fn a_review_that_failed_and_was_answered_long_ago_makes_no_call() {
         world.outputs.insert(at(answered_at));
         world.put(&chat(vec![turn(100, None)]));
         let failed = Turn {
-            failed: true,
+            failed: Some(Failure::ForGood),
             ..turn(1015, Some(7000))
         };
         world.put(&reviewer(LEAD, vec![failed]));
@@ -868,7 +868,7 @@ fn a_prompt_is_not_decided_before_the_file_was_asked_about_the_time_after_the_re
     world.note(note(Kind::Asks, 1000));
     world.until(7000);
     let failed = Turn {
-        failed: true,
+        failed: Some(Failure::ForGood),
         ..turn(1015, Some(7000))
     };
     world.write(&reviewer(LEAD, vec![failed.clone()]));
@@ -889,5 +889,38 @@ fn a_prompt_is_not_decided_before_the_file_was_asked_about_the_time_after_the_re
         Some(WORKS),
         "It is a call only when nobody has answered"
     );
+    assert_eq!(world.does(LEAD), Some(CALLS));
+}
+
+/// Codex tries again after some errors, and each time it can be in another thread of its reviewer.
+#[test]
+fn a_review_that_is_tried_again_is_no_call_until_the_last_one_fails() {
+    const NEXT: i64 = 30;
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.open(REVIEWER, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    world.write(&reviewer(LEAD, vec![turn(1015, None)]));
+    world.note(note(Kind::Asks, 1000));
+    world.until(3000);
+    let fails = |failure, began, ended| Turn {
+        failed: Some(failure),
+        ..turn(began, Some(ended))
+    };
+    world.write(&reviewer(
+        LEAD,
+        vec![fails(Failure::TriedAgain, 1015, 3000)],
+    ));
+    world.close(REVIEWER);
+    world.until(3500);
+    let next = |turn: Turn| Thread {
+        id: id(NEXT).to_string(),
+        ..reviewer(LEAD, vec![turn])
+    };
+    world.open(NEXT, Some(7));
+    world.write(&next(turn(3300, None)));
+    world.until(6000);
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+    world.write(&next(fails(Failure::ForGood, 3300, 6000)));
     assert_eq!(world.does(LEAD), Some(CALLS));
 }

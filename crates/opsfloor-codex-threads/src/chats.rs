@@ -17,7 +17,7 @@ use opsfloor_codex::{
     agent, link,
     opening::Opening,
     read::{Prompt, Unreadable},
-    thread::{HOOK_SPEAKS_WITHIN, REVIEW_BEGINS_WITHIN, Sort, Thread},
+    thread::{HOOK_SPEAKS_WITHIN, REVIEW_BEGINS_WITHIN, Sort, Thread, asks_a_person_since},
 };
 use opsfloor_codex_hook::{Kind, Note};
 use opsfloor_codex_live::OpenThread;
@@ -65,8 +65,8 @@ pub(crate) struct Done {
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(crate) struct Asks {
     note: Note,
-    /// When the person was asked. That is after the note when Codex's reviewer had it first and failed. What the file said meanwhile is no answer:
-    /// Codex holds back what other commands say only while a person is asked.
+    /// Since when a person has to answer. That is after the note when Codex's reviewer had it first and failed. What the file said meanwhile is no
+    /// answer: Codex holds back what other commands say only while a person is asked.
     asked_at: Timestamp,
 }
 
@@ -106,7 +106,7 @@ struct Chat {
     next_try: Option<Instant>,
     /// The last turn that a person started, and when its hook has had its time.
     hook_due: Option<(String, Instant)>,
-    /// Whether each prompt is over, by the last read. One that is stays so.
+    /// Whether each prompt is over, by the last read. One that is stays so, for that moment at which a person was asked.
     judged: BTreeMap<Asks, bool>,
 }
 
@@ -612,10 +612,7 @@ impl Chats {
         let mut checked = Vec::new();
         for (id, notes) in &self.asked {
             for (note, asked) in notes {
-                if !asked.is_checked
-                    && asked.due <= now.instant
-                    && self.can_wait(id, note)
-                    && !self.is_reviewed(id, note)
+                if !asked.is_checked && asked.due <= now.instant && self.is_open(id, note).is_some()
                 {
                     check.extend(self.concerned(id).map(|(id, _)| id.clone()));
                     checked.push((id.clone(), *note));
@@ -664,78 +661,56 @@ impl Chats {
         })
     }
 
-    /// Every prompt that was noted, by the thread that asked.
+    /// Every prompt that was noted and that a person has to answer, by the thread that asked.
     fn prompts(&self) -> BTreeMap<String, Vec<Asks>> {
         self.asked
             .iter()
             .filter(|(id, _)| self.chats.contains_key(*id))
             .map(|(id, notes)| {
-                let prompts = notes.keys().map(|note| self.asks(id, note));
+                let prompts = notes.keys().filter_map(|note| self.asks(id, note));
                 (id.clone(), prompts.collect())
             })
             .collect()
     }
 
-    /// That prompt, with the moment at which the person was asked. A turn of the reviewer that answers it and failed moves that to its end.
-    fn asks(&self, id: &str, note: &Note) -> Asks {
-        let reviewers = self
-            .chats
-            .values()
-            .filter(|chat| chat.reviews() == Some(id));
-        let turns = reviewers
-            .filter_map(|chat| chat.known.as_ref())
-            .flat_map(|thread| &thread.turns);
-        let failed_at = turns
-            .filter(|turn| {
-                turn.failed && turn.began_at.duration_since(note.at) <= REVIEW_BEGINS_WITHIN
-            })
-            .filter_map(|turn| turn.ended_at)
-            .max();
-        Asks {
+    /// That prompt, when a person has to answer it. `None` when Codex's reviewer does or has. It is asked anew each time, since a review can fail later.
+    fn asks(&self, id: &str, note: &Note) -> Option<Asks> {
+        let known = self.chats.values().filter_map(|chat| chat.known.as_ref());
+        let asked_at = asks_a_person_since(id, note.at, known)?;
+        Some(Asks {
             note: *note,
-            asked_at: failed_at.map_or(note.at, |failed_at| failed_at.max(note.at)),
-        }
-    }
-
-    /// Whether this thread can still wait for that permission, by its own file.
-    fn can_wait(&self, id: &str, note: &Note) -> bool {
-        self.chats.get(id).is_some_and(|chat| {
-            chat.judged.get(&self.asks(id, note)) != Some(&true)
-                && chat
-                    .known
-                    .as_ref()
-                    .is_some_and(|thread| thread.can_wait_for(note.at))
+            asked_at,
         })
     }
 
-    /// Whether Codex's reviewer answers that prompt, or has. It is asked anew each time: a review that fails later is none.
-    fn is_reviewed(&self, id: &str, note: &Note) -> bool {
-        self.chats
-            .values()
-            .filter_map(|chat| chat.known.as_ref())
-            .any(|thread| thread.reviewed(id, note.at))
+    /// Whether the file was asked about that prompt already. `None` when nobody has to answer it, or not anymore.
+    fn is_open(&self, id: &str, note: &Note) -> Option<bool> {
+        let asks = self.asks(id, note)?;
+        let chat = self.chats.get(id)?;
+        let judged = chat.judged.get(&asks);
+        let can_wait = judged != Some(&true) && chat.known.as_ref()?.can_wait_for(asks.asked_at);
+        can_wait.then_some(judged.is_some())
     }
 
     /// Whether this thread waits for a person's permission. `None` while that is not decided yet.
     fn waits(&self, id: &str, alarm: &mut Alarm) -> Option<bool> {
         let mut is_open = false;
         for (note, asked) in self.asked.get(id).into_iter().flatten() {
-            if !self.can_wait(id, note) || self.is_reviewed(id, note) {
+            let Some(is_judged) = self.is_open(id, note) else {
                 continue;
-            }
+            };
             if !alarm.is_past(asked.due) {
                 is_open = true;
                 continue;
             }
-            let chat = self.chats.get(id);
-            let is_judged = chat.is_some_and(|chat| chat.judged.contains_key(&self.asks(id, note)));
             let is_sure = asked.is_checked
                 && is_judged
                 && self
                     .concerned(id)
                     .all(|(_, chat)| chat.is_seen_since(asked.due));
             // After a review that failed, the prompt's own second is long over. So the time counts for the read that is still to come.
-            let behind = chat.filter(|_| !is_judged).and_then(Chat::behind_since);
+            let chat = self.chats.get(id).filter(|_| !is_judged);
+            let behind = chat.and_then(Chat::behind_since);
             let given_up = behind.map_or(asked.due, |since| since.max(asked.due)) + CONFIRMS_WITHIN;
             if is_sure || alarm.is_past(given_up) {
                 return Some(true);
