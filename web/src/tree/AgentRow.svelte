@@ -12,6 +12,7 @@
     Status,
   } from "../api/types.ts";
   import AgentCells from "./AgentCells.svelte";
+  import type { Newest } from "./models.ts";
   import type { Row } from "./tree.ts";
   import Unshown from "./Unshown.svelte";
   import { type Shares, unroll } from "./unroll.ts";
@@ -24,6 +25,8 @@
     /** Every agent that needs a person, as `callersOf` gives them. */
     readonly callers: ReadonlyMap<AgentId, readonly Call[]>;
     readonly sites: ReadonlyMap<SiteId, Site>;
+    /** The newest version of each model that the page knows of. */
+    readonly newestModels: Newest;
     /** Whether the page has lost its connection, so that all of this may have changed. */
     readonly isOld: boolean;
     /** The day that it is now. */
@@ -42,6 +45,7 @@
     agents,
     callers,
     sites,
+    newestModels,
     isOld,
     today,
     isFirstStop,
@@ -148,7 +152,17 @@
 >
   <!-- eslint-enable svelte/no-inline-styles -->
   <svelte:boundary onerror={note}>
-    <AgentCells {row} {agent} {calls} {sites} {isOld} {today} {fold} {folded} />
+    <AgentCells
+      {row}
+      {agent}
+      {calls}
+      {sites}
+      {newestModels}
+      {isOld}
+      {today}
+      {fold}
+      {folded}
+    />
     <!-- eslint-disable-next-line @typescript-eslint/no-unused-vars -- Svelte gives the mistake first. It is in the console, and may hold a text of a chat. -->
     {#snippet failed(_mistake, onagain)}
       <Unshown
@@ -320,7 +334,7 @@
   */
   @container (width >= 68rem) {
     .row {
-      grid-template-columns: auto 17.5rem minmax(0, 1fr) 9rem 2.75rem;
+      grid-template-columns: auto 17.5rem minmax(0, 1fr) 13rem 2.75rem;
     }
   }
 

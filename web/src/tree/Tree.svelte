@@ -8,6 +8,7 @@
   import type { PartProps } from "../live.svelte.ts";
   import AgentRow from "./AgentRow.svelte";
   import { Folds } from "./folds.svelte.ts";
+  import { listedNewest, newestWith } from "./models.ts";
   import { Stillness } from "./stillness.svelte.ts";
   import {
     type Branch,
@@ -30,6 +31,13 @@
   $effect(() => folds.follow());
   $effect(() => {
     folds.saw(agents.keys());
+  });
+
+  let seenModels = listedNewest;
+  /** What the page knows of the newest models, from every agent that it has seen since it was opened. */
+  const newestModels = $derived.by(() => {
+    seenModels = newestWith(seenModels, agents.values());
+    return seenModels;
   });
 
   /** What stands where. */
@@ -290,6 +298,7 @@
           {agents}
           {callers}
           sites={floor.sites}
+          {newestModels}
           {isOld}
           {today}
           isFirstStop={row.branch.agent.id === firstStop}
