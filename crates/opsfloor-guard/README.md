@@ -61,8 +61,9 @@ computer with nothing set up, as tried on 2026-12-29.
 - **In the last two cases the secret stays good until its file is deleted.** That is the price of keeping it. To close this, the page would have to send
   a second secret that no other port gets, from its `localStorage`. An `EventSource` cannot send one.
 - **A page at another port of our name can lock a browser out.** It sets a cookie of the same name for every path, and that one takes the place of ours.
-  The page then says that the browser was not let in yet. Terry opens `open.html` again, or starts OpsFloor again, and the page works. Nothing is
-  given away by it.
+  The page then says that the browser was not let in yet. Terry opens `open.html` again, or starts OpsFloor again, and the page works.
+  The program at that port has probably got the secret too, since the same request carried it there. So if Terry does not know that program, he
+  deletes `secret` in OpsFloor's folder and starts OpsFloor again, which makes a new one. Tried in Chromium 161 and Firefox 162 on 2026-12-29.
 
 ## For the program
 
