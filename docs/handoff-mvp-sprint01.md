@@ -58,6 +58,10 @@ Terry said on 2026-12-29 that work on the sprint starts with the architect's ses
 - **Where:** `#0046` and `#0052` run on the host. `#0002` and `#0047` run on the laptop, and `#0047` also makes recordings on the host. Each session
   has a worktree of its own.
 - **Each story is a branch and a pull request.** The architect merges it when its reviewer has passed it.
+- **T02 differs in one point: its five dev leads are subagents of the architect,** each in a worktree of its own. On 2026-12-29 the app refused to
+  start or propose a session while Terry worked over Remote Control. They have no language servers, since the architect's session began before
+  `#0052` was merged, so they run the checks after their edits, as [ADR 0011](adr/0011-language-servers.md) says. A dev lead of a later turn
+  SHOULD have a session of its own again.
 - **The sprint runs through without a stop, up to the demo.** Terry, 2026-12-29: "work all cards _except_ sprint demo to RFR in one turn unless you
   hit an issue that needs to be raised to me. That moves the card to Needs Terry and I'll come check in". RFR is Ready For Review.
 - **The architect alone moves cards:** to In Progress when the story starts, and to Ready For Review when its pull request is merged. A story that
