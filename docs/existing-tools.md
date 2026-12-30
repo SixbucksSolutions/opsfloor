@@ -211,7 +211,8 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **"Approve for me" is the automatic reviewer,** and says "Only ask for actions detected as potentially unsafe". So it can still ask Terry. What the app does then is not tried.
 - **The link `codex://threads/` and the thread's ID works.** Pasted into Chrome's address bar, it asked "Open ChatGPT?" and then went from another chat to that one. A click on a page is not tried.
 - **Its list of chats shows no dot for a chat that has an open question.** Terry, 2026-12-30: "I am in chatgpt app and they don't give dots in chatgpt or codex mode". That chat's question had outlived its turn by almost a day.
-- **A chat that began in Codex's terminal program can be open in the app and yet not be found there,** tried by Terry on 2026-12-30 with one chat. `codex://threads/` and its ID, pasted into Chrome, opened it all the same. Why it was not found is not known.
+- **A chat that began in Codex's terminal program is in the app's list like any other,** seen in Terry's picture on 2026-12-30, with one chat. Nothing in the list set it apart, though its question was still open.
+  `codex://threads/` and its ID, pasted into Chrome, opened it.
 - **Who wrote to a chat is not on file, as far as we know.** The app had chats open whose `originator` is `codex-tui` and not `Codex Desktop`, read on Terry's laptop on 2026-12-30. So they began in Codex's terminal program, which a person or another agent can use.
   Both kinds had `vscode` as `source` and `user` as `thread_source`. So OpsFloor calls Terry for a question in each of them, also when it was meant for an agent that drives the chat.
 
