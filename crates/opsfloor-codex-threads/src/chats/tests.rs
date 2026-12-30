@@ -726,9 +726,69 @@ fn a_read_from_before_a_new_opening_is_passed_over() {
         result: Ok(Some(chat(vec![turn(100, None)]))),
         over: Vec::new(),
     };
+    // The read of the new opening runs already.
+    let order = world.chats.order().unwrap();
+    let seen = world.look(&order);
+    world.chats.see(seen, now.instant, now);
+    assert_eq!(world.chats.reads(now).len(), 1);
     world.chats.take_read(done, now);
     assert!(world.chats.agents(now).all.is_empty());
-    assert_eq!(world.does(LEAD), Some(WORKS));
+}
+
+/// The reviewer's file cannot be read for a moment, right when the prompt's second is over.
+#[test]
+fn a_call_waits_a_little_for_a_file_that_may_say_who_answers() {
+    let mut world = World::new(500);
+    world.find_open(&[(LEAD, Some(7)), (REVIEWER, Some(7))], Some(-9000));
+    world.write(&chat(vec![turn(100, None)]));
+    world.write(&reviewer(LEAD, vec![]));
+    world.until(1000);
+    world.note(note(Kind::Asks, 1000));
+    world.until(1100);
+    world.put(&reviewer(LEAD, vec![turn(1010, None)]));
+    let reviewer = id(REVIEWER).to_string();
+    let file = world.files[&reviewer].clone();
+    world.files.get_mut(&reviewer).unwrap().says = Err(ErrorKind::PermissionDenied);
+    world.until(2400);
+    world.files.insert(reviewer, file);
+    world.until(9000);
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+}
+
+#[test]
+fn a_program_ends_the_turns_from_before_it_however_fast_it_opens_the_chat_again() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.write(&chat(vec![turn(4000, None)]));
+    world.note(note(Kind::Asks, 4100));
+    world.now = 4500;
+    world.close(LEAD);
+    world.now = 4700;
+    let thread = OpenThread {
+        thread: id(LEAD),
+        process: Some(8),
+    };
+    world.chats.open(thread, Some(at(4550)), world.now());
+    world.until(9000);
+    assert_eq!(world.does(LEAD), Some(State::Idle));
+    assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+}
+
+#[test]
+fn a_review_from_before_the_chat_was_opened_again_answers_no_new_prompt() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.open(REVIEWER, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    world.write(&reviewer(LEAD, vec![turn(1010, None)]));
+    world.until(5000);
+    world.close(LEAD);
+    world.until(9000);
+    world.open(LEAD, Some(7));
+    world.write(&chat(vec![turn(100, Some(9100)), turn(9100, None)]));
+    world.note(note(Kind::Asks, 10_000));
+    world.until(12_000);
+    assert_eq!(world.does(LEAD), Some(CALLS));
 }
 
 #[test]

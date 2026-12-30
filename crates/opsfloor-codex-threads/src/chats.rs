@@ -433,8 +433,6 @@ impl Chats {
                     chat.wanted_since = Some(now.instant);
                     chat.next_try = None;
                     chat.pause = FIRST_PAUSE;
-                    // Another file can say something else of the same prompt.
-                    chat.over.clear();
                 }
                 None if chat.file.is_some() => {
                     chat.lost_at.get_or_insert(now.instant);

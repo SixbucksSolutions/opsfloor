@@ -310,13 +310,25 @@ async fn a_disk_that_does_not_answer_holds_up_nothing_else() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn a_folder_that_cannot_be_read_is_silence_and_not_calm() {
+async fn threads_that_cannot_be_read_are_silence_and_not_calm() {
+    is_silent_without("sessions").await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn locks_that_cannot_be_read_are_silence_and_not_calm() {
+    is_silent_without("thread-writer-locks").await;
+}
+
+/// Nothing is said while this folder cannot be read, and everything once it can.
+#[cfg(unix)]
+async fn is_silent_without(folder: &str) {
     let mut codex = Codex::new();
     let chat = codex.new_chat();
     let mut watching = Watching::start(codex.source(Box::new(made_up))).await;
     watching.until(&[(chat, WORKS)]).await;
-    let sessions = codex.home().join("sessions");
-    let allow = |mode| fs::set_permissions(&sessions, fs::Permissions::from_mode(mode)).unwrap();
+    let folder = codex.home().join(folder);
+    let allow = |mode| fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
 
     allow(0o000);
     // It looks at everything every 10 seconds, and a heartbeat would come in that time.
