@@ -76,8 +76,8 @@ by trying, on the same day: [existing-tools.md](existing-tools.md) says how.
 
 **For walking the demo:**
 
-11. **"Answer" rests on a link of the form `claude://`.** The page has it already as "Open". Our notes say that nobody has clicked one yet, and it was no step of `#0029`. One click by
-    Terry settles it.
+11. **"Answer" rests on a link of the form `claude://`.** The page has it already as "Open". It works: Terry tried one from
+    Chrome's address bar on 2026-12-30, for a chat on the laptop.
 12. **Step 6 stops the news from Claude on purpose.** There is no way to do that yet, on Terry's laptop and without harm to a chat.
 13. **Step 1 needs every Needs Terry lane to be empty.** On 2026-12-30 three cards were in one: `#0191` of MileageDollarTracker, unchanged since 2026-12-19,
     and on boards that are not pinned `#0005` of Midpoint IDP and `#0016` of TurboCull, both since 2026-11-12. They are Terry's to clear.

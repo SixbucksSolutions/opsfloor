@@ -47,9 +47,11 @@ session that started the chat, by its Claude Code ID.
 **An agent knows its own link, tried on 2026-12-30:** its environment has `CLAUDE_CODE_HOST_SESSION_ID`, on the host and on the laptop. That is the ID in the link below.
 Seen in two sessions. It stayed the same when the architect's memory was cleared.
 
-**Opening a session from outside, read:**
-- The app gives each session a link, `claude://claude.ai/epitaxy/` and its ID, also for sessions on AWS hosts. Nobody has clicked one yet.
-- `claude --desktop --resume` and an ID does the same, and needs Claude Code 2.1.285.
+**Opening a session from outside:**
+- The app gives each session a link, `claude://claude.ai/epitaxy/` and its ID, also for sessions on AWS hosts. **Tried on 2026-12-30** for a chat on the laptop: Terry pasted it into Chrome's
+  address bar on Windows, and the app jumped from another chat to that one. For a chat on an AWS host it is not settled: that chat was in front already, so
+  nothing could be seen. Chrome asked first whether it may start the application. A click on a page is not tried.
+- `claude --desktop --resume` and an ID does the same, and needs Claude Code 2.1.285 (read).
 
 **Joining a chat, read:** the [Agent SDK](https://code.claude.com/docs/en/agent-sdk/sessions) lists the sessions on a machine, reads
 their messages, resumes one by ID and streams the answer.
