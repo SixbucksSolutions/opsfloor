@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { agent } from "../../tests/made-up.ts";
+import { listedNewest } from "./models.ts";
 import {
   commandWords,
   foldedWords,
@@ -75,11 +76,43 @@ describe("What the tree says", () => {
   });
 
   it("Names a model with its effort, and never guesses one", () => {
-    expect(modelWords({ model: "opus", effort: "high" })).toBe("opus/high");
-    expect(modelWords({ model: "opus", effort: null })).toBe("opus");
-    expect(modelWords({ model: null, effort: "high" })).toBe(
-      "Model not known, effort high",
+    const said = (
+      [
+        ["claude-opus-5-6", "high", "fast"],
+        ["claude-sonnet-5-5", "medium", "standard"],
+        ["claude-opus-5-6", null, "ultrafast"],
+        ["claude-opus-5-6", "", null],
+        ["opus", "high", "fast"],
+        ["claude-new-thing", "high", null],
+        [null, "high", "fast"],
+        [" ", null, null],
+      ] as const
+    ).map(([model, effort, speed]) =>
+      modelWords(agent("a", { model, effort, speed }), listedNewest),
     );
-    expect(modelWords({ model: null, effort: null })).toBe("Model not known");
+    expect(
+      said.map(({ said: name, form, whole }) => [name, form, whole]),
+    ).toStrictEqual([
+      ["Opus/high", "short", "claude-opus-5-6/high, Fast"],
+      [
+        "Sonnet 5.5/medium",
+        "short",
+        "claude-sonnet-5-5/medium, Standard speed",
+      ],
+      ["Opus", "short", "claude-opus-5-6, Ultrafast"],
+      ["Opus", "short", "claude-opus-5-6, Speed not known"],
+      ["Opus ?/high", "short", "opus/high, Fast"],
+      [
+        "claude-new-thing/high",
+        "lab",
+        "claude-new-thing/high, Speed not known",
+      ],
+      [
+        "Model not known, effort high",
+        "missing",
+        "Model not known, effort high, Fast",
+      ],
+      ["Model not known", "missing", "Model not known, Speed not known"],
+    ]);
   });
 });

@@ -5,6 +5,7 @@
 use std::{borrow::Cow, collections::BTreeMap};
 
 use jiff::Timestamp;
+use opsfloor_core::agent::Speed;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -62,6 +63,8 @@ pub(crate) struct Moment {
 pub(crate) struct Said {
     pub(crate) model: Option<String>,
     pub(crate) effort: Option<String>,
+    /// How fast the last answer was made. `None` before the first one, and when its word is not known.
+    pub(crate) speed: Option<Speed>,
     pub(crate) folder: Option<String>,
     /// Who started the chat, and what it was before a `/clear`. The last line that says so counts.
     pub(crate) origin: Origin,
@@ -170,6 +173,7 @@ impl Said {
             self.effort = text(line, "effort")
                 .filter(|effort| !effort.is_empty())
                 .map(str::to_owned);
+            self.speed = speed(message);
         }
         let id = text(message, "id");
         // The model answers again only when it has the result of each call, so the earlier ones are over
@@ -296,6 +300,15 @@ fn whole(line: &[u8]) -> Result<Value, Broken> {
 
 fn text<'value>(value: &'value Value, key: &str) -> Option<&'value str> {
     value.get(key)?.as_str()
+}
+
+/// The speed of an answer. Every line of one answer says the same. A word that we do not know gives none, and never the usual speed.
+fn speed(message: &Value) -> Option<Speed> {
+    match text(message.get("usage")?, "speed")? {
+        "standard" => Some(Speed::Standard),
+        "fast" => Some(Speed::Fast),
+        _ => None,
+    }
 }
 
 fn time(line: &Value) -> Option<Timestamp> {

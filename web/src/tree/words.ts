@@ -1,6 +1,8 @@
 // What only the tree says.
 import type { Agent, Status } from "../api/types.ts";
+import { speedWords } from "../speed/speeds.ts";
 import { needWords, timeWords, type Words } from "../words.ts";
+import { type Newest, shortName } from "./models.ts";
 
 const doing: Readonly<Record<Exclude<Status, "waiting">, Words>> = {
   working: ["Working", "Was working"],
@@ -21,16 +23,45 @@ export function statusWords(
   return isOld ? old : now;
 }
 
-/** A newer OpsFloor could leave out a model or an effort. That is the same as one that is not known. */
-export function modelWords({
-  model,
-  effort,
-}: Pick<Agent, "effort" | "model">): string {
-  const hasEffort = typeof effort === "string";
-  if (typeof model !== "string") {
-    return hasEffort ? `Model not known, effort ${effort}` : "Model not known";
+/** A newer OpsFloor could leave out a model or an effort, and a lab could write an empty one. That is the same as one that is not known. */
+const known = (text: string | null | undefined): string | undefined =>
+  typeof text === "string" && text.trim() !== "" ? text : undefined;
+
+export interface ModelWords {
+  /** What the row says, such as `Opus/high`. */
+  readonly said: string;
+  /** How sure that is: a short name of ours, the lab's own name for want of one, or no model at all. */
+  readonly form: "short" | "lab" | "missing";
+  /** All that is known: the lab's own name and the speed. It is the tooltip, and what a screen reader says of the cell. */
+  readonly whole: string;
+}
+
+/** Which model an agent is, and how it runs. */
+export function modelWords(
+  {
+    lab,
+    model: anyModel,
+    effort: anyEffort,
+    speed,
+  }: Pick<Agent, "effort" | "lab" | "model" | "speed">,
+  newest: Newest,
+): ModelWords {
+  const model = known(anyModel);
+  const effort = known(anyEffort);
+  if (model === undefined) {
+    const said =
+      effort === undefined
+        ? "Model not known"
+        : `Model not known, effort ${effort}`;
+    return { said, form: "missing", whole: `${said}, ${speedWords(speed)}` };
   }
-  return hasEffort ? `${model}/${effort}` : model;
+  const behind = effort === undefined ? "" : `/${effort}`;
+  const short = shortName(lab, model, newest);
+  return {
+    said: `${short ?? model}${behind}`,
+    form: short === undefined ? "lab" : "short",
+    whole: `${model}${behind}, ${speedWords(speed)}`,
+  };
 }
 
 /** How many commands run under an agent, or nothing when none does or nobody knows. */

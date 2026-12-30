@@ -76,6 +76,9 @@ impl Cleaner {
 
     fn value(&mut self, rule: Rule, value: &Value, place: &str) -> Result<Value, String> {
         match value {
+            _ if !schema::fits_speed(rule, value) => {
+                Err(format!("{place} is no speed that we know"))
+            }
             Value::Object(fields) => self.fields(fields, place),
             Value::Array(items) => items
                 .iter()
