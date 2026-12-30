@@ -13,8 +13,9 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
 | `npm run test:browser` | The built page in a real browser, against a server that stands in for the API |
 
 - **`OPSFLOOR_API_PORT` names another port than 8822,** for `dev` and for `story`.
-- **Beside the real program,** open the program's own page once in the same browser. That gives the browser the cookie, and a cookie holds for
-  every port of its host. Then open the dev server's address. It MUST be `opsfloor.localhost`, and not `127.0.0.1`.
+- **Beside the real program,** let the browser in once, with the file that OpsFloor opens
+  ([how](../crates/opsfloor-guard/README.md#how-a-browser-gets-the-secret)). A cookie holds for every port of its host, so the dev server's page has it
+  too. The address MUST be `opsfloor.localhost`, and not `127.0.0.1`.
 - **The guard has no exception for the dev server.** The dev server puts the program's address in the place of its own one, and passes on any other
   as it is. A stranger's name is refused by Vite already. [`tests/dev-server.test.ts`](tests/dev-server.test.ts) holds this.
 

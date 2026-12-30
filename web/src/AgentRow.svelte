@@ -304,7 +304,8 @@
       flex: none;
     }
 
-    .since {
+    .since,
+    .nested .details {
       padding: 0;
     }
   }
