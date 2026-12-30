@@ -174,8 +174,8 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 | **Was in a turn at the note's time,** or began one within 1 second after it | Not `waiting` for `permission`, also when the prompt stays open for long: an allowed command does |
 | **Neither, or there is none** | `waiting` for `permission` |
 
-- **A turn of the reviewer that failed for good does not count,** since Codex then asks the person. That happens when a prompt is too large for the reviewer. Its turn begins as any other and ends 6 to 10 seconds
-  later, and its `task_complete` has an `error` that is not `null` (`context_window_exceeded`). Tried twice on 2026-12-30 with 0.180.0 on Linux, and 19 other turns of reviewers ended without that field. `Turn::failed` says it.
+- **A turn of the reviewer that failed for good does not count,** since Codex then asks the person. That happens when a prompt is too large for the reviewer. Its turn begins as any other and ends at once or
+  many seconds later (between 8 ms and 15 s in our tries), and its `task_complete` has an `error` that is not `null` (`context_window_exceeded`). Tried several times on 2026-12-30 with 0.180.0 on Linux, and 19 other turns of reviewers ended without that field. `Turn::failed` says it.
 - **An error after which Codex reviews once more, up to three times in all, leaves the prompt to the reviewer** (`Failure::TriedAgain`), and the reviewer's next turn decides, also when that is in another thread. Read in Codex's source at 0.180.0 on
   2026-12-30, not tried. These are `rate_limit_exceeded`, `flex_unavailable`, `server_overloaded`, `policy_capacity_unavailable` and `internal_server_error`. And there are four with the status that the server gave, when that is none, 408, 429 or 500 to 599:
   `http_connection_failed`, `response_stream_connection_failed`, `response_stream_disconnected` and `response_too_many_failed_attempts`.
@@ -203,6 +203,9 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 - **What cannot be told:** with two prompts side by side in one call, nothing on file says that the first one was answered until both are. Even the end of the first command is written only then (tried). So both stay open until the last
   answer, and the agent does wait until then. When the answer comes and the call goes on for long, `waiting` lasts until its output.
 - **Known gaps of this rule:**
+  - **A review that ends without an error and is still tried again:** Codex does so when it cannot read the reviewer's answer, or when what is allowed changed meanwhile (read). If the next attempt is then too large for the reviewer, the
+    person is asked and the light stays calm. Nothing on file tells it apart. It takes two rare things in a row.
+  - **A review that begins afresh in a chat that was compacted** (read): the light can be yellow for nothing until the next output that is held back.
   - **Another program's `PermissionRequest` hook that is slow** makes the half second too short. Codex waits for all hooks before it shows the prompt, so an output from that time can end the note too early.
   - **An `exec` or `wait` that Codex refuses for its form** gets its output at once, also while a person is asked (read). It ends a note that is open.
   - **"Approve for this session"** makes Codex run the hook again for each such command, and ask nobody (tried once). So the light is yellow until the next output that is held back, which is as long as that command runs. Its own end is on file no
