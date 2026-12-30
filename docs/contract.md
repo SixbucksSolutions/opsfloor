@@ -88,7 +88,10 @@ A Claude session is seen by two sources, and each field has one owner:
 
 - **The secret is a cookie that the browser keeps.** It MUST be `HttpOnly` and `SameSite=Strict`. The page's code neither sees it nor sends it: the
   browser adds it to each request, that of an `EventSource` too.
-- **How the browser gets the cookie** is for `#0050` to decide.
+- **The page's address is `http://opsfloor.localhost:8822`,** and the guard takes no other `Host`. A cookie does not depend on the port. So at `127.0.0.1`
+  the browser would hand it to every other local server that Terry opens.
+- **The browser gets the cookie from a file on the laptop** that Terry's user alone can read. OpsFloor opens that file in the browser, and its form
+  sends the secret to `/open`. The secret stays the same when OpsFloor starts again, so an open page and a bookmark go on working.
 - **When a request is refused, the answer is a `Problem`,** as JSON, and says what a person can do.
 - **An `EventSource` does not show that answer.** So after a connection that failed, the page MUST ask `GET /api/v1/agents` once to learn why, and then
   say what to do.
@@ -128,6 +131,7 @@ A Claude session is seen by two sources, and each field has one owner:
 
 - **`npm run check -- rust`** runs only the checks whose name begins with `rust`, for between two edits. It does not stand for the whole run.
 - **While the page is worked on,** `npm run dev` in `web/` passes on what it asks of `/api` to `127.0.0.1:8822`. `OPSFLOOR_API_PORT` names another port.
+  The guard has no switch for that: Vite's proxy sends the program's own address as `Host`, and Vite itself MUST refuse a stranger's name.
 - **A new kind of file** fails the check until `tools/files.ts` knows it and it has its linter and formatter
   ([ADR 0010](adr/0010-strict-but-sane-linting.md)). What lies in a folder named `recordings` is left as it is.
 - **Tests join by themselves:** those of a crate by `cargo test`, those of the page by the script `test` in `web/package.json`.

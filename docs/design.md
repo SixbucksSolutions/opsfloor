@@ -89,8 +89,12 @@ Each lab is one adapter with five actions: start, send, answer, stop and read. A
 
 ## Safety
 
-- OpsFloor listens on `127.0.0.1` only. It MUST refuse a request whose `Host` or `Origin` is not its own, or that lacks its secret.
+- OpsFloor listens on `127.0.0.1` and `::1` only, and MUST NOT start with one of them while another program has the other: the browser could give that
+  program the secret. It MUST refuse a request whose `Host` or `Origin` is not its own, or that lacks its secret.
+- The page's address is `http://opsfloor.localhost:8822`. How the browser gets the secret is in [the contract](contract.md).
 - **What that does not stop:** an agent that runs as Terry on the laptop can read the secret, as it can read his other files.
+- **Nor this:** while OpsFloor is not running, another program can take its port, and an open page then sends it the secret, which stays good. That
+  matters for another user of the laptop or a container, since a program of Terry's can read the file anyway. Deleting the file makes a new secret.
 - Text from an agent MUST be shown as text, and never run as part of the page.
 
 ## What we need from agentspace
