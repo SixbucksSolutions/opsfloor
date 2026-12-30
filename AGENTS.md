@@ -73,7 +73,7 @@ stories starts:
 | **Its pull request is merged** | The story | Ready For Review |
 | **Terry approves it** | The story, the demo or the epic | Completed. Terry alone moves it there |
 
-- **The architect moves the cards,** apart from the last row.
+- **The architect moves the cards,** apart from the last row. A throwaway card of a test is moved by the test's own agent.
 - **Ready For Work is no permission to start.** The sprint starts when Terry says so, and a story when its turn does.
 
 ## The development host
@@ -82,7 +82,7 @@ OpsFloor is a project in agentspace since 2026-12-29, for `linux/arm64`. This li
 time, since a mistyped disk name makes a second disk:
 
 ```
-agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --memory 128 --disk opsfloor-git-repo:64 --label 0028 --wait
+agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --memory 128 --disk opsfloor-git-repo:64 --label 0030 --wait
 ```
 
 - **It is run on Terry's laptop,** by the session that keeps OpsFloor's lease. `--label` is the ticket that the host is for.

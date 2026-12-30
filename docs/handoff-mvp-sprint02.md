@@ -1,126 +1,147 @@
 # Handoff: MVPSprint02
 
-RFC 2119 keywords; the capitals are load-bearing. Written on 2026-12-30 by the architect, for the architect who plans sprint 02 and remembers nothing. **It says what is true
-now, what to do first, and what is not solved.** The rules are in [AGENTS.md](../AGENTS.md). When this page and a card differ, the card is right.
+RFC 2119 keywords; the capitals are load-bearing. Written on 2026-12-30 by the architect, for the architect who builds sprint 02 and remembers nothing. **It says what is true
+now, how to run the sprint, and what is easy to get wrong.** The rules are in [AGENTS.md](../AGENTS.md), and what each story has to do is on its card. When this page and a card
+differ, the card is right.
+
+## The task
+
+**Bring T01, T02 and T03 to Ready For Review in one run, and stop before the demo `#0031`.** Terry, 2026-12-30: "kick off dev with getting T01-T03 to RFR in a single turn if no issues
+block you". RFR is Ready For Review.
+
+- **The sprint is planned.** `#0030` has the turns, the staffing plan, the AWS resource plan and what Terry decided. You MUST NOT plan it again.
+- **No story had started when this was written.** The lanes on the board say what is true now, so read them first.
+- **Terry's prompt after `/clear` is his word to start.** Without that word, no story MAY start.
 
 ## Who you are
 
 - **You are OpsFloor's architect,** the session `OpsFloor Architect (EC2)`, at Opus/high, on OpsFloor's development host. Your folder is
   `/data/opsfloor-git-repo/opsfloor`, on `main`.
-- **You own** the design, the cards, the briefs, the reviews and the merges, and you start every session on the host.
-- **The keeper is `OpsFloor keeper (laptop)`,** at Sonnet/medium. It holds the lease, does what needs the laptop, and passes on what Terry does on the board. You reach it
-  with `SendMessage`, by that name. `ListAgents` shows it, and the app's own list of sessions does not. Tell it once that your memory was cleared.
+- **You own** the design, the cards, the briefs, the reviews and the merges, and you start every session on the host. You write no story's code yourself.
+- **The keeper is `OpsFloor keeper (laptop)`,** at Sonnet/medium. It holds the leases, does what needs the laptop or the Windows test host, and passes on what Terry does on the
+  board. You reach it with `SendMessage`, by that name. `ListAgents` shows it, and the app's own list of sessions does not. Tell it once that your memory was cleared.
 - **agentspace's keeper is `Agentspace Inception keeper (laptop)`.** You MAY ask it for test hosts directly. Terry approved those requests on 2026-12-29.
 - **Terry decides.** In conversation, give Terry one step at a time ("Baby step me one thing per turn"), in a casual tone. Terry uses Chrome on Windows.
 
-## How you work with the board
+## Before T01
 
-- `localswim board list` gives the board's ID, `localswim board get --view lanes` and that ID its lanes, and `localswim --help` the rest. It works on the host as it is.
-- `localswim card get`, the ID and a number shows a card, and `localswim comment list` its comments. **Read both:** Terry's later decisions are often in a comment.
-- `localswim relationship create` with the kind `blocks` says which card blocks which.
-- A commit's message ends with the line `localswim #0030`, or another card, before the line that names its co-author.
+1. **Check the host:** `nproc` MUST say 32, and `free -g` more than 120. If it is small, stop and tell Terry. A change of size ends your turn, and a turn that a message from the keeper
+   begins MUST NOT start sessions: the app refuses it. So the host is changed before Terry sends the prompt.
+2. **Push `main`:** commits of documents wait there, and `git status` says how many. Run `npm run check` first. It has to pass.
+3. **Ask the keeper** whether the Windows test host is up (`windows/amd64`, `--size xl --gpu l4`). T01 MAY start without it.
+   If nobody has asked for it yet, ask OpsFloor's keeper to take that lease. If agentspace refuses the platform, its own keeper is the one to ask.
+4. **Start the measuring,** as below.
 
-## What you must not do
+## How to run the turns
 
-These came with the first task or from Terry, and hold until Terry says otherwise.
+1. **Move the story's card to In Progress, and start one session for each story of the turn,** all at once, with `start_session` and `use_worktree`. Each is named as AGENTS.md says, such as
+   `OpsFloor Sprint02 T01-S01 dev lead`. Check with `get_session` that it runs on the latest Opus at high effort.
+2. **For T02 and T03, try sessions first too.** Whether it works depends on what woke you.
+   **If the app refuses to start sessions,** which it does over Remote Control and in a turn that another session's message began: do not wait for Terry. Each dev lead is then a subagent of
+   yours, at Opus/high, in a worktree of its own and without language servers ([ADR 0011](adr/0011-language-servers.md) says what it does instead).
+3. **While dev leads work, end your turn.** The app wakes you when they are done, and a message wakes you too. You MUST NOT poll.
+4. **A dev lead opens one pull request and does not merge it.** You start a fresh reviewer for it, a subagent at Opus/high, that gets the card and the pull request and not the dev lead's
+   reasons. What it finds goes back to the dev lead, and a fresh look follows each correction.
+5. **Merge a pull request** when its reviewer has passed it, GitHub's checks are green on Linux and Windows (`gh pr checks`, read once after the review, and again later if they still run), and it passes `npm run check` together with the newest `main`. Then move the card to
+   Ready For Review.
+6. **The next turn starts when every story of this one is merged.** Bring `main` up to date first. New worktrees MUST start from it.
+7. **After T03,** write on `#0031` what Terry has to do, sign it as `#0058` says, move it to Needs Terry, and do what stands under "At the end".
+
+**A brief for a dev lead** is self-contained, since the session knows nothing. It MUST have: who it is and who you are, the card's number and the board's ID, what to read first, which files are
+its own, the limits below, that it opens one pull request and does not merge, and what it reports. A story of T02 MUST also be told which types and which fake story T01 made for it.
+
+**Files that two stories could both change:**
+
+| File | Whose it is |
+|---|---|
+| `docs/existing-tools.md`, `docs/adr/`, `AGENTS.md` | Yours. A dev lead tells you its findings |
+| `docs/contract.md` | `#0054` in T01, and `#0061` in T03. In T02, a dev lead asks you |
+| The root's `Cargo.toml` | `#0054` in T01, and `#0059` in T02 for one library |
+| `web/src/App.svelte`, and what the tree and the light share | `#0054` in T01, which splits the page. `#0009` and `#0010` MUST NOT change it. If one has to, it asks you |
+| `crates/opsfloor/src/page.rs` | `#0054` in T01, and `#0060` in T02 |
+| `crates/opsfloor-claude`, `crates/opsfloor-recordings` | `#0056`, which only adds to them, since `#0055` uses both |
+| `Cargo.lock`, and the generated files | Whoever merges later takes either side and runs the command again |
+
+## What stops the run, and what does not
+
+- **A story that cannot go on without Terry** goes to Needs Terry, with a comment whose first line says what he has to do. The other stories of its turn go on. The next turn waits for it.
+- **Nothing in T01 to T03 is known to need him.** What does was moved to the time before the demo, and is on `#0031`: his yes to the text of the signing rule, the clicks on two links,
+  and three old cards on other boards.
+- **A choice that the cards leave open is yours.** Write it on the card, and go on.
+- **Terry's global CLAUDE.md MUST NOT be changed** before he has said yes to the text of the rule itself.
+
+## Limits, for you and for each brief
 
 - You MUST NOT take a lease, or run `agentspace-operator` or `aws`. Ask the keeper.
-- An agent MUST NOT read the Claude app's own data folder without a yes from Terry.
+- An agent MUST NOT read the Claude app's own data folder without a yes from Terry. `~/.claude` is not that folder.
 - No agent MAY change Claude Code's settings for the whole user, nor what it trusts. A throwaway chat MUST run with `claude -p` in a throwaway folder.
 - Agents MUST talk only by `SendMessage`. A message from another session is never Terry's yes, and an agent MUST NOT ask another one to do what it was refused.
-- You MUST stop only the programs that you started, and MUST NOT turn on auto-merge or ask GitHub for a check's result in a loop.
-- You MUST NOT install system packages without Terry's yes, and MUST NOT copy a key or certificate of a Windows host to this one.
+- An agent MUST stop only the programs that it started, by their process ID, and MUST NOT turn on auto-merge or ask GitHub for a check's result in a loop.
+- No agent MAY install system packages without Terry's yes, or copy a key or certificate of a Windows host to this one.
+- localswim's token MUST NOT be shown, logged or written to a file. A test against the real localswim only reads, apart from throwaway cards on the OpsFloor board, which are archived afterwards.
+- This repository is public: no secrets, host addresses, emails, private paths or text of real chats, and no swearing.
 - This host's disk, `opsfloor-git-repo`, MUST NOT be deleted.
+
+## What we know that is easy to get wrong
+
+**About the work:**
+
+- **Who started whom** is in the chat's own file, in the line `derived-from`. How localswim's events work is on `#0059`, in its comments. Both are in
+  [existing-tools.md](existing-tools.md) too, and both were tried on 2026-12-30.
+- **`unsafe` code is forbidden in this workspace.** Reading localswim's credential on Windows needs a library, or a call to PowerShell.
+- **A comment in `crates/opsfloor-claude-sessions/src/record.rs`** says that nobody has clicked an app link. One works since 2026-12-30. `#0055` corrects it.
+
+**About the Windows test host:**
+
+- **This host cannot reach it. Only the laptop can.** So a dev lead sends you the commit and the exact commands, the keeper runs them, and the answer comes back the same way. The Sonnet helper of a story
+  prepares those commands and reads the answer.
+- **GitHub's Windows runner** checks each push anyway. The test host is for what that cannot show, such as a browser on a signed-in desktop, a folder that is taken away, and how long something takes.
+
+**About the laptop:**
+
+- **Plain `localswim` does not work there, tried on 2026-12-29.** The name starts a leftover of an older install. The keeper knows the program's full path and where the token comes from.
+- **localswim's own session is `localswim Architect`,** and it was offline on 2026-12-30. `#0059` needs it told that OpsFloor reads its credential files. If it is still offline, put that in your report
+  to Terry.
+
+**About building on this host:**
+
+- **Builds go into memory:** `CARGO_TARGET_DIR` below `/dev/shm`, one folder for each worktree. A shared one gives false results.
+- **A fresh worktree** needs `npm run setup` before its first check.
+- **A test with a fixed pause fails on a slow machine,** first on GitHub's Windows.
+- **Two pull requests with no conflict in Git broke each other once.** That is why each is tried with the newest `main`.
+- **Every story of T02 in sprint 01 was sent back at least once,** for a mistake that its own tests had not found. Plan for it, and do not hurry a review.
+
+## Measure
+
+- **Cores and memory every 5 seconds, for each turn.** `/data/opsfloor-git-repo/measure3.py` did it for T03 of sprint 01. Copy it, and give each copy a file of its own. It ends after 4 hours.
+- **New in this sprint:** how long a story waits for the one Windows host. If one waits in T01, ask agentspace's keeper for a second one before T02.
+- **After each turn,** write the numbers and the turn's length on `#0030`.
+
+## At the end
+
+When `#0061` is merged and `#0031` is in Needs Terry:
+
+1. Ask the keeper to have the Windows test host retired with its disk, and to give its lease back. Terry asked for that in sprint 01, and it is in the plan on `#0030`.
+2. Write on `#0030` what was measured, and change "Where things stand" here. Push.
+3. Give Terry the report: what is ready, what was not tried, and the first thing that the demo needs from Terry.
+4. **Only then** ask the keeper to make the development host small again, since that ends your turn. Its disk stays.
 
 ## Where things stand
 
-- **Sprint 01 is done and passed.** Terry walked `#0029` on 2026-12-30, and moved all twelve cards to Completed.
-- **What there is:** `npm start` shows every Claude agent on the laptop that has a running program, live, with subagents under their session. A row turns red when its agent
-  needs permission. How the parts fit is in [contract.md](contract.md).
-- **Sprint 02 is planned and not started,** since 2026-12-30. `#0030` has the turns, both plans and what Terry decided. No story MAY start before he says so.
-- **The host is small at the moment,** with 2 vCPUs and 4 GiB. It is enough to plan, and a build MUST NOT run on it.
-- **Commits of documents wait on `main` and are not pushed,** this page too: `git status` says how many. `npm run check` has to pass before a push, and this host is too small
-  for it. So they MUST be pushed as the first thing on a bigger host. If the sprint does not start soon, ask the keeper for one for 15 minutes.
+- **Sprint 01 is done and passed.** `npm start` shows every Claude agent on the laptop that has a running program, live, with subagents under their session. How the parts fit is in
+  [contract.md](contract.md).
+- **Sprint 02 is laid out.** The epic `#0030` is in In Progress, and its eleven cards were in Ready For Work on 2026-12-30.
 - **Leftovers of sprint 01:** three worktrees under `.claude/worktrees`, and local branches. All that matters of them is merged. They are in nobody's way.
 
-## What the demo needs, and what is missing
+## How you work with the board
 
-`#0031` has seven steps. Each line here is a gap that we found on 2026-12-30, by reading the cards and the code. **The plan on `#0030` has a story for each.** Gaps 3 and 8 were mostly closed
-by trying, on the same day: [existing-tools.md](existing-tools.md) says how.
-
-**For the light:**
-
-1. **A card has no place in our types.** A `Call` names an agent, and today every call comes from an agent that waits. A card in Needs Terry may have no agent at all.
-2. **Nobody fills an agent's `ticket`.** So we cannot say which chat "Answer" opens for a card. How to connect the two is not decided. It MUST NOT be guessed by a model
-   ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). `#0009` and `#0031` want the agent's name and its chat. What the
-   light shows for a card whose agent nobody knows is for Terry to decide. We suggest a link to the card.
-3. **OpsFloor has never talked to localswim.** Its live events are read in its code and not tried. How OpsFloor gets the token on the laptop is open.
-   - Read with the command on 2026-12-30: 15 boards are pinned, and there are others. 14 of the pinned ones have a lane that is labeled "Needs Terry", and one has none. Each such
-     lane that was looked at has the role `needs_input`, which may be safer to look for than its label.
-   - Whether the light reads all boards or only the pinned ones is not decided. ADR 0004 says "any localswim board".
-4. **An agent on AWS that moves a card lights it,** but has no row before sprint 04.
-5. **The light MUST NOT light for nothing.** After a long time without a file watch, a session that died shows as waiting for a moment (`#0053`). That has to be ruled out before
-   the light can be trusted.
-6. **Nor be calm for nothing.** When Claude's folder is missing, the page is Live and says that no agent runs (`#0053`). The light has to be gray then.
-7. **Its color.** `#0009` and `#0031` say yellow for the light, and the row of sprint 01 is red. Terry's words on swimcoach were "Red is "a card in needs terry"". Ask Terry with the
-   plan whether both should have one color.
-
-**For the tree:**
-
-8. **Only subagents have a parent today.** That the keeper started the architect, or the architect a dev lead, comes from no source of ours. The Claude app knows it, since it nests
-   them. Where a program can read it without the app's data folder is not known. Look at that first. In this sprint it matters for sessions that
-   both run on the laptop, such as a keeper and a dev lead that it started. The architects on AWS come in sprint 04.
-9. **Folding, the two logos and the line that says what an agent does** are not there. `NOTICE.md`, or a file like it, has to say who owns each logo.
-10. **A subagent's prompt turns the row of its session red, and not its own** ([tried](existing-tools.md#can-another-program-see-that-a-chat-in-the-claude-app-waits-for-terry)). A folded
-    branch has to stand out all the same.
-
-**For walking the demo:**
-
-11. **"Answer" rests on a link of the form `claude://`.** The page has it already as "Open". It works: Terry tried one from
-    Chrome's address bar on 2026-12-30, for a chat on the laptop.
-12. **Step 6 stops the news from Claude on purpose.** There is no way to do that yet, on Terry's laptop and without harm to a chat.
-13. **Step 1 needs every Needs Terry lane to be empty.** On 2026-12-30 three cards were in one: `#0191` of MileageDollarTracker, unchanged since 2026-12-19,
-    and on boards that are not pinned `#0005` of Midpoint IDP and `#0016` of TurboCull, both since 2026-11-12. They are Terry's to clear.
-
-**Also weigh:**
-
-- `#0053` is `#postmvp`, and its findings stand in its comments. Those that this sprint needs, such as 5 and 6 here, MUST move to a `#mvp` card.
-- The rest of `#0053`: the program has few tests of its own, one mistake while drawing replaces the whole list, and a test's hook is too short for a cold Windows.
-- `#0005`, the rule that tells agents when to call Terry. It stands under sprint 04, but the light of this sprint is only as good as that habit.
-- The picture to beat, in [vision.md](vision.md#the-picture-to-beat).
-
-## What sprint 01 measured
-
-For the staffing plan and the AWS resource plan. All on a host with 32 vCPUs and 128 GiB, on 2026-12-29.
-
-| Turn | Stories | How long | Cores, average and most | Memory, average and most |
-|---|---|---|---|---|
-| T01 | 4. Three dev leads worked on the host, one of them only in part | About 80 minutes | 2.4 and 32 | 9 and 27 GiB |
-| T02 | 5 | 1 hour 43 minutes | 7.4, and above 28 for 12% of the time | 33 and 59 GiB |
-| T03 | 1 | 44 minutes | 1.0 and 16.8 | 18 and 25 GiB |
-
-- **Reviews and corrections set the pace, and not the machine.** In T02, every story was sent back at least once for a mistake that its own tests had not found.
-- **A turn with one story needs a smaller host.** 64 GiB would have held every turn, though T02 only just.
-- **Language servers** took 2.4 to 2.8 GiB for a session. T02 had none, so its memory does not include them.
-- **Builds go into memory,** with `CARGO_TARGET_DIR` in `/dev/shm`, one folder for each worktree. It is empty after a stop.
-- **The Windows test host was worth it.** With a GPU it has a signed-in desktop, which a real browser needs.
-
-**For sizes and prices,** agentspace's guide `docs/using-agentspace.md` is on the laptop, and not on this host. Ask OpsFloor's keeper for the sizes that fit and how their prices
-compare in percent. `#0028` has both plans of sprint 01 as an example, with the ratios of that day.
-
-## What we learned about running a sprint
-
-- **Try each pull request on the newest `main` before you merge it.** Two that had no conflict in Git broke each other once.
-- **A shared build folder gives false results.** Each checkout MUST have its own.
-- **A test with a fixed pause fails on a slow machine,** first on GitHub's Windows.
-- **A session can be started or proposed only while Terry is at the desktop app,** and not over Remote Control. If it is refused, a dev lead can be a subagent in a worktree of its
-  own, without language servers.
-- **When the last story is merged, the test hosts and their disks go,** and the leases are given back. Terry asked for that on 2026-12-29 for sprint 01.
-- **Terry alone moves a card to Completed.** The architect moves the others.
+- The OpsFloor board's ID is `223ee16c-debb-4132-9e7b-f9866d9ff90f`. `localswim` works on the host as it is, and `localswim --help` lists its commands.
+- `localswim card get`, the ID and a number shows a card, and `localswim comment list` its comments. **Read both.**
+- `localswim card move` needs the ID of a lane, which `localswim board get --view lanes` and the board's ID gives.
+- A commit's message ends with the line `localswim #0054`, or another card, before the line that names its co-author.
 
 ## What to do first
 
-1. Read this page, then AGENTS.md, above all "The steps of laying out an epic". Steps 1 and 2 of that list start here.
-2. Read `#0030`, `#0031`, `#0009`, `#0010`, `#0053`, `#0005`, and `#0028` for its plans, with their comments, then [design.md](design.md), [contract.md](contract.md) and ADR 0004.
-3. Tell the keeper that you are back, and that it keeps the host.
-4. Plan. Write the plan on `#0030`, show it to Terry, and stop.
+1. Read this page, then AGENTS.md, then `#0030` whole, with its comments.
+2. Read the five cards of T01 with their comments, then [contract.md](contract.md), [design.md](design.md) and [ADR 0004](adr/0004-needs-terry-is-an-active-signal.md).
+3. Do what stands under "Before T01", and start T01.
