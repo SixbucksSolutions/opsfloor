@@ -50,14 +50,16 @@ enum Step {
     Effort(&'static str),
     Title,
     Rename(&'static str),
+    /// Clears the chat. The program goes on with a new one.
+    Clear,
     Close,
     Kill,
 }
 
 fn steps(chat: &str) -> Option<Vec<Step>> {
     use Step::{
-        Close, Effort, Kill, List, Model, Prompt, Rename, Reply, Title, UntilAnswered, UntilAsked,
-        UntilTasks, UntilTasksDone, Wait,
+        Clear, Close, Effort, Kill, List, Model, Prompt, Rename, Reply, Title, UntilAnswered,
+        UntilAsked, UntilTasks, UntilTasksDone, Wait,
     };
     Some(match chat {
         "alone" => vec![
@@ -134,6 +136,40 @@ fn steps(chat: &str) -> Option<Vec<Step>> {
             Wait(2000),
             List,
             Wait(1000),
+        ],
+        "cleared" => vec![
+            Wait(500),
+            // The other chat works in the same folder, so its file is recorded too. It runs on while this one is cleared
+            Prompt(
+                "Use the Bash tool with run_in_background true to run exactly this command: \
+                 claude -p 'Run the command sleep 20 with the Bash tool, in the foreground. Then reply Done.' \
+                 --model haiku --setting-sources project --strict-mcp-config --allowedTools Bash . Then reply Done. \
+                 When you are told that it has ended, reply Done too, and use no tool.",
+            ),
+            UntilAsked,
+            Reply,
+            UntilAnswered,
+            Wait(4000),
+            Clear,
+            UntilAnswered,
+            Wait(500),
+            Prompt("Reply with the word Done."),
+            UntilAnswered,
+            Clear,
+            UntilAnswered,
+            Wait(500),
+            // Now the one that starts another chat was cleared before that
+            Prompt(
+                "Use the Bash tool with run_in_background true to run exactly this command: \
+                 claude -p 'Run the command sleep 5 with the Bash tool, in the foreground. Then reply Done.' \
+                 --model haiku --setting-sources project --strict-mcp-config --allowedTools Bash . Then reply Done. \
+                 When you are told that it has ended, reply Done too, and use no tool.",
+            ),
+            UntilAsked,
+            Reply,
+            UntilAnswered,
+            Wait(4000),
+            Close,
         ],
         _ => return None,
     })
@@ -396,6 +432,14 @@ impl Chat {
                 self.note("rename");
                 self.request(&json!({"subtype": "rename_session", "title": title}))?;
             }
+            Step::Clear => {
+                self.answers = 0;
+                self.note("clear");
+                self.send(
+                    &json!({"type": "user", "message": {"role": "user", "content": "/clear"},
+                    "parent_tool_use_id": null, "session_id": ""}),
+                )?;
+            }
             Step::Close => {
                 self.note("close");
                 self.input = None;
@@ -546,7 +590,8 @@ fn main() -> Outcome<()> {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let [name, raw] = arguments.as_slice() else {
         return Err(
-            "Usage: record <alone|subagents|ended|killed> <folder for the raw recording>".into(),
+            "Usage: record <alone|subagents|ended|killed|cleared> <folder for the raw recording>"
+                .into(),
         );
     };
     record(name, Path::new(raw))?;

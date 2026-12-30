@@ -162,7 +162,7 @@ fn check_with(name: &str, line: &str) -> Vec<Finding> {
 #[test]
 fn recordings_hold_nothing_private() {
     for system in schema::SYSTEMS {
-        for name in schema::NAMES {
+        for name in schema::all_names() {
             assert!(
                 folder()
                     .join(system)
@@ -433,6 +433,32 @@ fn a_chat_of_the_claude_app_can_be_cleaned() {
     let cleaned = clean::recording(false, "alone", &raw).unwrap();
     assert!(cleaned.contains("\"local_00000000-0000-4000-8000-000000000001\""));
     assert!(!cleaned.contains("3f2b8c1e"));
+}
+
+#[test]
+fn where_a_chat_comes_from_stays_and_how_the_user_logged_in_does_not() {
+    let (starter, child) = (
+        "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b",
+        "7c1d2e3f-1a2b-4c3d-8e4f-5a6b7c8d9e0f",
+    );
+    let raw = [
+        json!({"folder": "/x"}),
+        json!({"ms": 1, "event": "append", "line": {"type": "session-owner", "via": "mquill"}}),
+        json!({"ms": 2, "event": "append", "line": {"type": "derived-from", "v": 1, "sessionId": child, "sessions": [
+            {"type": "claude_code_session", "id": starter, "via": "launch", "started": child, "note": "mquill"},
+            {"type": "unknown", "id": null, "via": "launch", "started": child}]}}),
+    ]
+    .map(|line| line.to_string())
+    .join("\n");
+    let cleaned = clean::recording(false, "cleared", &raw).unwrap();
+    for private in ["mquill", "3f2b8c1e", "7c1d2e3f"] {
+        assert!(!cleaned.contains(private), "Still there: {private}");
+    }
+    let line: Value = serde_json::from_str(cleaned.lines().nth(1).unwrap()).unwrap();
+    let line = &line["line"];
+    assert_eq!(line["sessions"][0]["started"], line["sessionId"]);
+    assert_ne!(line["sessions"][0]["id"], line["sessionId"]);
+    assert_eq!(line["sessions"][1]["id"], Value::Null);
 }
 
 #[cfg(unix)]

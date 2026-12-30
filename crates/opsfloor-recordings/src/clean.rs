@@ -57,6 +57,10 @@ impl Cleaner {
             if field == "message" && !matches!(kind, Some("user" | "assistant")) {
                 continue;
             }
+            // There it says how the user logged in. In all other places it says where a chat comes from
+            if field == "via" && kind == Some("session-owner") {
+                continue;
+            }
             if is_tool
                 && field == "name"
                 && !value

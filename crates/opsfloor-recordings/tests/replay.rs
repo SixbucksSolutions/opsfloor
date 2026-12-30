@@ -64,9 +64,50 @@ fn a_killed_chat_finishes_nothing() {
 }
 
 #[test]
+fn a_chat_that_an_agent_starts_names_the_session_that_ran_the_command() {
+    for system in SYSTEMS {
+        // Who ran a `claude` in the background, and whom each new chat names, both in the order of time
+        let (mut ran, mut named, mut cleared) = (Vec::new(), Vec::new(), Vec::new());
+        for event in load(system, "cleared").unwrap() {
+            let Change::Append { line, .. } = &event.change else {
+                continue;
+            };
+            let blocks = line["message"]["content"].as_array();
+            if blocks
+                .into_iter()
+                .flatten()
+                .any(|block| block["input"]["run_in_background"] == true)
+            {
+                ran.push(line["sessionId"].clone());
+            }
+            if line["type"] == "derived-from" {
+                let [entry] = line["sessions"].as_array().unwrap().as_slice() else {
+                    panic!("Each chat here names one other: {system}");
+                };
+                if entry["via"] == "clear" {
+                    cleared.push(entry["id"].clone());
+                } else {
+                    assert_eq!(entry["via"], "subprocess", "{system}");
+                    assert_eq!(entry["started"], line["sessionId"], "{system}");
+                    named.push(entry["id"].clone());
+                }
+            }
+        }
+        assert_eq!(named, ran, "{system}");
+        // The first one was cleared after it, and the second one had been cleared twice before
+        let [first, second] = named.as_slice() else {
+            panic!("Two chats were started: {system}");
+        };
+        assert_eq!(cleared.len(), 2, "{system}");
+        assert_eq!(cleared.first(), Some(first), "{system}");
+        assert!(!cleared.contains(second), "{system}");
+    }
+}
+
+#[test]
 fn a_replay_ends_with_the_files_that_claude_left() {
     for system in SYSTEMS {
-        for name in schema::NAMES {
+        for name in schema::all_names() {
             let root = std::env::temp_dir().join(format!(
                 "opsfloor-replay-{system}-{name}-{}",
                 std::process::id()

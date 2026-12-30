@@ -3,7 +3,7 @@
 //! This is the second layer. The closed list of [`crate::schema`] refuses all that it does not know. This one looks at the
 //! text alone, so that it still holds when somebody puts too much into that list, and it reads the README too.
 
-use crate::schema::{NAMES, folder_of, is_made_up_id, project_folder};
+use crate::schema::{all_names, folder_of, is_made_up_id, project_folder};
 
 /// Every kind of private data that a text seems to hold. It never says the text itself.
 #[must_use]
@@ -90,7 +90,7 @@ fn is_foreign_path(word: &str) -> bool {
     let parts: Vec<&str> = word.split(':').collect();
     let written = parts.windows(2).any(|pair| {
         let [before, after] = pair else { return false };
-        let ours = NAMES.iter().any(|name| {
+        let ours = all_names().any(|name| {
             after
                 .strip_prefix("/work/")
                 .and_then(|rest| rest.strip_prefix(name))
@@ -104,9 +104,7 @@ fn is_foreign_path(word: &str) -> bool {
         piece
             .split_once("--")
             .is_some_and(|(drive, rest)| is_drive(drive) && goes_on(rest))
-            && !NAMES
-                .iter()
-                .any(|name| piece == project_folder(&folder_of(true, name)))
+            && !all_names().any(|name| piece == project_folder(&folder_of(true, name)))
     });
     written || named
 }
