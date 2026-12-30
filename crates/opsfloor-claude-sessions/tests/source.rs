@@ -507,6 +507,29 @@ async fn the_list_is_asked_about_a_file_that_nobody_understands() {
     }
 }
 
+/// So a new way to write the start does not make every session disappear, which would look calm.
+#[tokio::test]
+async fn the_list_can_vouch_for_a_process_whose_start_does_not_fit() {
+    let claude = Claude::new();
+    let mut program = Program::start();
+    program.started = 1;
+    let list = claude.0.path().join("list.json");
+    let listed = json!([{"pid": program.child.id(), "sessionId": "one", "status": "idle"}]);
+    fs::write(&list, listed.to_string()).unwrap();
+    let (command, args) = prints(&list);
+    let mut watching = Watching::start(claude.source().with_list(command, args)).await;
+    for (status, does) in [
+        (program.status("one", "idle"), IDLE),
+        (program.waits_for("one", "permission prompt"), PERMISSION),
+        (program.status("one", "busy"), WORKING),
+    ] {
+        claude.write(&program, &status.to_string());
+        watching.until(&[("one", does)]).await;
+    }
+    program.kill();
+    watching.until(&[]).await;
+}
+
 #[tokio::test]
 async fn a_session_that_only_the_list_knows_is_unknown() {
     let claude = Claude::new();

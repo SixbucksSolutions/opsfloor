@@ -12,8 +12,10 @@ pub(crate) use system::{Handle, find};
 pub(crate) enum Found {
     /// It runs. Without a handle, the system does not tell us when it ends.
     Runs(Option<Handle>),
-    /// It does not run. Its number may belong to another one by now.
+    /// It does not run.
     Ended,
+    /// A process with this number runs, and it did not start at that moment.
+    Another,
 }
 
 /// How waiting for the end of a process ended.
@@ -82,25 +84,27 @@ mod system {
             Err(_why) => None,
         };
         match fs::read_to_string(format!("/proc/{pid}/stat")) {
-            Ok(stat) if !fits(&stat, started) => Found::Ended,
+            Ok(stat) if has_ended(&stat) => Found::Ended,
+            Ok(stat) if !fits(&stat, started) => Found::Another,
             Err(why) if why.kind() == ErrorKind::NotFound => Found::Ended,
             _ => Found::Runs(handle),
         }
     }
 
-    /// Whether this is a process that runs and that started then. The name of the program stands in brackets and can hold
-    /// anything, so what follows is counted from the last one.
+    /// The fields of the file from the third on. The name of the program stands before them in brackets, and can hold anything.
+    fn fields(stat: &str) -> impl Iterator<Item = &str> {
+        let (_, fields) = stat.rsplit_once(')').unwrap_or_default();
+        fields.split_ascii_whitespace()
+    }
+
+    /// A process that has ended stays there until its parent looks at it.
+    fn has_ended(stat: &str) -> bool {
+        matches!(fields(stat).next(), Some("Z" | "X"))
+    }
+
+    /// The start is field 22.
     fn fits(stat: &str, started: Option<u64>) -> bool {
-        let Some((_, fields)) = stat.rsplit_once(')') else {
-            return true;
-        };
-        let mut fields = fields.split_ascii_whitespace();
-        // Field 3 of the file. One that has ended stays there until its parent looks at it.
-        if matches!(fields.next(), Some("Z" | "X")) {
-            return false;
-        }
-        // Field 22
-        let began: Option<u64> = fields.nth(18).and_then(|began| began.parse().ok());
+        let began: Option<u64> = fields(stat).nth(19).and_then(|began| began.parse().ok());
         started.is_none() || began.is_none() || began == started
     }
 
@@ -120,7 +124,8 @@ mod system {
 
         #[test]
         fn one_that_waits_for_its_parent_has_ended() {
-            assert!(!fits(&STAT.replace(" S ", " Z "), Some(298_443)));
+            assert!(has_ended(&STAT.replace(" S ", " Z ")));
+            assert!(!has_ended(STAT));
         }
     }
 }
@@ -161,7 +166,7 @@ mod system {
             ProcessRefreshKind::nothing(),
         );
         match system.process(pid) {
-            Some(process) if !fits(process.start_time(), started) => Found::Ended,
+            Some(process) if !fits(process.start_time(), started) => Found::Another,
             Some(_process) => Found::Runs(Some(Handle { pid, system })),
             None if system.process(own).is_some() => Found::Ended,
             // Not even our own process was found, so this says nothing about any other.

@@ -11,9 +11,9 @@
 //! |---|---|
 //! | A session starts or changes | Claude Code writes `sessions/<pid>.json`, and the system reports each write |
 //! | A session ends | The system reports that its process ended. After a kill, the file stays as it was |
-//! | A file cannot be understood | `claude agents --json`, which is documented and the files are not. It is asked once |
+//! | What a file means, when it cannot be understood or its process did not start when it says | `claude agents --json`, asked once. It is documented, and the files are not |
 //!
-//! Nothing is asked on a timer, with one exception: a process that the system does not let us wait for is looked at with each
+//! The list is also asked once at the start. Nothing is asked on a timer, with one exception: a process that the system does not let us wait for is looked at with each
 //! heartbeat. Nobody has seen one yet.
 //!
 //! # When a file says nothing

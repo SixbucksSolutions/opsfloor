@@ -20,7 +20,7 @@ tracing.workspace = true
 
 # How the system tells that a process has ended. On Linux `sysinfo` would ask every 10 ms, and on Windows it waits.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "=1.1.7", features = ["event", "process"] }
+rustix.workspace = true
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 sysinfo.workspace = true

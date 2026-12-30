@@ -30,6 +30,8 @@ struct Program {
     folder: Option<String>,
     open_url: Option<String>,
     state: State,
+    /// The start in its file is not that of the process, and the list says that it runs all the same. Then the number has to do.
+    is_vouched_for: bool,
     /// Whether the system tells us when it ends.
     is_waited_for: bool,
 }
@@ -175,26 +177,25 @@ impl Sessions {
     /// Takes in what the list says. A file that changed since it was asked is newer, and wins.
     pub(crate) fn hear(&mut self, listed: Vec<Listed>) {
         let asked = std::mem::take(&mut self.asked);
-        let mut unnamed = asked.clone();
         for entry in listed {
-            unnamed.remove(&entry.pid);
-            if asked.contains(&entry.pid) {
-                self.hear_of_unclear(entry);
-            } else if let Some(program) = self.programs.get(&entry.pid) {
-                let before = self.states_when_asked.get(&entry.pid);
+            let pid = entry.pid;
+            if asked.contains(&pid) {
+                self.hear_of_unsure(entry);
+            } else if let Some(program) = self.programs.get(&pid) {
+                let before = self.states_when_asked.get(&pid);
                 if before == Some(&program.state) && entry.state != program.state {
                     warn!(
-                        pid = entry.pid,
+                        pid,
                         "The status file and the list of Claude's sessions do not agree"
                     );
                 }
-            } else if self.read(entry.pid) == Reading::Missing {
+            } else if self.read(pid) == Reading::Missing {
                 // Without a file, nothing tells us when its status changes. So what the list says would soon be wrong.
-                self.believe(entry.pid, record_of(entry, None, State::Unknown));
+                self.set(pid, record_of(entry, None), State::Unknown, true);
             }
         }
-        for pid in unnamed {
-            if !self.programs.contains_key(&pid) {
+        for pid in asked {
+            if !self.programs.contains_key(&pid) && self.read(pid) == Reading::Unclear {
                 warn!(
                     pid,
                     "A status file names no session, and neither does the list"
@@ -203,22 +204,24 @@ impl Sessions {
         }
     }
 
-    /// The list has something about a process whose file says nothing, or something that we do not know.
-    fn hear_of_unclear(&mut self, entry: Listed) {
-        let (pid, state) = (entry.pid, entry.state);
+    /// The list has something about a process that we asked about. What can be read in its file still wins.
+    fn hear_of_unsure(&mut self, entry: Listed) {
+        let (pid, listed) = (entry.pid, entry.state);
         match self.read(pid) {
-            Reading::Clear(record) if record.state.is_some_and(|it| it != State::Unknown) => {
-                self.believe(pid, record);
-            }
-            Reading::Clear(record) if record.session == entry.session => {
-                self.set(pid, record, state);
+            Reading::Clear(record) => {
+                let is_same = record.session == entry.session;
+                match record.state {
+                    Some(state) if state != State::Unknown => self.set(pid, record, state, is_same),
+                    _ if is_same => self.set(pid, record, listed, true),
+                    // The process goes on with another session by now.
+                    _ => {}
+                }
             }
             Reading::Unclear => {
-                let record = record_of(entry, self.programs.get(&pid), state);
-                self.set(pid, record, state);
+                let record = record_of(entry, self.programs.get(&pid));
+                self.set(pid, record, listed, true);
             }
-            // The system reports that it is gone, or names another session now.
-            Reading::Missing | Reading::Clear(_) => {}
+            Reading::Missing => {}
         }
     }
 
@@ -264,7 +267,7 @@ impl Sessions {
             .collect();
         for (pid, token, started) in unwaited {
             match find(pid, started) {
-                Found::Ended => self.forget(pid),
+                Found::Ended | Found::Another => self.forget(pid),
                 Found::Runs(handle) => {
                     let is_waited_for = self.wait_for(pid, token, handle);
                     if let Some(program) = self.programs.get_mut(&pid) {
@@ -322,35 +325,51 @@ impl Sessions {
         if state == State::Unknown {
             self.unsure.insert(pid);
         }
-        self.set(pid, record, state);
+        self.set(pid, record, state, false);
     }
 
-    fn set(&mut self, pid: u32, record: Record, state: State) {
+    /// `is_listed` says that the list names this session for this process.
+    fn set(&mut self, pid: u32, record: Record, state: State, is_listed: bool) {
         let known = self
             .programs
             .get(&pid)
-            .filter(|program| program.started == record.started)
-            .map(|program| (program.token, program.is_waited_for));
-        let (token, is_waited_for) = match known {
-            Some(known) => known,
-            None => match find(pid, record.started) {
+            .filter(|program| program.is_vouched_for || program.started == record.started)
+            .map(|program| (program.token, program.is_vouched_for, program.is_waited_for));
+        let (token, is_vouched_for, is_waited_for) = if let Some(known) = known {
+            known
+        } else {
+            let mut found = find(pid, record.started);
+            let is_vouched_for = is_listed && matches!(found, Found::Another);
+            if is_vouched_for {
+                found = find(pid, None);
+            }
+            match found {
                 // A file that a killed program left, or one that ends right now.
                 Found::Ended => {
                     self.unsure.remove(&pid);
                     return;
                 }
+                // Most likely such a file too, and its number is used again. But if a new version of Claude Code writes the start
+                // in another way, every session would be missing, and that would look calm. So the list has to say.
+                Found::Another => {
+                    if !is_listed {
+                        self.unsure.insert(pid);
+                    }
+                    return;
+                }
                 Found::Runs(handle) => {
                     let token = self.next_token;
                     self.next_token += 1;
-                    (token, self.wait_for(pid, token, handle))
+                    (token, is_vouched_for, self.wait_for(pid, token, handle))
                 }
-            },
+            }
         };
         self.programs.insert(
             pid,
             Program {
                 token,
-                started: record.started,
+                started: record.started.filter(|_| !is_vouched_for),
+                is_vouched_for,
                 session: record.session,
                 folder: record.folder,
                 open_url: record.open_url,
@@ -378,12 +397,12 @@ impl Sessions {
 }
 
 /// A record made of an entry of the list, and of what was known about the process before.
-fn record_of(entry: Listed, known: Option<&Program>, state: State) -> Record {
+fn record_of(entry: Listed, known: Option<&Program>) -> Record {
     let known = known.filter(|known| known.session == entry.session);
     Record {
         session: entry.session,
         started: known.and_then(|known| known.started),
-        state: Some(state),
+        state: Some(entry.state),
         folder: entry.folder,
         open_url: known.and_then(|known| known.open_url.clone()),
         is_here: true,
