@@ -24,6 +24,12 @@ Every story of a turn starts at the same moment, and every story of a turn block
 | T03 | `#0051` one running program | 3 |
 | T04 | `#0029`, Terry's demo | None new |
 
+## Where it stands
+
+On 2026-12-29 at 11:12pm Eastern, T01, T02 and T03 were merged and in Ready For Review. `#0029`, Terry's demo, is in Needs Terry, with its steps in a comment.
+Terry asked for all leases to end that night, so both hosts are stopped. The Windows test host and its disk are deleted, and the Linux host's disk stays. The keeper
+takes the Linux lease again for the demo, with the line in [AGENTS.md](../AGENTS.md). Small findings for later are on `#0053`.
+
 ## Who does what
 
 Since 2026-12-29 there are two sessions, as in agentspace and Xpired. They talk by `SendMessage`. What matters also goes on a card.
