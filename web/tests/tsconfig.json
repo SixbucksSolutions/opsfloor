@@ -1,0 +1,6 @@
+{
+  // The tests of the page as a whole. They run in Node, and only what they tell a browser to do runs in one.
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": { "lib": ["esnext"], "types": ["node"] },
+  "include": ["."]
+}

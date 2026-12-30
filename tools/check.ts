@@ -20,11 +20,23 @@ import { each, nodeNotice, root } from "./run.ts";
 
 interface Verdict {
   readonly name: string;
-  readonly verdict: "Failed" | "Passed" | "Skipped";
+  /** `Skipped` has nothing to look at. `Not run` could not run on this computer, so nobody knows what it would have said. */
+  readonly verdict: "Failed" | "Not run" | "Passed" | "Skipped";
 }
 
 function seconds(since: number): string {
   return `${((performance.now() - since) / 1000).toFixed(1)} s`;
+}
+
+/** What an answer comes to. Only a person's computer may lack what a check needs. */
+export function verdictOf(
+  { status, skipped }: Answer,
+  onGitHub: boolean,
+): Verdict["verdict"] {
+  if (status === 0) {
+    return "Passed";
+  }
+  return skipped !== undefined && !onGitHub ? "Not run" : "Failed";
 }
 
 /** Runs one check and prints its line, with what it said when it failed. */
@@ -37,14 +49,14 @@ async function report(
     status: 1,
     output: `The check itself broke: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
   }));
-  const verdict = answer.status === 0 ? "Passed" : "Failed";
+  const verdict = verdictOf(answer, isCi(process.env["CI"]));
   // One call, so that the lines of two checks that end together do not mix.
   const said =
-    verdict === "Failed"
-      ? `${answer.output.trimEnd() || "It said nothing."}\n\n`
-      : "";
+    verdict === "Passed"
+      ? ""
+      : `${answer.output.trimEnd() || "It said nothing."}\n\n`;
   process.stdout.write(
-    `${verdict}   ${name.padEnd(16)} ${seconds(start).padStart(7)}\n${said}`,
+    `${verdict.padEnd(8)} ${name.padEnd(16)} ${seconds(start).padStart(7)}\n${said}`,
   );
   return { name, verdict };
 }
@@ -203,14 +215,21 @@ async function main(words: readonly string[]): Promise<number> {
     );
   }
   const verdicts = await runAll(chosen);
-  const failed = verdicts
-    .filter(({ verdict }) => verdict === "Failed")
-    .map(({ name }) => name);
-  const ran = verdicts.filter(({ verdict }) => verdict !== "Skipped").length;
+  const having = (wanted: Verdict["verdict"]): string[] =>
+    verdicts
+      .filter(({ verdict }) => verdict === wanted)
+      .map(({ name }) => name);
+  const failed = having("Failed");
+  const notRun = having("Not run");
+  const ran = failed.length + having("Passed").length;
+  const but =
+    notRun.length === 0
+      ? ""
+      : `. NOT RUN on this computer, see above: ${notRun.join(", ")}`;
   console.log(
     failed.length === 0
-      ? `Passed: All ${ran} checks (${seconds(start)})`
-      : `Failed: ${failed.length} of ${ran} checks (${seconds(start)}): ${failed.join(", ")}`,
+      ? `Passed: ${notRun.length === 0 ? "All " : ""}${ran} checks (${seconds(start)})${but}`
+      : `Failed: ${failed.length} of ${ran} checks (${seconds(start)}): ${failed.join(", ")}${but}`,
   );
   return failed.length === 0 ? 0 : 1;
 }

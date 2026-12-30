@@ -18,7 +18,10 @@ import { npmCommand, pythonTool, svelteTypes } from "./install.ts";
 import { type Options, type Result, root, run, runOver } from "./run.ts";
 
 /** What a check says. An empty text is success, and any other says what is wrong. */
-export type Answer = Pick<Result, "output" | "status">;
+export interface Answer extends Pick<Result, "output" | "status"> {
+  /** Why the check could not run on this computer, and what to do about it. On GitHub that is a failure. */
+  readonly skipped?: string;
+}
 
 export interface Check {
   readonly name: string;
@@ -48,6 +51,16 @@ async function npmScript(
 ): Promise<Result> {
   const [program, ...words] = npmCommand();
   return run(program, [...words, "run", "--silent", name, ...more], inWeb);
+}
+
+/** The status with which web/tests/browser/run.ts says that no browser runs here. */
+const noBrowser = 75;
+
+async function browserTests(): Promise<Answer> {
+  const answer = await npmScript("test:browser");
+  return answer.status === noBrowser
+    ? { ...answer, skipped: answer.output }
+    : answer;
 }
 
 async function buildPage(): Promise<Answer> {
@@ -297,18 +310,19 @@ export const checks: readonly Check[] = [
   },
   {
     name: "web-types",
-    what: "TypeScript 7 over web/ and its Vite settings",
+    what: "TypeScript 7 over web/, its Vite settings and its tests",
     languages: ["typescript"],
     run: async (): Promise<Answer> => {
       const tsc = "web/node_modules/typescript/bin/tsc";
-      const [page, vite] = await Promise.all([
+      const [page, vite, tests] = await Promise.all([
         // The word lets TypeScript start the package that turns a Svelte file into TypeScript.
         node(tsc, ["-p", "web", "--runExternalCode"]),
         node(tsc, ["-p", "web/tsconfig.node.json", "--noEmit"]),
+        node(tsc, ["-p", "web/tests"]),
       ]);
       return {
-        status: page.status || vite.status,
-        output: page.output + vite.output,
+        status: page.status || vite.status || tests.status,
+        output: page.output + vite.output + tests.output,
       };
     },
   },
@@ -335,6 +349,12 @@ export const checks: readonly Check[] = [
     what: "The page's tests",
     languages: ["svelte"],
     run: async () => npmScript("test"),
+  },
+  {
+    name: "web-browser",
+    what: "The page's tests in a real browser, which it downloads once",
+    languages: ["svelte"],
+    run: browserTests,
   },
   {
     name: "typescript-lint",
