@@ -236,6 +236,8 @@ pub type Running = Pin<Box<dyn Future<Output = Result<(), Box<dyn Error + Send +
 ///
 /// - It MUST push a change when it happens. It MUST NOT ask on a timer where the system can tell it.
 /// - Its first report MUST be a [`Report::Snapshot`], also when it knows of no agent.
+/// - It MUST get over by itself what it can get over, such as a lost event: it reads everything again and reports a new
+///   [`Report::Snapshot`]. It MUST end with an error only when it cannot go on, since nobody starts it again.
 /// - It MUST report at least every [`HEARTBEAT_EVERY`]. The heartbeat MUST come from the same loop that watches, so that a source
 ///   that hangs falls silent.
 /// - It MUST NOT send any text of a chat, except a session's title (docs/adr/0006).

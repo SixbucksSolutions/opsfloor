@@ -60,8 +60,10 @@ A Claude session is seen by two sources, and each field has one owner:
   source of its title hangs. Its number of commands turns `null`, since an old count would be a guess. An old title stays.
 - **A machine says whether all of its sources report.** Without that, an empty list would look calm while nobody is watching.
 - **A source that starts again reports everything first.** Who is not in it has ended meanwhile.
-- **Nobody starts a source again that has ended with an error.** So a source SHOULD try again by itself, and SHOULD end only when it can never go
-  on. The API MUST log the error. The source's agents turn `unknown` after the 45 seconds, as with any silence.
+- **Nobody starts a source again that has ended with an error.** The API MUST log the error, and the source's
+  agents turn `unknown` after the 45 seconds, as with any silence.
+- **So a source MUST get over by itself what it can get over,** such as a lost event or a folder that is gone for a moment. It then reads
+  everything again and reports a `Snapshot`, which it MAY do at any time. It MUST end only when it cannot go on.
 - **Time is measured with a clock that nobody can set.** The one that people read is only shown.
 
 ## The fake source
