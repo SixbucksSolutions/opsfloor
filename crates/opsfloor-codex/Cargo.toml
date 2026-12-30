@@ -8,7 +8,6 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
-# What the story that fills this crate can be seen to need. It MAY take out what it does not use.
 [dependencies]
 jiff.workspace = true
 opsfloor-core.workspace = true
