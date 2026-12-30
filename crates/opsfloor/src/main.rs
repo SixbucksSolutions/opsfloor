@@ -46,7 +46,12 @@ use crate::{
     say::{Clock, say, say_wrong},
 };
 
-/// How many threads serve the pages. It is one person's page, and each thread costs memory.
+/// How many threads serve the pages. Without a number, Tokio starts one for each core, and each takes 2 MB before it has done anything.
+///
+/// One would do: with three open pages, 500 answers took as long with one as with two, four or 32 (0.06 ms the middle one, 0.12 ms the longest, on
+/// 2026-12-30). The second is for the day when something holds the first one, such as a window that takes no more output.
+///
+/// No source runs here. Each has a thread of its own, and reads files on further ones that come and go (`opsfloor-api`).
 const THREADS: usize = 2;
 
 /// How long an answer that is on its way has at the end. An open page never ends by itself, so with one it always takes this long.

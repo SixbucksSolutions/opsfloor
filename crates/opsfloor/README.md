@@ -14,6 +14,7 @@ A drill makes one of OpsFloor's sources silent on purpose, to see that the page 
 3. **Let it speak again:** `opsfloor --speak claude-sessions@laptop`. Everything is right at once, with what happened in the silence.
 4. **End the drill:** stop OpsFloor, and start it as usual. The next start knows nothing of it.
 
+- **The sources are** `claude-sessions@laptop`, `claude-details@laptop`, `codex-threads@laptop` and `localswim`. When Codex is not there, its source still reports, and can be silenced too.
 - **`opsfloor` stands for the whole path of the program,** as OpsFloor's window shows it. `npm start` SHOULD NOT be used for steps 2 and 3, since it builds
   first, and Windows does not replace a program that runs.
 - **Several sources go into one command:** `--silence <source> --silence <source>`. When one name is wrong, nothing changes.

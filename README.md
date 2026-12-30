@@ -9,8 +9,8 @@ room for a third lab later.
 
 ## Status
 
-**Two sprints are built,** and the demo of the second is next. OpsFloor shows every Claude Code agent on this computer in one tree, with its status, the moment it changes. Beside it is a
-light that says whether anybody needs you, from the agents' prompts and from the cards of localswim. Codex, other machines and the chat come in the next sprints.
+**Three sprints are built,** and the demo of the third is next. OpsFloor shows every agent of Claude Code and of Codex on this computer in one tree, with its status, the moment it changes. Beside it is a
+light that says whether anybody needs you, from the agents' prompts and from the cards of localswim. Other machines and the chat come in the next sprints.
 
 ## Start it
 
@@ -56,6 +56,13 @@ npm start
 
 On Linux and macOS it is the same, with Git, Node and rustup from wherever you get them. macOS was not tried.
 
+### With Codex
+
+- **OpsFloor finds Codex by itself,** in the folder `.codex` of your home or in the one that `CODEX_HOME` names. It only reads there. A chat shows up with its first message, and leaves when Codex lets go of it. The app keeps an idle chat open for a while.
+- **To see when Codex asks you for permission, it needs [a hook](docs/codex-hook.md),** which only you can set up, once. Without it, the light names the chats whose prompts it cannot see.
+- **Without Codex, nothing is missing.** OpsFloor's window says at the start that there is no such folder, and the light does not mind.
+- **After your yes, the light can stay yellow until the command has ended,** for a while at least: Codex does not say earlier that you answered.
+
 ## What the light means
 
 | The light | Means | The tab says |
@@ -66,7 +73,7 @@ On Linux and macOS it is the same, with Git, Node and rustup from wherever you g
 
 - **A call** is an agent that stands at a prompt, or a card in a Needs Terry lane of localswim. One agent can have several. So the light can say 3 while the header counts one agent that waits.
 - **"Answer"** opens the chat of the agent that calls. **"Open card"** is there when nobody signed the card ([how an agent signs](docs/signing-a-card.md)). "Cannot be opened here" is for
-  an agent with no chat in the Claude app, such as one of `claude -p`, and the entry says where it runs.
+  an agent with no chat in an app, such as one of `claude -p`, and the entry says where it runs.
 - **"May still need you"** stands at a call whose source went silent. OpsFloor does not know whether it still waits.
 - **The tape comes up to 45 seconds after the news stopped.** Until then the light shows what it knew last.
 - **Without localswim,** the agents are there and the light is caution tape, or yellow with a plus. On Windows, OpsFloor finds localswim by itself, also when that starts later. Elsewhere it needs
@@ -95,6 +102,7 @@ kanban board, which stays the only place where cards are kept.
 | [docs/vision.md](docs/vision.md) | What Terry wants and why, in his words |
 | [docs/design.md](docs/design.md) | How the MVP is built, and its nine sprints |
 | [docs/contract.md](docs/contract.md) | How the parts of the code meet, whose place is where, and the commands |
+| [docs/codex-hook.md](docs/codex-hook.md) | How you set up the hook for Codex, so that the light sees its prompts |
 | [docs/signing-a-card.md](docs/signing-a-card.md) | How an agent signs its card, so that "Answer" opens its chat |
 | [docs/handoff-mvp-sprint03.md](docs/handoff-mvp-sprint03.md) | Where things stand, and what sprint 03 needs |
 | [docs/adr/](docs/adr/README.md) | The decisions so far, each with its reason |
