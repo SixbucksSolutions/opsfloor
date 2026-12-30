@@ -16,18 +16,21 @@ use std::{
 use jiff::Timestamp;
 use opsfloor_codex_hook::{Note, Notes};
 
-/// The most that Codex ever waits for us. It takes some milliseconds, unless the input or the disk hangs.
-const LIMIT: Duration = Duration::from_millis(500);
+/// The most that the program takes. It needs some milliseconds, so only an input or a disk that hangs ever gets here.
+///
+/// It MUST be long enough for a slow computer: at the limit there is no note, and then OpsFloor stays calm while a person is asked. Half
+/// a second was too short for a debug build and a command of 4 MB on busy cores. It MUST also end before Codex stops the hook, which is
+/// after 5 seconds by our entry in `hooks.json`, and on Windows the start of PowerShell is in those.
+const LIMIT: Duration = Duration::from_secs(3);
 
 fn main() -> ExitCode {
-    let at = Timestamp::now();
     // Even a mistake of ours is silent.
     panic::set_hook(Box::new(|_| {}));
     let (done, ended) = mpsc::channel::<()>();
     let work = thread::Builder::new().spawn(move || {
         // Dropped at the end, also after a panic.
         let _done = done;
-        leave_a_note(at)
+        leave_a_note()
     });
     if work.is_ok() {
         // Nothing is ever sent. It returns when the work has ended, or at the limit, and then the work ends with the program.
@@ -37,8 +40,8 @@ fn main() -> ExitCode {
 }
 
 /// Nobody hears why it ends early: there is nobody to tell.
-fn leave_a_note(at: Timestamp) -> Option<()> {
-    let note = Note::hear(io::stdin(), at, process::id())?;
+fn leave_a_note() -> Option<()> {
+    let note = Note::hear(io::stdin(), Timestamp::now, process::id())?;
     let notes = Notes::of_this_user()?;
     notes.leave(&note).ok()?;
     notes.tidy_after(&note).ok()

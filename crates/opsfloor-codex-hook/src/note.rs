@@ -56,7 +56,8 @@ impl Kind {
 /// What one run of the hook tells.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct Note {
-    /// When our program began, to the millisecond. Codex calls its reviewer or the person only after the hook has ended.
+    /// When our program had heard Codex and was about to leave the note, to the millisecond. Codex calls its reviewer or the person only after
+    /// the hook has ended, which is some milliseconds later, also when a slow computer took long to hear.
     pub at: Timestamp,
     /// What Codex was about to do.
     pub kind: Kind,
@@ -91,9 +92,14 @@ impl Note {
     /// An ID MUST be a UUID, as all of Codex's are. A turn or a subagent whose ID is something else is left out, and the note stays: a
     /// call that names the chat alone is better than none.
     ///
-    /// It stops at the end of the JSON value, so it does not matter whether Codex closes the pipe.
+    /// It stops at the end of the JSON value, so it does not matter whether Codex closes the pipe. Only then it asks what time it is: readers
+    /// take what happens long enough after the note for a sign that the prompt is over, so the time of hearing MUST NOT be in that.
     #[must_use]
-    pub fn hear(input: impl io::Read, at: Timestamp, process: u32) -> Option<Self> {
+    pub fn hear(
+        input: impl io::Read,
+        now: impl FnOnce() -> Timestamp,
+        process: u32,
+    ) -> Option<Self> {
         let mut input = BufReader::new(input);
         if input.fill_buf().ok()?.starts_with(MARK) {
             input.consume(MARK.len());
@@ -103,7 +109,7 @@ impl Note {
         let id = |text: Option<String>| Uuid::try_parse(&text?).ok();
         Some(Self {
             // A name has no more than milliseconds, and a note MUST be the same after it was read.
-            at: Timestamp::from_millisecond(at.as_millisecond()).ok()?,
+            at: Timestamp::from_millisecond(now().as_millisecond()).ok()?,
             kind: Kind::ALL
                 .into_iter()
                 .find(|kind| kind.event() == input.hook_event_name)?,
@@ -165,7 +171,7 @@ mod tests {
 
     fn hear(input: &str) -> Option<Note> {
         let at = Timestamp::from_nanosecond(1_798_643_165_414_999_999).unwrap();
-        Note::hear(input.as_bytes(), at, 7)
+        Note::hear(input.as_bytes(), || at, 7)
     }
 
     #[test]
