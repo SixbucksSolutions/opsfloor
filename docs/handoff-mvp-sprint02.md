@@ -9,7 +9,7 @@ now, what to do first, and what is not solved.** The rules are in [AGENTS.md](..
   `/data/opsfloor-git-repo/opsfloor`, on `main`.
 - **You own** the design, the cards, the briefs, the reviews and the merges, and you start every session on the host.
 - **The keeper is `OpsFloor keeper (laptop)`,** at Sonnet/medium. It holds the lease, does what needs the laptop, and passes on what Terry does on the board. You reach it
-  with `SendMessage`, by that name. Tell it once that your memory was cleared.
+  with `SendMessage`, by that name. `ListAgents` shows it, and the app's own list of sessions does not. Tell it once that your memory was cleared.
 - **agentspace's keeper is `Agentspace Inception keeper (laptop)`.** You MAY ask it for test hosts directly. Terry approved those requests on 2026-12-29.
 - **Terry decides.** In conversation, give Terry one step at a time ("Baby step me one thing per turn"), in a casual tone. Terry uses Chrome on Windows.
 
@@ -51,12 +51,15 @@ These came with the first task or from Terry, and hold until Terry says otherwis
 
 1. **A card has no place in our types.** A `Call` names an agent, and today every call comes from an agent that waits. A card in Needs Terry may have no agent at all.
 2. **Nobody fills an agent's `ticket`.** So we cannot say which chat "Answer" opens for a card. How to connect the two is not decided. It MUST NOT be guessed by a model
-   ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). Without a chat, a link to the card is the honest answer.
+   ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). `#0009` and `#0031` want the agent's name and its chat. What the
+   light shows for a card whose agent nobody knows is for Terry to decide. We suggest a link to the card.
 3. **OpsFloor has never talked to localswim.** Its live events are read in its code and not tried. How OpsFloor gets the token on the laptop is open.
-   - Read with the command on 2026-12-30: 15 boards are pinned. 14 have a lane that is labeled "Needs Terry", and one has none. Ours has the role `needs_input`, which may be
-     safer to look for than its label. The other boards' roles were not looked at.
+   - Read with the command on 2026-12-30: 15 boards are pinned, and there are others. 14 of the pinned ones have a lane that is labeled "Needs Terry", and one has none. Each such
+     lane that was looked at has the role `needs_input`, which may be safer to look for than its label.
+   - Whether the light reads all boards or only the pinned ones is not decided. ADR 0004 says "any localswim board".
 4. **An agent on AWS that moves a card lights it,** but has no row before sprint 04.
-5. **The light MUST NOT light for nothing.** After a long time without a file watch, a session that died shows as waiting for a moment (`#0053`). That has to be ruled out first.
+5. **The light MUST NOT light for nothing.** After a long time without a file watch, a session that died shows as waiting for a moment (`#0053`). That has to be ruled out before
+   the light can be trusted.
 6. **Nor be calm for nothing.** When Claude's folder is missing, the page is Live and says that no agent runs (`#0053`). The light has to be gray then.
 7. **Its color.** `#0009` and `#0031` say yellow for the light, and the row of sprint 01 is red. Terry's words on swimcoach were "Red is "a card in needs terry"". Ask Terry with the
    plan whether both should have one color.
@@ -64,7 +67,8 @@ These came with the first task or from Terry, and hold until Terry says otherwis
 **For the tree:**
 
 8. **Only subagents have a parent today.** That the keeper started the architect, or the architect a dev lead, comes from no source of ours. The Claude app knows it, since it nests
-   them. Where a program can read it without the app's data folder is not known. Look at that first: the tree rests on it.
+   them. Where a program can read it without the app's data folder is not known. Look at that first. In this sprint it matters for sessions that
+   both run on the laptop, such as a keeper and a dev lead that it started. The architects on AWS come in sprint 04.
 9. **Folding, the two logos and the line that says what an agent does** are not there. `NOTICE.md`, or a file like it, has to say who owns each logo.
 10. **A subagent's prompt turns the row of its session red, and not its own** ([tried](existing-tools.md#can-another-program-see-that-a-chat-in-the-claude-app-waits-for-terry)). A folded
     branch has to stand out all the same.
@@ -74,10 +78,12 @@ These came with the first task or from Terry, and hold until Terry says otherwis
 11. **"Answer" rests on a link of the form `claude://`.** The page has it already as "Open". Our notes say that nobody has clicked one yet, and it was no step of `#0029`. One click by
     Terry settles it.
 12. **Step 6 stops the news from Claude on purpose.** There is no way to do that yet, on Terry's laptop and without harm to a chat.
-13. **Step 1 needs every Needs Terry lane to be empty.** On 2026-12-30 one card was in one, on MileageDollarTracker's board, unchanged since 2026-12-19.
+13. **Step 1 needs every Needs Terry lane to be empty.** On 2026-12-30 three cards were in one: `#0191` of MileageDollarTracker, unchanged since 2026-12-19,
+    and on boards that are not pinned `#0005` of Midpoint IDP and `#0016` of TurboCull, both since 2026-11-12. They are Terry's to clear.
 
 **Also weigh:**
 
+- `#0053` is `#postmvp`, and its findings stand in its comments. Those that this sprint needs, such as 5 and 6 here, MUST move to a `#mvp` card.
 - The rest of `#0053`: the program has few tests of its own, one mistake while drawing replaces the whole list, and a test's hook is too short for a cold Windows.
 - `#0005`, the rule that tells agents when to call Terry. It stands under sprint 04, but the light of this sprint is only as good as that habit.
 - The picture to beat, in [vision.md](vision.md#the-picture-to-beat).
@@ -88,7 +94,7 @@ For the staffing plan and the AWS resource plan. All on a host with 32 vCPUs and
 
 | Turn | Stories | How long | Cores, average and most | Memory, average and most |
 |---|---|---|---|---|
-| T01 | 4, of which 2 were on the host | About 80 minutes | 2.4 and 32 | 9 and 27 GiB |
+| T01 | 4. Three dev leads worked on the host, one of them only in part | About 80 minutes | 2.4 and 32 | 9 and 27 GiB |
 | T02 | 5 | 1 hour 43 minutes | 7.4, and above 28 for 12% of the time | 33 and 59 GiB |
 | T03 | 1 | 44 minutes | 1.0 and 16.8 | 18 and 25 GiB |
 
@@ -98,6 +104,9 @@ For the staffing plan and the AWS resource plan. All on a host with 32 vCPUs and
 - **Builds go into memory,** with `CARGO_TARGET_DIR` in `/dev/shm`, one folder for each worktree. It is empty after a stop.
 - **The Windows test host was worth it.** With a GPU it has a signed-in desktop, which a real browser needs.
 
+**For sizes and prices,** agentspace's guide `docs/using-agentspace.md` is on the laptop, and not on this host. Ask OpsFloor's keeper for the sizes that fit and how their prices
+compare in percent. `#0028` has both plans of sprint 01 as an example, with the ratios of that day.
+
 ## What we learned about running a sprint
 
 - **Try each pull request on the newest `main` before you merge it.** Two that had no conflict in Git broke each other once.
@@ -105,11 +114,12 @@ For the staffing plan and the AWS resource plan. All on a host with 32 vCPUs and
 - **A test with a fixed pause fails on a slow machine,** first on GitHub's Windows.
 - **A session can be started or proposed only while Terry is at the desktop app,** and not over Remote Control. If it is refused, a dev lead can be a subagent in a worktree of its
   own, without language servers.
+- **When the last story is merged, the test hosts and their disks go,** and the leases are given back. Terry asked for that on 2026-12-29 for sprint 01.
 - **Terry alone moves a card to Completed.** The architect moves the others.
 
 ## What to do first
 
 1. Read this page, then AGENTS.md, above all "The steps of laying out an epic". Steps 1 and 2 of that list start here.
-2. Read `#0030`, `#0031`, `#0009`, `#0010`, `#0053` and `#0005` with their comments, then [design.md](design.md), [contract.md](contract.md) and ADR 0004.
+2. Read `#0030`, `#0031`, `#0009`, `#0010`, `#0053`, `#0005`, and `#0028` for its plans, with their comments, then [design.md](design.md), [contract.md](contract.md) and ADR 0004.
 3. Tell the keeper that you are back, and that it keeps the host.
 4. Plan. Write the plan on `#0030`, show it to Terry, and stop.
