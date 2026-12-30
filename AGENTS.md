@@ -62,6 +62,8 @@ agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --m
   session on the host.
 - **The keeper runs on Terry's laptop, at Sonnet/medium.** It holds the lease, does what needs the laptop, and starts every session there.
 - **The keeper MUST NOT archive, delete or stop the architect's session.**
+- **Sessions are named as agentspace's are:** `OpsFloor keeper (laptop)`, under it `OpsFloor Architect (EC2)`, and under that a dev lead for each
+  story, such as `OpsFloor Sprint01 T01-S01 dev lead`. Terry, 2026-12-29: "mirror agentspace naming".
 - [The handoff of sprint 01](docs/handoff-mvp-sprint01.md) has the details.
 
 ## Rules for the design

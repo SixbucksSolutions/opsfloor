@@ -40,7 +40,7 @@ Since 2026-12-29 there are two sessions, as in agentspace and Xpired. They talk 
 - **The keeper MUST raise each dev lead that it starts to Opus/high,** and confirm it with `get_session`, since a session starts at its
   starter's model and effort. The first prompt MUST say: start no work and end your turn, unless you run on the latest Opus.
 - **The keeper MUST pass on what Terry does on the board** to the architect at once. The watcher runs on the laptop alone.
-- **The architect reads and writes cards from the host,** with `localswim`. This was tried on 2026-12-29.
+- **The architect reads and writes cards from the host,** with `localswim`. Only reading was tried, on 2026-12-29.
 
 ## Before T01 starts
 
