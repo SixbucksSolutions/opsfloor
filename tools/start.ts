@@ -59,7 +59,7 @@ export function builtProgram(messages: string): string | undefined {
 }
 
 async function build(): Promise<string> {
-  await install(["web"]);
+  await install(["rust", "web"]);
   const page = await buildPage();
   if (page.status !== 0) {
     throw new Error(`The page could not be built.\n${page.output.trim()}`);

@@ -21,9 +21,12 @@ On Windows, use Windows' own terminal, and not the one in the Claude app. What t
 | What | How to get it |
 |---|---|
 | **Git** | `winget install Git.Git` |
-| **Node,** the version in [`.node-version`](.node-version) or a newer one | `winget install OpenJS.NodeJS` |
+| **Node,** best at the version in [`.node-version`](.node-version). With another one, OpsFloor says so and goes on. 26.12.1 worked | `winget install OpenJS.NodeJS` |
 | **The linker of Visual Studio,** which Rust needs on Windows | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` |
 | **Rust,** by rustup. It gets the right version by itself | `winget install Rustlang.Rustup` |
+
+winget knew all four names on 2026-12-29, and its Node was 26.12.1. Installing with these lines was not tried: the computers that we tried OpsFloor on had the
+programs already.
 
 Then open a new terminal, so that it finds them, and get OpsFloor:
 
@@ -42,6 +45,7 @@ npm start
   runs, and after each new start.
 - **Each start opens one more tab.** `npm start -- --no-browser` does not. A tab or a bookmark that you have already goes on working.
 - **To stop it,** press Ctrl+C in its window, or close the window. An open page says that it has no news, and goes on by itself after the next start.
+  After Ctrl+C the prompt can come back about a second before the line "OpsFloor has ended".
 - **When a browser is refused,** stop OpsFloor and start it again. That lets in the browser that opens.
 - **When it is not the browser that you want,** open the file that OpsFloor names at its start in yours. Windows can have one browser for such a file and another
   for links, and each browser has to be let in once.
