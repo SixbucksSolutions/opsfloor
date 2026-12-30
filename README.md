@@ -9,8 +9,8 @@ room for a third lab later.
 
 ## Status
 
-**The first sprint is done.** OpsFloor shows every Claude Code agent on this computer on one page, with its status, the moment it changes. The tree of
-all sites, the light for "who needs you", Codex and the chat come in the next sprints.
+**Two sprints are built,** and the demo of the second is next. OpsFloor shows every Claude Code agent on this computer in one tree, with its status, the moment it changes. Beside it is a
+light that says whether anybody needs you, from the agents' prompts and from the cards of localswim. Codex, other machines and the chat come in the next sprints.
 
 ## Start it
 
@@ -55,6 +55,28 @@ npm start
 
 On Linux and macOS it is the same, with Git, Node and rustup from wherever you get them. macOS was not tried.
 
+## What the light means
+
+| The light | Means | The tab says |
+|---|---|---|
+| **Yellow, with a number** | So many calls wait for you. With a plus, there may be more, since OpsFloor cannot see everything | "2 need you" |
+| **Calm** | Nobody needs you, and OpsFloor sees everything that it watches | "Nobody needs you" |
+| **Gray, with stripes** | OpsFloor cannot tell. Below it stands what it cannot see | "Cannot tell" |
+
+- **A call** is an agent that stands at a prompt, or a card in a Needs Terry lane of localswim. One agent can have several. So the light can say 3 while the header counts one agent that waits.
+- **"Answer"** opens the chat of the agent that calls. **"Open card"** is there when nobody signed the card ([how an agent signs](docs/signing-a-card.md)). "Cannot be opened here" is for
+  an agent with no chat in the Claude app, such as one of `claude -p`, and the entry says where it runs.
+- **"May still need you"** stands at a call whose source went silent. OpsFloor does not know whether it still waits.
+- **Gray comes up to 45 seconds after the news stopped.** Until then the light shows what it knew last.
+- **Without localswim,** the agents are there and the light is gray, or yellow with a plus. On Windows, OpsFloor finds localswim by itself, also when that starts later. Elsewhere it needs
+  `LOCALSWIM_URL` and `LOCALSWIM_TOKEN` in its environment.
+
+**Keep the tab open, and tell Chrome to leave it alone.** Chrome can put a tab that nobody looks at to sleep, to save memory, and the tab then says what it said last. In Chrome:
+Settings, Performance, "Always keep these sites active", "Add", and there `opsfloor.localhost`. That is where Chromium 161 has it (seen on 2026-12-30). What Chrome does to the tab
+without it was not tried.
+
+**To see for yourself that silence turns the light gray,** run [a drill](crates/opsfloor/README.md#a-drill).
+
 ## What it will do
 
 - **Agents on the left:** one tree of agents and their subagents, each under whoever started it, with a logo for its lab and one
@@ -72,7 +94,8 @@ kanban board, which stays the only place where cards are kept.
 | [docs/vision.md](docs/vision.md) | What Terry wants and why, in his words |
 | [docs/design.md](docs/design.md) | How the MVP is built, and its nine sprints |
 | [docs/contract.md](docs/contract.md) | How the parts of the code meet, whose place is where, and the commands |
-| [docs/handoff-mvp-sprint01.md](docs/handoff-mvp-sprint01.md) | Where sprint 01 stands, and how it starts |
+| [docs/signing-a-card.md](docs/signing-a-card.md) | How an agent signs its card, so that "Answer" opens its chat |
+| [docs/handoff-mvp-sprint02.md](docs/handoff-mvp-sprint02.md) | Where sprint 02 stands |
 | [docs/adr/](docs/adr/README.md) | The decisions so far, each with its reason |
 | [docs/existing-tools.md](docs/existing-tools.md) | What the Claude app, Codex, T3 Code and others can and cannot do |
 | [docs/call-button.md](docs/call-button.md) | Draft: how an agent says that it needs Terry |

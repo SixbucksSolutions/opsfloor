@@ -24,6 +24,16 @@ A drill makes one of OpsFloor's sources silent on purpose, to see that the page 
 - **Give an order only while OpsFloor runs.** When another program has its port, the command sends it the secret, and can say "Silenced" although nothing is. That is the
   third case in [the guard's README](../opsfloor-guard/README.md#what-it-does-not-stop), and the secret stays good until its file is deleted.
 
+### Without real cards
+
+`made-up-localswim` stands in for localswim, with three made-up cards that call when somebody says so. It never touches the real one:
+
+```
+cargo run --release -p opsfloor-localswim --example made-up-localswim -- <an empty folder>
+```
+
+It prints what OpsFloor needs in its environment, and [its code](../opsfloor-localswim/examples/made-up-localswim/main.rs) lists the orders.
+
 ### Who can silence a source
 
 - **Nobody, unless OpsFloor was started with `--drill`.** Without it, nothing stands between the sources and the API. No file, address or key changes that,

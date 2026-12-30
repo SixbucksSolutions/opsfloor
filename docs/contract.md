@@ -47,6 +47,8 @@ A Claude session is seen by two sources, and each field has one owner:
 | `opsfloor-claude-sessions` | Of a session: its status and what it waits for, `folder`, `open_url` |
 | `opsfloor-claude-details` | Of a session: `parent`, `project`, `title`, `model`, `effort`, `commands`. Of a subagent: everything, its status and `folder` too |
 
+A new session gets a second for its first status, since its file came up to 0.6 seconds before that on Linux. After that it is `unknown`.
+
 An agent's `ticket` comes from no source of agents. The floor takes it from the cards.
 
 - **The parent of a session is the session that started it,** as the lab's record says (`#0056`). A starter that does not run is still named by its child. So `parent` can hold the ID of an
@@ -134,8 +136,8 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
 - **Terry decided the second row** on 2026-12-30: a known call wins over a silent source.
 - **What a silent source said is not known anymore.** So its own calls are over with it, and come back with their old `began_at` once it speaks again. A card's call keeps its agent while the
   agents are silent.
-- **A source that has never reported is silent,** and so is one that is not there at all. Its gap then has no `name`. The program has no source of cards before `#0061`, so its light is not known
-  until then.
+- **A source that has never reported is silent,** and so is one that is not there at all. Its gap then has no `name`.
+- **The program has all three sources since `#0061`:** the two of Claude Code and `opsfloor-localswim`. Without a localswim, that one is silent from the start, and the light cannot tell.
 - **The light comes whole:** `state`, `calls`, `gaps` and `unclear` are one value, in the `snapshot`, in a `light` event at each change, and at `GET /api/v1/light`. So a page never has a call without its state.
 - **An agent needs Terry when a call names it,** also when it is idle. The tree MUST go by the calls, and not by the status `waiting` alone.
 - **A page that has lost OpsFloor shows the light as not known,** whatever it said last.
@@ -144,6 +146,9 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
 
 - **`opsfloor_api::start_drill` does what `start` does,** and tells every page that this is a drill. The page's header then says so the whole time.
 - **It gives no way to silence a source.** That is the program's (`#0060`), around the sources that it gives to the API. It MUST NOT silence one without `start_drill`.
+- **The program is started for it with `--drill`.** `--silence <source>` and `--speak <source>` then give the orders from another window ([how](../crates/opsfloor/README.md#a-drill)).
+- **They go to `POST /drill`,** with a list of `{ "source", "silent" }`. It is there only in a drill, and it is no part of the API: it is not under `/api`, not in `openapi.json`, and the page never
+  asks for it.
 - **A silenced source MUST send nothing at all,** no heartbeat either. The 45 seconds and the gray light are then the real ones. When it speaks again, it MUST report everything first, since what it
   held back is lost otherwise.
 - **It works for every kind of source,** since those of cards and those of agents have the same interface.
@@ -195,9 +200,14 @@ The types are in [`card.rs`](../crates/opsfloor-core/src/card.rs) and [`light.rs
 ### The two sides of the page
 
 - **The tree is on the left, and the light at the top of the right side.** In a narrow window the light is above the tree. `App.svelte` puts them there, and gives both all that they need.
-- **Each has a folder with its own component, words and tests:** `web/src/tree/` and `web/src/light/`. Both work already in a simple form. What each gets, and what they share, is in
+- **Each has a folder with its own component, words and tests:** `web/src/tree/` and `web/src/light/`. What each gets, and what they share, is in
   [the page's README](../web/README.md).
 - **"Needs Terry" is yellow everywhere,** by Terry's decision of 2026-12-30. The color is in `App.svelte`.
+- **A call whose source went silent says "May still need you",** and has no yellow. The page keeps its entry, since a call that went away would look answered.
+- **An entry with no link says "Cannot be opened here",** and where its agent runs.
+- **A notice of the page MUST NOT move what somebody may be about to click.** That of a lost connection lies over the end of the window.
+- **What the page has to notice by itself, such as silence, MUST run on `everySecond` of `web/src/seconds.ts`.** Chrome runs the timers of a page that nobody sees once a minute (tried on 2026-12-30 with
+  Chromium 161). A worker's go on.
 - **A link of an agent and a link of a card have different rules,** both in `web/src/words.ts`. localswim's boards are at `http://127.0.0.1`, which a card's link MAY use and an agent's MUST NOT.
 - **The page may show its own images,** as files. The policy refuses an image inside of a `data:` address, so Vite is told to make none.
 
