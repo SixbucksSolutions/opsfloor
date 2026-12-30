@@ -193,7 +193,7 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 - **`approvals_reviewer` in the file MUST NOT be used.** After a switch it was wrong in both directions.
 - **`codex exec` answers by itself** (`answers_itself`), so such a thread never waits for permission.
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
-- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. Our own hook gives up after half a second and leaves no note then, so a slow machine can miss a prompt with a very long command: seen once on 2026-12-30, in the test with 4 MB on GitHub's Windows. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
+- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. Our own hook gives up after 3 seconds and leaves no note then. Only an input or a disk that hangs should take so long: a release build read a command of 4 MB in about 0.1 seconds with four busy programs on each core (measured on 2026-12-30 on Linux and on GitHub's Windows). And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
 - **A prompt is over with the output of the call in which Codex asked,** and at the latest with the turn that was open when it was asked. While a person is asked, Codex holds back the output of each `exec` and `wait` of that thread (read in its
   source at 0.180.0, and tried on 2026-12-30 on Linux). So such an output that comes after the prompt says that nothing waits anymore. It comes at once after a denial. After a yes it comes when the command has ended, or when the call gives
   back what it has so far: 30 seconds after an `exec` began and 10 seconds after a `wait` did, unless the model asks for another time (read).
@@ -235,8 +235,9 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 A source sets `prompts_unseen` on an agent when it knows that a prompt of it would not be noticed. For Codex:
 
 - **A chat is judged by the last turn that a person's message started** (`Thread::last_turn_of_a_person`): when the hook has noted no turn of that chat at or after the beginning of that one, it is not set up, not trusted or off. `Thread::misses_prompts` holds the rule. The hook does not run at the start of a turn that a subagent's answer began (tried by `#0084`).
-- **Any note of a turn of that chat since then will do, and not only that turn's own.** A person who writes into a turn that a subagent's answer began makes a new note, and the hook then deletes
-  the older one.
+- **Any note of a turn of that chat since then will do, and not only that turn's own.** A person who writes into a turn that a subagent's answer began makes a new note.
+- **The hook deletes a prompt's note only when a note of an earlier turn of its thread came after it, and every note after 30 days.** So a note that is there says nothing about whether the prompt still waits. A note that is gone was over, but for a clock
+  that was set back.
 - **It is `true` while the chat is in a turn,** of a person or not. An idle one cannot ask.
 - **A subagent is judged by its chat,** and it is `true` while the subagent itself is in a turn.
 - **It is `false` for a thread that answers its prompts by itself.**
