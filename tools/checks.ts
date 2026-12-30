@@ -4,6 +4,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -13,7 +14,7 @@ import path from "node:path";
 import process from "node:process";
 import { everyFile, type File, type Language } from "./files.ts";
 import { generated, outdated } from "./generate.ts";
-import { npmCommand, pythonTool } from "./install.ts";
+import { npmCommand, pythonTool, svelteTypes } from "./install.ts";
 import { type Options, type Result, root, run, runOver } from "./run.ts";
 
 /** What a check says. An empty text is success, and any other says what is wrong. */
@@ -70,6 +71,23 @@ async function buildPage(): Promise<Answer> {
 // it with the tests. So they get a folder of their own, and run beside the tests.
 const target = path.resolve(root, process.env["CARGO_TARGET_DIR"] ?? "target");
 const lintTarget = { env: { CARGO_TARGET_DIR: path.join(target, "lint") } };
+
+async function svelteCheck(): Promise<Answer> {
+  const types = path.join(root, svelteTypes);
+  const before = readFileSync(types);
+  const answer = await node(
+    "web/node_modules/svelte-check/bin/svelte-check",
+    ["--fail-on-warnings", "--tsconfig", "tsconfig.json"],
+    inWeb,
+  );
+  // Other checks read this file now. That fails only once in a while, so it is said each time.
+  return readFileSync(types).equals(before)
+    ? answer
+    : {
+        status: 1,
+        output: `${answer.output}svelte-check changed ${svelteTypes} while other checks read it. editSvelteTypes in tools/install.ts MUST have it done before.\n`,
+      };
+}
 
 async function eslint(files: readonly string[]): Promise<Answer> {
   const folder = path.join(root, "tools/typescript6");
@@ -298,12 +316,7 @@ export const checks: readonly Check[] = [
     name: "web-svelte",
     what: "svelte-check: Types, markup, accessibility and CSS of the Svelte files",
     languages: ["svelte"],
-    run: async () =>
-      node(
-        "web/node_modules/svelte-check/bin/svelte-check",
-        ["--fail-on-warnings", "--tsconfig", "tsconfig.json"],
-        inWeb,
-      ),
+    run: svelteCheck,
   },
   {
     name: "web-lint",
