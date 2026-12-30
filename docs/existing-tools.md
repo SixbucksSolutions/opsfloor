@@ -54,6 +54,10 @@ their messages, resumes one by ID and streams the answer.
 - A session that was stopped at a permission prompt had the status `waiting`, for `permission prompt`. One that had asked a question waited for
   `input needed`. Both were throwaway sessions. Prompts in the Claude app show up in the same way: see the table below.
 - The fields and the status values are [documented](https://code.claude.com/docs/en/agent-view). Subagents are not in the list.
+- A chat that was killed leaves its status file behind, and is not in the list, also when its process number belongs to another program by now, a
+  second Claude included. Tried on 2026-12-29 on Windows with Claude Code 2.1.358, in a folder of its own with made-up files whose `procStart` was an hour
+  off (`#0006`). On Linux only the plain case was tried.
+- After `/clear`, the same process goes on with a new session ID. Tried on 2026-12-29 on Linux (`#0006`).
 
 **The same status can be pushed, tried:** Claude Code keeps a small file for each running session in `~/.claude/sessions`. A program that
 watched the folder saw the change to `waiting` 0.02 seconds after Claude asked, by the first test. What that counted from is not on record. In `#0002`
