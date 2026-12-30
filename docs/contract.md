@@ -82,6 +82,8 @@ A Claude session is seen by two sources, and each field has one owner:
   agents turn `unknown` after the 45 seconds, as with any silence.
 - **So a source MUST get over by itself what it can get over,** such as a lost event or a folder that is gone for a moment. It then reads
   everything again and reports a `Snapshot`, which it MAY do at any time. It MUST end only when it cannot go on.
+- **A system that has no file watch left is no reason to end.** The source tries again at least every 15 seconds and sends nothing meanwhile, so that its
+  agents turn `unknown`. It says in the log why, once, and again when it works.
 - **Time is measured with a clock that nobody can set.** The one that people read is only shown.
 - **An agent says since when it waits,** as far as OpsFloor saw it. When its source falls silent and it still waits after that, the first moment
   stays.
