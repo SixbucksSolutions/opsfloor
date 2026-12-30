@@ -49,7 +49,7 @@ Files are named from `~/.claude`. "The chat's file" is `projects/<folder>/<sessi
 - **The result of a subagent holds a `usage` too,** as `toolUseResult.usage` in a line `user`. That speed is the subagent's, and not the session's.
 - **Fast mode is not tried.** The API's documentation says that `usage.speed` is `"fast"` or `"standard"`, by the speed at which the request ran (read on 2026-12-30). Claude Code's says that a session in fast mode
   can go on at standard speed, at a rate limit for example. So the setting says less than the answer.
-- **To try it** takes one chat with `--model claude-opus-5-5 --settings '{"fastMode": true}'`, which sets it for that program alone. Opus 5.6 and Haiku have no fast mode there. **It is paid from the user's usage
+- **To try it** takes one chat with `--model claude-opus-5-5 --settings '{"fastMode": true}'`, which sets it for that program alone. On the Anthropic API, subscription plans included, Opus 5.6 has no fast mode, and no page that we read names Haiku for it. **It is paid from the user's usage
   credits,** so it MUST NOT be run without the user's yes.
 
 ### Who started a chat
