@@ -210,6 +210,9 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **After "Deny"** the command's end was on file and no `PostToolUse` came. **After "Allow once"** the end came with that of the command.
 - **"Approve for me" is the automatic reviewer,** and says "Only ask for actions detected as potentially unsafe". So it can still ask Terry. What the app does then is not tried.
 - **The link `codex://threads/` and the thread's ID works.** Pasted into Chrome's address bar, it asked "Open ChatGPT?" and then went from another chat to that one. A click on a page is not tried.
+- **Its list of chats shows no dot for a chat that has an open question.** Terry, 2026-12-30: "I am in chatgpt app and they don't give dots in chatgpt or codex mode". That chat's question had outlived its turn by almost a day.
+- **Who wrote to a chat is not on file, as far as we know.** The app had chats open whose `originator` is `codex-tui` and not `Codex Desktop`, read on Terry's laptop on 2026-12-30. So they began in Codex's terminal program, which a person or another agent can use.
+  Both kinds had `vscode` as `source` and `user` as `thread_source`. So OpsFloor calls Terry for a question in each of them, also when it was meant for an agent that drives the chat.
 
 **Claude Code's speed** is `message.usage.speed` with each answer in the chat's file. All 10,100 answers that we saw said `standard`, tried on 2026-12-30. What fast mode writes is not tried. The rest is read in
 the documentation of [Claude Code](https://code.claude.com/docs/en/fast-mode) and of [the API](https://platform.claude.com/docs/en/build-with-claude/fast-mode) on 2026-12-30:
