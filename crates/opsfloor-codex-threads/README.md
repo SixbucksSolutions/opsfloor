@@ -25,7 +25,7 @@ from all that is known.
 - **A review is asked for anew each time.** One that fails 6 to 10 seconds later makes the prompt a call at that moment.
 - **The file of a closed reviewer still counts** while the thread that it answers is open, since a command that it allowed can run on.
 - **A subagent whose chat nobody has open** comes with a chat that is idle, 2 seconds later. Otherwise nobody would see its call.
-- **When a thread has two files, the one with the later ID counts.** Codex begins another one when somebody goes back to an earlier message.
+- **When a thread has two files, the newer one counts.** Codex begins another one when somebody goes back to an earlier message, and writes into that one alone from then on (tried on 2026-12-30 with 0.180.0 on Linux).
 
 ## What each lack means
 
@@ -78,9 +78,29 @@ The 0.1 seconds of a new thread are those for which `opsfloor-codex-live` waits,
 
 **Whoever runs it SHOULD give Tokio few threads.** On the development host with its 32 cores, Tokio starts 32 threads, and each takes 2 MB for itself before anything has run: 70 MB for a program that does nothing. With two threads the same program needs 7 MB.
 
+## With a real Codex
+
+Tried on 2026-12-30 with throwaway chats of Codex 0.180.0 on Linux, each once or a few times. The time runs from Codex's own message to its client, or from what the test did, to the report:
+
+| What happened | What was reported | After |
+|---|---|---|
+| **A new chat with a first message** | It works | 0.12 seconds |
+| **It asks a person for permission** | It calls | 1.0 seconds |
+| **The person answers** | It works | 0.02 seconds |
+| **A subagent begins, asks, is answered and ends** | The same for the subagent | 0.12, 1.0, 0.02 and 0.01 seconds |
+| **Codex's reviewer allows a command that takes 5 seconds** | It works, all the time | |
+| **The reviewer fails, 11 seconds after it began** | It calls | 0.01 seconds after Codex asks the person |
+| **It asks a question** | It waits for an answer, also when its turn is over | Not measured |
+| **The chat ends** | It is gone | 0.01 seconds |
+| **Its program is killed while a prompt waits** | It is gone | 0.03 seconds |
+| **That chat is opened again** | It is idle, also for an OpsFloor that starts only then | 0.11 seconds |
+| **Somebody goes back to an earlier message** | It is idle, by the new file | 0.02 seconds |
+| **`codex exec`** | It works, and calls for nobody | |
+
 ## What it cannot see
 
 - **The command that a closed reviewer allowed, when OpsFloor starts while it still runs.** Nobody has the reviewer's thread open then, so nobody looks for its file, and the chat calls until the command ends. That is a light that is yellow for nothing, for that long.
 - **On Windows, a kill from before OpsFloor started.** The system does not say who has a thread open, so a turn that was broken off looks open until the next message.
 - **A turn that began less than 2 seconds before its thread was closed and opened again, on Windows.** It looks open too.
+- **The title of a chat after somebody went back to an earlier message.** The new file begins without the messages before it, so the next one becomes the title. A name that somebody gave the chat stays.
 - **A thread that Codex keeps without a lock,** as an older Codex does.
