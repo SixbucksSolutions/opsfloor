@@ -20,6 +20,7 @@ use opsfloor_core::{
 use tokio::{
     net::TcpListener,
     runtime::Builder,
+    sync::oneshot,
     time::{sleep, timeout},
 };
 
@@ -87,6 +88,7 @@ async fn a_client_that_comes_back_is_right_again() {
 async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() {
     // Fewer than the queue holds, so that nobody can lose its place, and a gap would be a gap.
     const CHANGES: usize = 1000;
+    const IN_A_ROUND: usize = 40;
     const { assert!(CHANGES < BACKLOG) };
     let (source, director) = directed("sessions");
     let address = serve(vec![source]).await;
@@ -94,34 +96,37 @@ async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() 
     let mut first = Page::connect(&address).await;
     first.until(Page::has_the_chat).await;
 
-    for change in 1..=CHANGES {
-        director.tell(changed(titled(&change.to_string())));
-        if change % 10 == 0 {
-            director.tell(Step::Wait(Duration::from_millis(6)));
-        }
-    }
-    // Few enough that a computer with two processors lets most of them in while the changes come.
-    let begins = join_all((0..30).map(|client| {
-        let address = &address;
-        async move {
-            sleep(Duration::from_millis(20 * client)).await;
-            let mut page = Page::connect(address).await;
+    // One client comes in each round of changes. So it does not matter how fast a computer is: no client finds that all of them have come already.
+    let mut clients = Vec::new();
+    for round in 0..CHANGES / IN_A_ROUND {
+        let address = address.clone();
+        let (tell_begin, has_begun) = oneshot::channel();
+        clients.push(tokio::spawn(async move {
+            let mut page = Page::connect(&address).await;
             let everything = page.next().await.unwrap();
             assert!(matches!(everything, Event::Snapshot { .. }));
             let begin = number(&everything);
+            tell_begin.send(()).unwrap();
             for expected in begin + 1..=CHANGES {
                 let event = page.next_change().await;
                 assert!(matches!(event, Event::Agent { .. }));
                 assert_eq!(number(&event), expected);
             }
             begin
+        }));
+        for change in 1..=IN_A_ROUND {
+            let change = round * IN_A_ROUND + change;
+            director.tell(changed(titled(&change.to_string())));
+            if has_begun.is_empty() {
+                sleep(Duration::from_millis(1)).await;
+            }
         }
-    }))
-    .await;
+        has_begun.await.unwrap();
+    }
+    let begins = join_all(clients).await.into_iter().map(Result::unwrap);
 
     // Else the clients came before or after the changes, and this test showed nothing.
     let among: BTreeSet<usize> = begins
-        .into_iter()
         .filter(|begin| (1..CHANGES).contains(begin))
         .collect();
     assert!(among.len() > 5, "Only {} came among them", among.len());
