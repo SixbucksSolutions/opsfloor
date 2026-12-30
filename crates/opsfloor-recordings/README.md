@@ -271,8 +271,8 @@ measured where between 3 and 70 s it lies.
 - **It keeps that thread** for later reviews of the same chat, with a new turn for each. Its lock is there since the start of the thread that it reviews, before it has a file, and also when it never gets one.
 - **The chat's file says when it has decided:** `raw_response_completed` with a field `guardian`. It does not say what was decided.
 - **When it allows,** the end of the command and the output follow. **When it refuses, only the output does:** there is no `CommandExecution` at all.
-- **It never hands the decision to the person as a prompt.** After a refusal the agent asks in plain words, and the turn ends as any other. We found no way to
-  bring about a review that ends in a prompt.
+- **A refusal is no prompt to the person.** The agent asks in plain words, and the turn ends as any other.
+- **A review that fails does end in a prompt to the person,** when its input gets too large. That was tried twice later on 2026-12-30, and is not among the recordings. The reviewer's `task_complete` then has an `error` that is not null.
 - **It can refuse again after the person's yes,** as in `refused`. In one more run, which is not kept, it then allowed the same command.
 
 ### Is a question to the person open?

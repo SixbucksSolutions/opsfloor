@@ -182,7 +182,8 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **What tells the two apart is the reviewer's own thread, tried on 2026-12-30 on Linux.** When the reviewer answers, a turn of that thread is open when the hook runs, or starts right after, within 0.02 seconds in all tries. When a person is
   asked, there is none. While the reviewer is busy, it answers a second prompt with no line on file.
 - **`approvals_reviewer` in the thread's file does not tell them apart.** After a switch it was wrong in both directions. With `auto_review`, the reviewer answered under the policy `on-request`, and the person was asked under `untrusted`.
-- **An exception, read in Codex's source at 0.180.0 and not tried:** a reviewer whose input gets too large hands the prompt to the person after its turn has begun.
+- **A reviewer whose input gets too large hands the prompt to the person,** after its turn has begun. Tried twice on 2026-12-30 on Linux: that turn failed after 6 and 10 seconds, its `task_complete` had an `error` that is not
+  null, and the server said `waitingOnApproval`.
 - **The hook does not say when the prompt is answered.** A denial is in the thread's file at once. An allowed command is there only when it has ended, 9 seconds later for one that took 9 seconds.
 
 **More of what was tried on 2026-12-30, on Linux:**
