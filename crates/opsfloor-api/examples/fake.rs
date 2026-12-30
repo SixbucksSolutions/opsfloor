@@ -71,6 +71,6 @@ async fn main() -> Result<(), Box<dyn Error>> {
         "The story begins again every {} seconds. Its agents are unknown for the last 20 of them.",
         ROUND.as_secs()
     );
-    axum::serve(listener, start(sources)).await?;
+    axum::serve(listener, start(sources).0).await?;
     Ok(())
 }

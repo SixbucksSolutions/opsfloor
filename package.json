@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "node tools/start.ts",
     "setup": "node tools/setup.ts",
     "check": "node tools/check.ts",
     "generate": "node tools/generate.ts"

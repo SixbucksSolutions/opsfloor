@@ -15,6 +15,7 @@ import process from "node:process";
 import { everyFile, type File, type Language } from "./files.ts";
 import { generated, outdated } from "./generate.ts";
 import { npmCommand, pythonTool, svelteTypes } from "./install.ts";
+import { buildPage } from "./page.ts";
 import { type Options, type Result, root, run, runOver } from "./run.ts";
 
 /** What a check says. An empty text is success, and any other says what is wrong. */
@@ -30,6 +31,8 @@ export interface Check {
   readonly languages?: readonly Language[];
   /** Checks of the same lane run one after another, in the order of this list. */
   readonly lane?: string;
+  /** The others wait for it. */
+  readonly isFirst?: boolean;
   readonly run: (files: readonly string[]) => Promise<Answer>;
 }
 
@@ -61,23 +64,6 @@ async function browserTests(): Promise<Answer> {
   return answer.status === noBrowser
     ? { ...answer, skipped: answer.output }
     : answer;
-}
-
-async function buildPage(): Promise<Answer> {
-  // Two agents can run the check in one worktree at the same time. Vite refuses a second build, since both would write to
-  // web/dist. Here each writes to a folder of its own, so the second one does no harm.
-  const folder = mkdtempSync(path.join(tmpdir(), "opsfloor-page-"));
-  try {
-    return await npmScript("build", [
-      "--",
-      "--outDir",
-      folder,
-      "--emptyOutDir",
-      "--bypass-lock",
-    ]);
-  } finally {
-    rmSync(folder, { recursive: true, force: true });
-  }
 }
 
 // Cargo lets one command at a time into a build folder. Clippy and rustdoc share what they build with each other, and nothing of
@@ -340,8 +326,9 @@ export const checks: readonly Check[] = [
   },
   {
     name: "web-build",
-    what: "The page's build",
+    what: "The page's build, which Cargo puts into the program",
     languages: ["svelte"],
+    isFirst: true,
     run: buildPage,
   },
   {

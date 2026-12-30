@@ -31,7 +31,7 @@ http-body-util = "=0.1.5"
 jiff = { version = "=1.1.1", features = ["serde"] }
 notify = "=9.0.1"
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "stream"] }  # 0.13.6 came out on 2026-12-29
-rust-embed = "=8.14.0"
+rust-embed = { version = "=8.14.0", features = ["debug-embed"] }  # The page is inside of a debug build too
 rustix = { version = "=1.1.7", features = ["event", "process"] }  # Tells when a process ends on Linux: sysinfo would ask every 10 ms
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"

@@ -22,6 +22,7 @@
 //! either into its error.
 
 mod driver;
+mod ending;
 mod hidden;
 mod rooms;
 mod routes;
@@ -30,6 +31,7 @@ mod tests;
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
+    sync::mpsc,
     thread,
 };
 
@@ -40,7 +42,9 @@ use tracing::error;
 
 use crate::{driver::Driver, rooms::Rooms};
 
-/// Runs the sources, and gives the API that says what they see.
+pub use crate::ending::{Ending, StillRuns};
+
+/// Runs the sources, and gives the API that says what they see, and a way to wait for the end of it all.
 ///
 /// When the loop cannot start, or ends by a mistake of ours, the log says so and every call answers 503.
 ///
@@ -48,20 +52,24 @@ use crate::{driver::Driver, rooms::Rooms};
 ///
 /// The loop and the sources end once the router and all of its connections are gone. A page that is open keeps its connection for
 /// ever, so axum's graceful shutdown never finishes by itself. Whoever serves the router MUST give that a time limit, or drop the
-/// server without it. A source that hangs does not hold up the end of the program.
-pub fn start(sources: Vec<Box<dyn Source>>) -> Router {
+/// server without it. After that, [`Ending::wait`] waits until the sources have ended. One that hangs is left behind after a second, so
+/// it does not hold up the end of the program.
+pub fn start(sources: Vec<Box<dyn Source>>) -> (Router, Ending) {
     let mut rooms = Rooms::default();
     let (asker, driver) = Driver::new(sources, |name| rooms.add(name));
+    let (runs, ended) = mpsc::channel();
     let started = thread::Builder::new()
         .name("floor".to_owned())
         .spawn(move || {
             run(driver);
             drop(rooms);
+            // Whoever waits for the end hears of it by this.
+            drop(runs);
         });
     if let Err(why) = started {
         error!(%why, "The floor has no thread, so nobody knows who runs");
     }
-    routes::router(asker)
+    (routes::router(asker), Ending::new(ended))
 }
 
 /// Runs the loop on this thread, with a clock of its own, until nobody can ask anymore.

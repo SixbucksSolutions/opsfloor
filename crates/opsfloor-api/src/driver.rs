@@ -13,7 +13,7 @@ use tokio::{
     task::{Id, JoinError, JoinSet},
     time::{Instant, MissedTickBehavior, interval, sleep_until, timeout},
 };
-use tracing::error;
+use tracing::{error, warn};
 
 use crate::hidden::Hidden;
 
@@ -175,7 +175,9 @@ impl Driver {
         drop(self.reports);
         let all_ended = async { while self.running.join_next().await.is_some() {} };
         // One that takes longer is stopped with its runtime.
-        drop(timeout(END_WITHIN, all_ended).await);
+        if timeout(END_WITHIN, all_ended).await.is_err() {
+            warn!("A source did not end in time, and is left behind");
+        }
     }
 
     fn take(&mut self, report: SourceReport) {

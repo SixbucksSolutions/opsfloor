@@ -76,8 +76,8 @@ computer with nothing set up, as tried on 2026-12-29.
 - **It SHOULD open the file at `Guard::door` in the browser when a person starts it,** since that is what a refusal tells them to do.
 - **It MUST NOT write headers of requests or answers to its log.**
 
-`examples/target.rs` listens as said here. It finds out whether there is a `::1` by listening there at any port, since systems name that error
-differently.
+`crates/opsfloor/src/ports.rs` listens as said here. `examples/target.rs` does it more simply: it takes every failure of `::1` at a free port for a missing one,
+which is good enough for a trial alone.
 
 ## For the page
 

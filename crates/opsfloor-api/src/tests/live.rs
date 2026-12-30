@@ -30,7 +30,7 @@ use crate::{driver::BACKLOG, start};
 async fn serve(sources: Vec<Box<dyn Source>>) -> String {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let address = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, start(sources)).await });
+    tokio::spawn(async move { axum::serve(listener, start(sources).0).await });
     format!("http://{address}")
 }
 

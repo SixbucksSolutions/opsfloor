@@ -29,7 +29,7 @@ own explanation, and `cargo doc --open` shows them.
 
 1. **A source reports** what it knows: everything at its start, then each agent that changed or is gone, and a heartbeat at least every 15 seconds.
 2. **The floor keeps** what each source said, makes one agent of it, and says what is different now.
-3. **The API owns the floor.** The program makes the sources and gives them to `opsfloor_api::start(sources: Vec<Box<dyn Source>>) -> axum::Router`.
+3. **The API owns the floor.** The program makes the sources and gives them to `opsfloor_api::start(sources: Vec<Box<dyn Source>>) -> (axum::Router, Ending)`.
    The API runs them, hands in their reports, and sends each event to every open page.
 4. **The page gets everything first,** on each connection, and then each change. So a page that comes back needs nothing from before.
 
@@ -102,9 +102,22 @@ A Claude session is seen by two sources, and each field has one owner:
 - **The page MUST NOT give an order while it loads,** since a link on another website may open it. An order needs a click.
 - **When a request is refused, the answer is a `Problem`,** as JSON, and says what a person can do.
 - **Three more answers are a `Problem`,** and are not in `openapi.json`: 404 for an unknown path under `/api`, 405 for a method that a path does not have,
-  and 503 when the floor's own loop is over or does not answer within 3 seconds. When the loop is over, only a new start of OpsFloor helps.
+  and 503 when the floor's own loop is over or does not answer within 3 seconds. When it only hung, it comes back by itself. When it is over, only a new
+  start of OpsFloor helps. The answer cannot tell which it is, so it names both.
 - **An `EventSource` does not show that answer.** So after a connection that failed, the page MUST ask `GET /api/v1/agents` once to learn why, and then
   say what to do.
+
+## The program
+
+`crates/opsfloor` puts the parts together. The order in which it starts them is in [its code](../crates/opsfloor/src/main.rs), with the reasons.
+
+- **The page's files are inside the program.** `web/dist` is what Cargo puts in, so the page has to be built first. `npm start` and `npm run check` do that. A
+  program that was built without the page says so, and does not start.
+- **It serves the page's files, and nothing else outside of `/api`.** Every other path is an empty 404. The page has no paths of its own.
+- **A new kind of file on the page** MUST get its type in `crates/opsfloor/src/page.rs`. Until then, the program does not start and names the file.
+- **The end takes up to 1.5 seconds.** The open pages have half a second, and then their connections are dropped, since a page never leaves by itself. The
+  sources then have a second. One that hangs is left behind.
+- **`Ending::wait`** waits for that, and MUST be called after the router and all of its connections are gone.
 
 ## The fake source
 
@@ -135,6 +148,7 @@ A Claude session is seen by two sources, and each field has one owner:
 
 | Command | What it does |
 |---|---|
+| `npm start` | Builds OpsFloor and starts it ([README](../README.md#start-it)) |
 | `npm run setup` | Sets up a fresh clone, and turns the hook on |
 | `npm run check` | Runs every check. On a person's computer it also formats. `npm run check -- --list` names them |
 | `npm run generate` | Makes the generated files |

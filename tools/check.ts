@@ -121,11 +121,16 @@ export function selected(
       `No check has this name: ${unknown.join(", ")}. The names are: ${all.join(", ")}`,
     );
   }
-  return new Set(
+  const chosen = new Set(
     words.length === 0
       ? all
       : all.filter((name) => words.some((word) => isMeant(name, word))),
   );
+  // The program has the page inside, and its tests look at it.
+  if (chosen.has("rust-test")) {
+    chosen.add("web-build");
+  }
+  return chosen;
 }
 
 function isMeant(name: string, word: string): boolean {
@@ -177,11 +182,18 @@ async function runAll(chosen: ReadonlySet<string>): Promise<Verdict[]> {
     );
     return done.flat();
   };
+  const { first = [], others = [] } = Object.groupBy(checks, ({ isFirst }) =>
+    isFirst === true ? "first" : "others",
+  );
   if (write) {
     // Nothing reads a file while a formatter writes it.
-    return [...(await start(formats)), ...(await start(checks))];
+    return [
+      ...(await start(formats)),
+      ...(await start(first)),
+      ...(await start(others)),
+    ];
   }
-  return start([...formats, ...checks]);
+  return [...(await start(first)), ...(await start([...formats, ...others]))];
 }
 
 const descriptions: readonly (readonly [string, string])[] = [
