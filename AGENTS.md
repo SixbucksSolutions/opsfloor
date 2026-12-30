@@ -77,6 +77,8 @@ agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --m
   a rule off.
 - **The one command that runs every check MUST pass before every push.** `#0046` makes it, and MUST write its name here.
 - **An exemption from a rule MUST say why, right beside it.**
+- **Code MAY be written in any format. A hook puts it into the team's format at each commit,** with exactly one formatter for each language. An
+  agent MUST NOT skip the hook, and a reviewer MUST NOT ask for another format. This holds as soon as `#0046` has made the hook.
 - **An agent MUST use the language server of the language that it works in** ([ADR 0011](docs/adr/0011-language-servers.md)): for a definition,
   for a type, for every use of a name before it changes that name, and for the mistakes reported after an edit. This holds as soon as the
   repository has the servers.

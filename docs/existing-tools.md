@@ -147,7 +147,15 @@ small, and its README says that parts of its Windows support are untested. Read,
   found.
 - **TypeScript 7 has a language server of its own,** `tsc --lsp --stdio`. It reported the wrong type, and found a definition.
 - **svelte-language-server 0.19.3** accepts TypeScript 5.9 and 6, and not 7 (read). With 6 in its own folder, it worked on a project with 7.
-- **Not tried:** the same on Windows, any of it inside a Claude Code session, and rust-analyzer.
+- **A pre-push hook that formats** makes Git refuse that push, on Windows too: the commits to send are chosen before the hook runs. A hook that
+  commits the new format and lets the push go on sends the old one.
+- **A pre-commit hook that formats** put the new format into the commit itself, and one push was enough. It left a half-staged file's other
+  changes alone, and worked in a worktree. It took 0.6 s for one Rust file, on Windows. A merge did not run it.
+- **Prettier 3.10.3 on our own Markdown** changed 134 lines, most of them tables. **rumdl 0.4.4** changed 24. One of those was a space that
+  belongs there, at the end of a piece of code, so its rule MD038 has to be off.
+- **SQLFluff 4.6.1** formatted SQLite's own words, such as `strict` and `on conflict`. It makes the case of all names alike, by the first one that
+  it meets. **PSScriptAnalyzer 1.25.0** formatted a PowerShell function.
+- **Not tried:** the linters and language servers on Windows, any of it inside a Claude Code session, and rust-analyzer.
 
 ## Terry's own tools
 

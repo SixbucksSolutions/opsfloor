@@ -28,6 +28,22 @@ agentspace took over too ([its D250](https://github.com/SixbucksSolutions/agents
 - **`svelte/no-at-html-tags` MUST stay on.** It finds text that is put into the page as HTML. Our page shows what agents write, so that text
   could run as a program in a page that gives orders to agents. An exemption MUST name what makes the text safe.
 
+**The format is the team's, and a hook sets it.** Terry, 2026-12-29: "You can write and commit code in any format you like", and "When you push, you
+accept the TEAM format".
+- **Each language MUST have exactly one formatter,** the one in the table below, with one settings file in this repository. Terry, the same day:
+  "don't care what format standard we pick for our langauages but pick _exactly_ one plz". A formatter's own defaults stay, unless there is a
+  reason not to, written beside the setting.
+- **A pre-commit hook formats what is staged.** It MUST leave alone what is not staged. A file that does not parse is committed as it is, and
+  the hook says so.
+- **The hook is in the repository, and the one command that sets up a clone MUST turn it on.** Git does not do that by itself.
+- **On a person's computer, the command that runs every check formats, and does not complain.** On GitHub it changes nothing, and a wrong format
+  fails. That is needed: a merge does not run the hook, and `--no-verify` skips it.
+- **Nobody SHOULD format by hand, and a reviewer MUST NOT ask for another format.**
+
+**Why pre-commit, and not pre-push.** Terry asked for pre-push first, and then: "if it is better as a pre-commit that's fine". Both were tried
+([what we saw](../existing-tools.md#checkers-and-language-servers)). When a pre-push hook runs, Git has already chosen the commits that it sends.
+So each push that needed formatting failed, and had to be made twice.
+
 **The tools.**
 
 | Language | Linter | Formatter | Types and warnings |
@@ -35,16 +51,17 @@ agentspace took over too ([its D250](https://github.com/SixbucksSolutions/agents
 | **Rust** | Clippy | rustfmt | rustc, with `warnings = "deny"` under `[build]` in `.cargo/config.toml` |
 | **TypeScript** | Oxlint, with the rules that need types | Prettier | TypeScript 7 |
 | **Svelte, with its HTML and CSS** | ESLint, with Svelte's own rules and those that need types | Prettier, with Svelte's plugin | `svelte-check --fail-on-warnings` |
-| **YAML, JSON, TOML, Markdown** | yamllint, Tombi for TOML, rumdl for Markdown | Prettier for JSON and YAML, Tombi for TOML | None |
-| **Shell, PowerShell, Python** | Only if one comes in: ShellCheck, PSScriptAnalyzer, Ruff | shfmt, none picked, Ruff | pyright for Python |
-
-SQL has no pick yet. The first story that writes some MUST make it.
+| **YAML, JSON, TOML, Markdown** | yamllint, Tombi for TOML, rumdl for Markdown | Prettier for JSON and YAML, Tombi for TOML, rumdl for Markdown | None |
+| **SQL** | SQLFluff, for SQLite. SQL SHOULD be in `.sql` files, where the tools see it | SQLFluff | None |
+| **Shell, PowerShell, Python** | Only if one comes in: ShellCheck, PSScriptAnalyzer, Ruff | shfmt, PSScriptAnalyzer, Ruff | pyright for Python |
 
 **Why these.** The first three rows were tried on 2026-12-29, on files with planted mistakes
-([what we saw](../existing-tools.md#checkers-and-language-servers)). The last two are what
-agentspace runs, all but Prettier, and were not tried here.
+([what we saw](../existing-tools.md#checkers-and-language-servers)). The formatters for
+Markdown, SQL and PowerShell were tried that day too. The rest is what agentspace runs, and was not tried here.
 - **ESLint is there for Svelte files alone, for two reasons.** Oxlint missed the text put in as HTML. It also missed a promise that nobody
   waits for, which it finds in a TypeScript file, since its rules that need types did not work in a Svelte file. ESLint found both.
+- **rumdl formats Markdown, and Prettier does not.** Prettier pads each table to the width of its longest cell, so one longer cell changes every
+  row, and two stories that touch one table collide.
 - **ESLint MUST be installed in a folder of its own, with TypeScript 6.** Its part for TypeScript does not accept version 7 yet.
 - **`svelte-check` needs one setting for TypeScript 7,** `contentMappers` in `tsconfig.json`. Without it, no Svelte file is checked. The tool
   itself calls its support for version 7 experimental.
