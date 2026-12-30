@@ -79,13 +79,13 @@ So this rule holds, and it was right in each of those cases:
   before the note's moment. An entry with `"async": true` would lose that, so ours MUST NOT have it.
 - **A slow hook of somebody else can use up the second.** Codex waits for that one too, and until then the prompt looks like a call.
 - **No note is matched to one turn of the reviewer.** The hook gets no ID of the command, and the rule needs none.
-- **One exception is known, and the rule gets it wrong** (read, not tried): the reviewer can begin its turn and then hand the prompt to the person, when its input is too large (`InputBudgetExceeded` in
-  `ext/guardian-reviewer/src/completion.rs`). By the rule that is no call, so the light stays calm while the chat waits. The likely sign is a turn of the reviewer that ended without a verdict, while the call is still open.
+- **A turn of the reviewer that failed does not count.** When a prompt is too large for the reviewer, it begins its turn, fails 6 to 10 seconds later, and Codex then asks the person. The sign is an `error` that is not `null` in
+  the `task_complete` of that turn (tried twice on 2026-12-30 with 0.180.0 on Linux). So a note that was no call at first can become one then.
 - **The end of the reviewer's turn does not end the note.** A command that it allowed ran for 9 seconds after that, and nobody was needed.
 
 ### When a wait is over
 
-The hook does not say it. It shows in the thread's own file: a denial at once, and an allowed command when it has ended. A new turn of the same thread ends every wait of the turns before.
+The hook does not say it. It shows in the thread's own file, with the output of the call in which Codex asked: at once after a denial, and after a yes when the command has ended or the call gives back what it has so far. The end of the turn ends every wait too. The turn that the note names can be an older one, since a script in the background keeps the name of the turn in which it began. [The contract](../../docs/contract.md#a-prompt-for-permission) has the whole rule, and `opsfloor-codex` goes by it.
 
 ### Whether a chat's hook runs at all
 

@@ -152,12 +152,12 @@ Codex writes nothing when it opens a thread. So a chat that was killed in a turn
 | Part | Fills it | Uses it |
 |---|---|---|
 | `Thread` with its rules, `Opening`, `names` | Done, `#0082` | `#0085`, `#0007` |
-| `read::open`, which gives a `Reader` for a file | `#0085` | `#0007` |
+| `read::open`, which gives a `Reader` for a file | Done, `#0085` | `#0007` |
 | `opsfloor-codex-threads` | `#0007` | The program, `#0089` |
 
 - **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone. It takes a question out of `Thread::questions` when that is over, by [the rule below](#a-question-to-a-person).
-- **`#0085` MUST fill the turns with `Thread::begin_turn` and `Thread::end_turn`.** They know which turns to keep.
-- **`#0007` MUST take what opens a reader as a value, `read::Open`.** Its tests then give it made-up threads, and it needs nothing of `#0085`. Until `#0085` is merged, `read::open` gives a reader that says that it cannot read.
+- **`#0085` MUST fill the turns with `Thread::begin_turn`, `Thread::end_turn` and `Thread::fail_turn`.** They know which turns to keep.
+- **`#0007` MUST take what opens a reader as a value, `read::Open`.** Its tests then give it made-up threads, and it needs nothing of `#0085`.
 - **A `Reader` waits for the disk,** and a long thread can have 100 MB. So it MUST run where waiting is allowed, and MUST NOT hold up the heartbeat.
 
 ### A prompt for permission
@@ -165,15 +165,27 @@ Codex writes nothing when it opens a thread. So a chat that was killed in a turn
 The floor needs two things of `opsfloor-codex-live` and `opsfloor-codex-hook`, whose interfaces are their own:
 
 - **Of the first:** which threads a running program has open, each change of that, and whether it can see it at all.
-- **Of the second, for each prompt and each turn's start:** the thread that waits, a subagent's own when it is one, and the moment. The turn's ID is in what Codex gives the hook (tried on 2026-12-30), and SHOULD be noted: it settles which turn a note belongs to.
+- **Of the second, for each prompt and each turn's start:** the thread that waits, a subagent's own when it is one, and the moment. The turn's ID is in what Codex gives the hook (tried on 2026-12-30), and SHOULD be noted. **It does not settle alone which turn a note belongs to:** a script that a call left in the background goes on when its turn is over. When it asks during a later turn, Codex names the turn in which the script began (seen live on 2026-12-30). `Reader::is_over` knows that: a named turn that ended before the note counts for nothing, and then the turn that was open at that moment does.
 
-A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `false`) is Terry's, unless Codex's reviewer answers it. `Thread::reviewed` holds that rule, as `#0084` tried it on 2026-12-30:
+A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `false`) is Terry's, unless Codex's reviewer answers it. `asks_a_person_since` in `thread` holds that rule, as `#0084` tried it on 2026-12-30:
 
 | Codex's reviewer for that very thread | The agent is |
 |---|---|
 | **Was in a turn at the note's time,** or began one within 1 second after it | Not `waiting` for `permission`, also when the prompt stays open for long: an allowed command does |
 | **Neither, or there is none** | `waiting` for `permission` |
 
+- **A turn of the reviewer that failed for good does not count,** since Codex then asks the person. That happens when a prompt is too large for the reviewer. Its turn begins as any other and ends 6 to 10 seconds
+  later, and its `task_complete` has an `error` that is not `null` (`context_window_exceeded`). Tried twice on 2026-12-30 with 0.180.0 on Linux, and 19 other turns of reviewers ended without that field. `Turn::failed` says it.
+- **An error after which Codex reviews once more, up to three times in all, leaves the prompt to the reviewer** (`Failure::TriedAgain`), and the reviewer's next turn decides, also when that is in another thread. Read in Codex's source at 0.180.0 on
+  2026-12-30, not tried. These are `rate_limit_exceeded`, `flex_unavailable`, `server_overloaded`, `policy_capacity_unavailable` and `internal_server_error`. And there are four with the status that the server gave, when that is none, 408, 429 or 500 to 599:
+  `http_connection_failed`, `response_stream_connection_failed`, `response_stream_disconnected` and `response_too_many_failed_attempts`.
+- **Every other error counts as failed for good, an unknown one too.** After most of them Codex refuses by itself and asks nobody, so the light can then be yellow for nothing, until the next output or the turn's end. A prompt that nobody sees would be worse.
+- **Once a review has failed for good, `Reader::is_over` MUST be asked with the end of that turn as `asked_at`,** and not with the note's time. While the reviewer is at work, Codex does not hold outputs back, so one that came then says nothing. So a source MUST go by these steps for each note, and MUST NOT ask
+  `is_over` before the first one gave a moment:
+  1. `asks_a_person_since(asking, note, threads)`, with all threads that are known. `None` means that the reviewer answers it.
+  2. `can_wait_for` and `is_over` with the moment that it gave.
+- **So the answer for a note can change until the reviewer's turn has ended:** first the reviewer answers it, and then the person has to. A source MUST go through the steps again after each read of the reviewer's file, and MUST NOT drop a note while the reviewer answers it.
+- **Another review of the same thread that was open at the note's time and did not fail still counts.** Nothing on file says which of the two the note belongs to.
 - **The reviewer has a thread and a file of its own,** with the source `guardian` and the waiting thread as its parent. That is the subagent's own thread when a subagent asks. So the source MUST read those threads too, and MUST NOT report them.
 - **A source SHOULD wait that second before it reports a call,** so that the light does not flicker at each prompt that the reviewer answers.
 - **A reviewer's `Thread` holds all of its turns,** and any other one the last 16 and the last one of a person. An allowed command can run on while the reviewer answers many others, and it MUST
@@ -181,8 +193,20 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 - **`approvals_reviewer` in the file MUST NOT be used.** After a switch it was wrong in both directions.
 - **`codex exec` answers by itself** (`answers_itself`), so such a thread never waits for permission.
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
-- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
-- **`waiting` can last until an allowed command has ended,** since nothing on file says earlier that it was allowed.
+- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. Our own hook gives up after half a second and leaves no note then, so a slow machine can miss a prompt with a very long command: seen once on 2026-12-30, in the test with 4 MB on GitHub's Windows. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
+- **A prompt is over with the output of the call in which Codex asked,** and at the latest with the turn that was open when it was asked. While a person is asked, Codex holds back the output of each `exec` and `wait` of that thread (read in its
+  source at 0.180.0, and tried on 2026-12-30 on Linux). So such an output that comes after the prompt says that nothing waits anymore. It comes at once after a denial. After a yes it comes when the command has ended, or when the call gives
+  back what it has so far: 30 seconds after an `exec` began and 10 seconds after a `wait` did, unless the model asks for another time (read).
+- **A prompt that is still open when that turn ends is refused by Codex itself** (tried once on 2026-12-30 on Linux): the server said that the thread is idle, and the command ended as `declined`. While no turn runs, a script in the background asks nothing (read, and tried once).
+- **An output does not count that can have been on its way before the prompt was shown,** so `Reader::is_over` goes by these: the output of another call that was open at the same moment ends nothing alone, nor one within half a second
+  after the note, since Codex shows the prompt only when the hook has ended. Nor does one in another thread's file, such as a subagent's: each thread holds back its own.
+- **What cannot be told:** with two prompts side by side in one call, nothing on file says that the first one was answered until both are. Even the end of the first command is written only then (tried). So both stay open until the last
+  answer, and the agent does wait until then. When the answer comes and the call goes on for long, `waiting` lasts until its output.
+- **Known gaps of this rule:**
+  - **Another program's `PermissionRequest` hook that is slow** makes the half second too short. Codex waits for all hooks before it shows the prompt, so an output from that time can end the note too early.
+  - **An `exec` or `wait` that Codex refuses for its form** gets its output at once, also while a person is asked (read). It ends a note that is open.
+  - **"Approve for this session"** makes Codex run the hook again for each such command, and ask nobody (tried once). So the light is yellow until the next output that is held back, which is as long as that command runs. Its own end is on file no
+    sooner than that output.
 
 ### A question to a person
 
@@ -190,9 +214,10 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 
 | The model | A question is open from | Until the first of these in the same file |
 |---|---|---|
-| **A newer one,** which asks and goes on or ends its turn | Its `AgentMessage` with the `delivery` `async`. The question's ID is the `call_id` | A later `UserMessage`, or a `turn_aborted` of the turn that asked |
+| **A newer one,** which asks and goes on or ends its turn | Its `AgentMessage` with the `delivery` `async` and a list `questions` that is not empty. The question's ID is the `call_id` | A later `UserMessage`, or a `turn_aborted` of the turn that asked |
 | **An older one,** which waits inside its turn | The call that asks | The call's output, or the end of its turn. A next turn's beginning is that end too, when none is on file |
 
+- **`delivery` alone is no question.** A second tool, `send_message_to_user_async`, writes the same kind of line for a message that wants no answer, and that one has no `questions` (read in Codex's source at 0.180.0 on 2026-12-30, not tried).
 - **Known gap: OpsFloor does not see an older model's question,** and shows the agent as `working`. The file has an `exec` call like any other, and only the text of its input names the question
   tool. A reader MUST NOT search a command's text for that name: a command that only mentions it would be a false call. The GPT-6 models, the present ones, ask in the way that the reader sees.
   So `#0085` leaves the second row out. It stands here for a day when Codex marks such a question.
