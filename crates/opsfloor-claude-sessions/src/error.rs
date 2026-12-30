@@ -5,26 +5,18 @@ use std::io;
 /// Why this source cannot watch now.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{what}: {reason}")]
-pub struct CannotWatch {
+pub(crate) struct CannotWatch {
     what: &'static str,
     /// What the system says.
     reason: String,
-    is_refused: bool,
 }
 
 impl CannotWatch {
-    /// Whether this program may not read the folder. Everything else can pass by itself: a lack of file watches or of memory, or a
-    /// drive that is away.
-    pub(crate) const fn is_refused(&self) -> bool {
-        self.is_refused
-    }
-
     /// There is nothing to watch yet, or not anymore.
     pub(crate) fn no_folder() -> Self {
         Self {
             what: "Claude Code has no folder with sessions",
             reason: "It is waited for".to_owned(),
-            is_refused: false,
         }
     }
 
@@ -35,7 +27,6 @@ impl CannotWatch {
             reason: why
                 .raw_os_error()
                 .map_or_else(|| why.kind().to_string(), |_| why.to_string()),
-            is_refused: why.kind() == io::ErrorKind::PermissionDenied,
         }
     }
 }
@@ -63,7 +54,6 @@ impl From<notify::Error> for CannotWatch {
         Self {
             what,
             reason: reason.to_owned(),
-            is_refused: false,
         }
     }
 }
@@ -74,11 +64,9 @@ mod tests {
 
     #[test]
     fn it_says_what_the_system_says_and_no_path() {
-        // `EACCES`, and `ERROR_ACCESS_DENIED` of Windows.
-        let system = io::Error::from_raw_os_error(if cfg!(windows) { 5 } else { 13 });
+        let system = io::Error::from_raw_os_error(5);
         let expected = system.to_string();
         let why = CannotWatch::from(notify::Error::io(system).add_path("/home/somebody".into()));
-        assert!(why.is_refused());
         assert!(why.to_string().ends_with(&expected), "{why}");
         for private in [
             notify::Error::generic("/home/somebody").add_path("/home/somebody".into()),
@@ -86,20 +74,7 @@ mod tests {
             notify::Error::path_not_found().add_path("/home/somebody".into()),
         ] {
             let why = CannotWatch::from(private);
-            assert!(!why.is_refused());
             assert!(!format!("{why} {why:?}").contains("somebody"), "{why}");
         }
-    }
-
-    #[test]
-    fn nothing_else_is_a_refusal() {
-        // On Linux and on Windows: no open file left, not enough memory, no such path, and a drive that is not ready.
-        for code in [2, 3, 4, 8, 11, 12, 14, 21, 23, 24, 28, 1450, 1455, 1816] {
-            let why = CannotWatch::from(io::Error::from_raw_os_error(code));
-            assert!(!why.is_refused(), "{why}");
-        }
-        let why = notify::Error::new(notify::ErrorKind::MaxFilesWatch);
-        assert!(!CannotWatch::from(why).is_refused());
-        assert!(!CannotWatch::no_folder().is_refused());
     }
 }

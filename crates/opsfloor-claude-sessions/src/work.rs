@@ -15,7 +15,8 @@ use tokio::{
 use tracing::{info, warn};
 
 use crate::{
-    CLOSES_WITHIN, CannotWatch,
+    CLOSES_WITHIN,
+    error::CannotWatch,
     folder::{Notice, Watch},
     list::{ListCommand, Listed},
     sessions::Sessions,
@@ -27,43 +28,15 @@ const FIRST_PAUSE: Duration = Duration::from_millis(100);
 /// The longest pause.
 const LONGEST_PAUSE: Duration = Duration::from_millis(12_800);
 
-/// How often in a row the system may refuse the folder to this program. That takes 25.5 s, and the floor waits for 45 s. Nothing else
-/// ends the source.
-const TRIES: u32 = 9;
-
 /// How far apart two new watches are at least, so that one that breaks again and again does not take a whole core.
 const BETWEEN_WATCHES: Duration = Duration::from_millis(250);
 
 /// Begins to watch a folder. A test has its own, which can fail as a system does.
 type Begin = fn(&Path) -> Result<Watch, CannotWatch>;
 
-/// Why the loop ended.
-pub(crate) enum End {
-    FloorClosed,
-    CannotWatch(CannotWatch),
-}
-
-impl From<FloorClosed> for End {
-    fn from(FloorClosed: FloorClosed) -> Self {
-        Self::FloorClosed
-    }
-}
-
-impl From<CannotWatch> for End {
-    fn from(why: CannotWatch) -> Self {
-        Self::CannotWatch(why)
-    }
-}
-
-/// Watches the status files until that cannot go on, or nobody reads the reports.
-pub(crate) async fn watch(
-    sessions: Sessions,
-    list: Option<ListCommand>,
-    reporter: &Reporter,
-) -> End {
-    match go(sessions, list, reporter, Watch::start).await {
-        Err(end) => end,
-    }
+/// Watches the status files until nobody reads the reports.
+pub(crate) async fn watch(sessions: Sessions, list: Option<ListCommand>, reporter: &Reporter) {
+    let Err(FloorClosed) = go(sessions, list, reporter, Watch::start).await;
 }
 
 async fn go(
@@ -71,7 +44,7 @@ async fn go(
     list: Option<ListCommand>,
     reporter: &Reporter,
     begin: Begin,
-) -> Result<Infallible, End> {
+) -> Result<Infallible, FloorClosed> {
     let mut heartbeat = interval(HEARTBEAT_EVERY);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
@@ -79,7 +52,7 @@ async fn go(
     let mut looks = interval(HEARTBEAT_EVERY);
     looks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
-    let mut watch = start(&mut sessions, begin, Instant::now()).await?;
+    let mut watch = start(&mut sessions, begin, Instant::now()).await;
     let mut watched_since = Instant::now();
     let mut seen = watched_since;
     let mut told = sessions.facts();
@@ -140,7 +113,7 @@ async fn go(
             }
             // The old one goes first. It may hold the last thing of its kind that the system has.
             watch.stop().await;
-            watch = start(&mut sessions, begin, seen).await?;
+            watch = start(&mut sessions, begin, seen).await;
             watched_since = Instant::now();
             seen = watched_since;
         }
@@ -170,11 +143,10 @@ async fn go(
 }
 
 /// Starts a watch, and then reads everything, so that nothing falls between the two. Until it can, the source does not see anything,
-/// so it sends nothing: whoever is silent does not look calm. It tries for as long as that takes, since nobody starts this source a
-/// second time. `seen` is when it last saw the folder.
-async fn start(sessions: &mut Sessions, begin: Begin, seen: Instant) -> Result<Watch, CannotWatch> {
+/// so it sends nothing: whoever is silent does not look calm. It tries for as long as that takes, whatever the reason is, since
+/// nobody starts this source a second time. `seen` is when it last saw the folder.
+async fn start(sessions: &mut Sessions, begin: Begin, seen: Instant) -> Watch {
     let mut pause = FIRST_PAUSE;
-    let mut refusals = 0;
     let mut told = None;
     loop {
         let mut waits_for_folder = None;
@@ -188,7 +160,7 @@ async fn start(sessions: &mut Sessions, begin: Begin, seen: Instant) -> Result<W
                         if told.is_some() {
                             info!("Claude's sessions are watched again");
                         }
-                        return Ok(watch);
+                        return watch;
                     }
                     Ok(false) => CannotWatch::no_folder(),
                     Err(why) => why.into(),
@@ -200,10 +172,6 @@ async fn start(sessions: &mut Sessions, begin: Begin, seen: Instant) -> Result<W
             }
             Err(why) => why,
         };
-        refusals = if why.is_refused() { refusals + 1 } else { 0 };
-        if refusals == TRIES {
-            return Err(why);
-        }
         if told.as_ref() != Some(&why) {
             warn!(%why, "Claude's sessions cannot be watched, and this is tried again");
             told = Some(why);
@@ -325,7 +293,7 @@ mod tests {
     struct Test {
         folder: tempfile::TempDir,
         incoming: tokio::sync::mpsc::Receiver<SourceReport>,
-        running: tokio::task::JoinHandle<Result<Infallible, End>>,
+        running: tokio::task::JoinHandle<Result<Infallible, FloorClosed>>,
     }
 
     impl Test {
@@ -435,15 +403,115 @@ mod tests {
         test.running.abort();
     }
 
+    /// The clock stands still but for what a test adds, while the news of the system takes real time.
+    struct HeldClock(mpsc::Sender<()>);
+
+    impl HeldClock {
+        fn new() -> Self {
+            let (let_go, held) = mpsc::channel::<()>();
+            drop(spawn_blocking(move || held.recv().is_err()));
+            Self(let_go)
+        }
+
+        /// Waits in real time until `is_so`. The clock does not move.
+        async fn until(&self, mut is_so: impl FnMut() -> bool) {
+            let began = std::time::Instant::now();
+            while !is_so() {
+                assert!(
+                    began.elapsed() < Duration::from_secs(20),
+                    "It takes too long"
+                );
+                tokio::task::yield_now().await;
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    /// Whether the loss is short or takes ten minutes, nothing is sent, and then everything at once. So a short one never makes the
+    /// light flicker, and after a long one nothing is left out.
+    #[tokio::test(start_paused = true)]
+    async fn while_it_cannot_see_it_sends_nothing_and_then_everything() {
+        static HAS_WATCHES: AtomicBool = AtomicBool::new(true);
+        static FAILED: AtomicUsize = AtomicUsize::new(0);
+        fn find(_pid: u32, _started: Option<u64>) -> Found {
+            RUNS
+        }
+        fn begin(folder: &Path) -> Result<Watch, CannotWatch> {
+            if HAS_WATCHES.load(Ordering::Relaxed) {
+                Watch::start(folder)
+            } else {
+                FAILED.fetch_add(1, Ordering::Relaxed);
+                Err(notify::Error::new(notify::ErrorKind::MaxFilesWatch).into())
+            }
+        }
+        /// Every session, by its ID.
+        fn all(report: Report) -> Vec<(String, State)> {
+            let Report::Snapshot(all) = report else {
+                panic!("Not {report:?}");
+            };
+            all.into_iter()
+                .map(|facts| (facts.key.lab_id, facts.state.unwrap()))
+                .collect()
+        }
+
+        let clock = HeldClock::new();
+        let folder = tempfile::tempdir().unwrap();
+        let sessions = folder.path().join("sessions");
+        let does = [
+            ("1", "waiting", State::Waiting(None)),
+            ("2", "busy", State::Working),
+            ("3", "idle", State::Idle),
+            ("4", "dreaming", State::Unknown),
+        ];
+        let write = || {
+            fs::create_dir_all(&sessions).unwrap();
+            for (pid, status, _) in does {
+                let text = format!(r#"{{"sessionId": "{pid}", "status": "{status}"}}"#);
+                fs::write(sessions.join(format!("{pid}.json")), text).unwrap();
+            }
+        };
+        write();
+        let seen = does.map(|(pid, _, state)| (pid.to_owned(), state));
+        let (sender, mut incoming) = reports();
+        let reporter = Reporter::new(SourceInfo::new("made-up", laptop()).id, sender);
+        let known = Sessions::with_find(sessions.clone(), find);
+        let running = tokio::spawn(async move { go(known, None, &reporter, begin).await });
+        assert_eq!(all(incoming.recv().await.unwrap().report), seen);
+        // Its first question and the first beats of its clocks are behind it, and so is the pause between two watches.
+        advance(Duration::from_millis(300)).await;
+
+        for is_long in [false, true] {
+            FAILED.store(0, Ordering::Relaxed);
+            HAS_WATCHES.store(false, Ordering::Relaxed);
+            fs::rename(&sessions, folder.path().join(format!("old-{is_long}"))).unwrap();
+            write();
+            clock.until(|| FAILED.load(Ordering::Relaxed) == 1).await;
+            if is_long {
+                for _ in 0..40 {
+                    advance(HEARTBEAT_EVERY).await;
+                    tokio::task::yield_now().await;
+                }
+            }
+            assert!(incoming.is_empty(), "It is silent");
+            HAS_WATCHES.store(true, Ordering::Relaxed);
+            advance(LONGEST_PAUSE).await;
+            clock.until(|| !incoming.is_empty()).await;
+            assert_eq!(all(incoming.recv().await.unwrap().report), seen);
+            advance(Duration::from_millis(300)).await;
+        }
+        running.abort();
+        drop(clock.0);
+    }
+
     /// Whatever the system says, and for however long: the source is silent, and then goes on.
     #[tokio::test(start_paused = true)]
     async fn no_reason_of_the_system_ends_it() {
         static FAILED: AtomicUsize = AtomicUsize::new(0);
         /// For each reason, about an hour.
         const TIMES: usize = 300;
-        // On Windows: the path is not there, the drive is not ready, and three times too little memory. The codes mean something else
-        // on Linux, and no more there.
-        const CODES: [i32; 5] = [3, 21, 1450, 1455, 1816];
+        // On Windows: the path is not there, it is refused, the drive is not ready, and three times too little memory. 13 is a refusal
+        // on Linux. Each code means something else on the other system, and is no reason to end there either.
+        const CODES: [i32; 7] = [3, 5, 13, 21, 1450, 1455, 1816];
         fn find(_pid: u32, _started: Option<u64>) -> Found {
             RUNS
         }

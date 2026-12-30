@@ -581,7 +581,7 @@ async fn a_folder_that_goes_turns_the_machine_silent_and_live_again_when_it_is_b
             .map(|(session, does)| (session.to_owned(), does))
             .into()
     );
-    assert_eq!(watching.snapshots, 1);
+    assert_eq!(watching.snapshots, 1, "It said nothing meanwhile");
 
     dies.kill();
     resume();
@@ -756,21 +756,26 @@ async fn it_ends_when_nobody_reads_its_reports() {
 /// Windows has no such permission in Rust's library.
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
-async fn a_folder_that_cannot_be_read_ends_it_with_an_error() {
+async fn a_folder_that_cannot_be_read_does_not_end_it_and_is_seen_again_once_it_can_be() {
     use std::os::unix::fs::PermissionsExt as _;
 
     let claude = Claude::new();
+    let program = Program::start();
+    claude.write(&program, &program.status("one", "idle").to_string());
     let mut watching = Watching::start(claude.source()).await;
-    fs::remove_dir(claude.sessions()).unwrap();
+    fs::rename(claude.sessions(), claude.0.path().join("old")).unwrap();
     fs::create_dir_all(claude.sessions()).unwrap();
+    claude.write(&program, &program.status("one", "busy").to_string());
     fs::set_permissions(claude.sessions(), fs::Permissions::from_mode(0o000)).unwrap();
-    // The clock is paused, and only the system's news takes time. So the limit is by a clock that runs.
-    let began = std::time::Instant::now();
+    watching.until_silent().await;
+    assert_eq!(watching.all(), [("one".to_owned(), UNKNOWN)].into());
     let hour = Duration::from_hours(1);
-    while let Some(report) = timeout(hour, watching.incoming.recv()).await.unwrap() {
-        assert!(began.elapsed() < SOON, "It goes on");
-        watching.floor.take(report, Now::read()).unwrap();
-    }
-    let ended = watching.running.await.unwrap();
-    assert!(ended.is_err(), "Silence must not look calm");
+    assert!(timeout(hour, watching.next()).await.is_err());
+    assert!(!watching.running.is_finished());
+
+    // The system does not say this, so it is found by trying again.
+    fs::set_permissions(claude.sessions(), fs::Permissions::from_mode(0o700)).unwrap();
+    timeout(HEARTBEAT_EVERY, watching.next()).await.unwrap();
+    assert!(watching.is_live());
+    assert_eq!(watching.all(), [("one".to_owned(), WORKING)].into());
 }

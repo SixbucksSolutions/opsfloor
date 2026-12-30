@@ -64,16 +64,12 @@ async fn a_session_that_died_without_a_watch_never_shows_as_waiting() {
         taken.extend(all_files());
         sleep(Duration::from_millis(5)).await;
     }
-    while incoming.try_recv().is_ok() {}
     program.kill().unwrap();
     program.wait().unwrap();
     drop(taken);
 
-    let mut news = Vec::new();
-    while !matches!(news.last(), Some(Report::Snapshot(_))) {
-        let report = timeout(Duration::from_secs(20), incoming.recv()).await;
-        news.push(report.unwrap().unwrap().report);
-    }
-    assert_eq!(news, [Report::Snapshot(Vec::new())]);
+    // Whoever sees nothing says nothing, and the next that it says is right.
+    let next = timeout(Duration::from_secs(20), incoming.recv()).await;
+    assert_eq!(next.unwrap().unwrap().report, Report::Snapshot(Vec::new()));
     running.abort();
 }

@@ -22,10 +22,10 @@
 //!
 //! # When it sees nothing
 //!
-//! Without the folder, or without a watch on it, the source sends nothing at all, so that the floor counts it as silent. The page then
-//! says so and is not calm. That holds from the start too, on a computer where Claude Code has no folder yet. The source tries again
-//! for as long as it takes, whatever the system's reason is, and says in the log why. Only a folder that this program is refused for
-//! 25 seconds ends it.
+//! Without the folder, or without a watch on it, the source sends nothing at all, and the floor notices that. That holds from the start
+//! too, on a computer where Claude Code has no folder yet. It does not call its sessions `unknown` first: that report would be a sign of
+//! life, and take away a call that may be real. The source tries again for as long as it takes, whatever the system's reason is, and
+//! says in the log why. It never ends by itself.
 //!
 //! When it sees again, it trusts nothing from before. It reads every file, asks the system about every process, and only then reports
 //! a `Snapshot`. So a session that died meanwhile is not in it, also when another program has the number of its process by now. When
@@ -60,8 +60,6 @@ use std::{
 use opsfloor_core::source::{Reporter, Running, Source, SourceInfo, SourceSite};
 
 use crate::{list::ListCommand, sessions::Sessions};
-
-pub use crate::error::CannotWatch;
 
 /// How long a file may say nothing before its session is `unknown`. On Windows, a new session's status came about 0.02 s after its
 /// file. On Linux it once came 0.57 s after it (seen on 2026-12-29 with 2.1.358), and such a session is `unknown` meanwhile.
@@ -119,10 +117,7 @@ impl Source for ClaudeSessions {
         Box::pin(async move {
             tokio::select! {
                 () = reporter.closed() => Ok(()),
-                why = work::watch(Sessions::new(self.folder), self.list, &reporter) => match why {
-                    work::End::FloorClosed => Ok(()),
-                    work::End::CannotWatch(why) => Err(why.into()),
-                },
+                () = work::watch(Sessions::new(self.folder), self.list, &reporter) => Ok(()),
             }
         })
     }
