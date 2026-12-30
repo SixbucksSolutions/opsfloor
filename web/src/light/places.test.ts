@@ -310,6 +310,43 @@ describe("What a screen reader hears", () => {
     ]);
   });
 
+  it("Is the first chat whose prompts nobody would notice, and no other one", () => {
+    const lamp: Event = {
+      type: "agent",
+      agent: agent("a", { title: "Lamp dev lead" }),
+    };
+    const texts = heard([
+      lit(),
+      lamp,
+      lit({ prompts_unseen: ["a"] }),
+      lit({ prompts_unseen: ["a", "b"] }),
+      lit(),
+      lit({ prompts_unseen: ["b"] }),
+      lit({ calls: [first], prompts_unseen: ["b"] }),
+      lit({ prompts_unseen: ["b"] }),
+    ]);
+    expect(texts).toStrictEqual([
+      "Nobody needs you. OpsFloor sees everything that it watches.",
+      "OpsFloor would miss prompts in 1 chat: Lamp dev lead.",
+      "An agent that is not known needs you: Choose the color. 1 call waits for you.",
+      "Nobody needs you. As far as OpsFloor can see.",
+    ]);
+  });
+
+  it("Is a new call before the first such chat, when both come at once", () => {
+    expect(
+      heard([lit({ calls: [first], prompts_unseen: ["b"] })]),
+    ).toStrictEqual([
+      "An agent that is not known needs you: Choose the color. 1 call waits for you. OpsFloor would miss prompts in 1 chat: An agent that is not in the list.",
+    ]);
+  });
+
+  it("Is nothing of such a chat on a page that has lost OpsFloor", () => {
+    const { floor } = through([lit({ prompts_unseen: ["b"] })]);
+    const lost = after(nothingYet, floor, "unknown", true);
+    expect(lost.hasHeardOfMissed).toBe(false);
+  });
+
   it("Is a call anew only when it began anew", () => {
     const lamp = { ...first, card: card("#0007") };
     const later = { ...lamp, began_at: "2026-01-01T13:00:00Z" };

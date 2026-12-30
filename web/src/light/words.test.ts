@@ -25,6 +25,20 @@ describe("What the light says", () => {
     );
   });
 
+  it("Does not say that it sees everything while it would miss prompts", () => {
+    const said = (["calm", "on", "unknown"] as const).map((state) =>
+      [false, true].map((misses) => summaryOf(state, 1, true, false, misses)),
+    );
+    expect(said).toStrictEqual([
+      [
+        "OpsFloor sees everything that it watches.",
+        "As far as OpsFloor can see.",
+      ],
+      ["1 call waits for you.", "1 call waits for you."],
+      ["Somebody may need you.", "Somebody may need you."],
+    ]);
+  });
+
   it("Speaks of the past once there is no news", () => {
     expect(summaryOf("unknown", 0, true, true)).toBe(
       "The news stopped. Somebody may need you.",
