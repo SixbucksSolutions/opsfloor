@@ -41,7 +41,7 @@ Read in their own pages on 2026-12-30. This is why each has a plain mark. It is 
 - "Any other use of Anthropic's names or logos is governed by our Trademark Guidelines and requires our written permission."
   ([Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) of Claude Code)
 
-**So:** not without an approval, and OpsFloor has none.
+**So:** not without an approval, and OpsFloor has none. The guidelines count Anthropic's names as its trademarks too. OpsFloor writes them in plain text alone, to say who made an agent.
 
 ### OpenAI
 
