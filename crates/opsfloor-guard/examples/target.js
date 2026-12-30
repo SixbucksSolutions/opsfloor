@@ -1,20 +1,30 @@
-// What OpsFloor's own page does: it reads, listens and gives an order. The browser adds the cookie by itself.
+// What OpsFloor's own page does: it reads, gives an order and listens. The browser adds the cookie by itself.
+
+/** @type {(id: string, text: string) => void} */
 const show = (id, text) => {
-  document.getElementById(id).textContent = text;
+  const place = document.querySelector(`#${id}`);
+  if (place !== null) {
+    place.textContent = text;
+  }
 };
 
-fetch("/api/v1/agents")
-  .then(async (answer) =>
-    show("agents", `${answer.status} ${await answer.text()}`),
-  )
-  .catch((error) => show("agents", String(error)));
-
-fetch("/api/v1/orders", { method: "POST" })
-  .then(async (answer) =>
-    show("order", `${answer.status} ${await answer.text()}`),
-  )
-  .catch((error) => show("order", String(error)));
+/** @type {(id: string, answer: Response) => Promise<void>} */
+const showAnswer = async (id, answer) => {
+  show(id, `${answer.status.toString()} ${await answer.text()}`);
+};
 
 const events = new EventSource("/api/v1/events");
-events.onmessage = (event) => show("events", `Event ${event.data}`);
-events.onerror = () => show("events", "Refused, or cut off");
+events.addEventListener("message", (event) => {
+  show("events", `Event ${String(event.data)}`);
+});
+events.addEventListener("error", () => {
+  show("events", "Refused, or cut off");
+});
+
+const ask = async () => {
+  await showAnswer("agents", await fetch("/api/v1/agents"));
+  await showAnswer("order", await fetch("/api/v1/orders", { method: "POST" }));
+};
+globalThis.addEventListener("load", () => {
+  void ask();
+});
