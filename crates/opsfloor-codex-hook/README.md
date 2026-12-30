@@ -15,7 +15,8 @@ Each run leaves one empty file in `~/.opsfloor/codex-hook`, and its name says ev
 1798643165414.asks.<chat>.<subagent, or ->.<turn, or ->.<process>.note
 ```
 
-- **The first part is the moment when our program began,** in milliseconds since 1970. Codex started the hook a little earlier, since a shell comes first.
+- **The first part is the moment when our program had heard Codex,** in milliseconds since 1970, and the note is there right after it. Readers count from that moment until the prompt can be on the screen, so
+  it MUST NOT be the program's start: a slow computer can take long to hear.
 - **The second is the kind:** `asks` for `PermissionRequest`, `turn` for `UserPromptSubmit`, `subagent` for `SubagentStart`.
 - **No text can get into it.** Everything but the moment, the kind and the process has to be a UUID, or it is left out. A test compares the whole name, and gives the program an input with a mark in every text.
 - **An empty file is there at once or not at all,** so nobody reads half a note, and a watch on the folder tells of each note once.
@@ -23,8 +24,11 @@ Each run leaves one empty file in `~/.opsfloor/codex-hook`, and its name says ev
 ## What Codex can count on
 
 - **The program always ends with success and prints nothing,** so Codex goes on as if it were not there.
-- **It gives itself half a second at the most,** also when Codex never closes the pipe. A test holds it below five seconds there, which is when Codex would stop it by our entry in `hooks.json`. The limit covers the
-  disk too, and no test shows that.
+- **It gives itself 3 seconds at the most,** also when Codex never closes the pipe. A test holds it below five seconds there, which is when Codex would stop it by our entry in `hooks.json`, and PowerShell's start
+  is in those five. The limit covers the disk too, and no test shows that.
+- **At the limit there is no note,** and OpsFloor stays calm while a person is asked. So the limit is far above what a run needs, and only an input or a disk that hangs SHOULD ever get there.
+- **A very long command costs time, and busy cores multiply it.** Nearly all of it is reading the JSON, byte by byte. A release build takes about 13 ms for 4 MB, on Linux as on GitHub's Windows, and a debug build 165 and 225 ms. With four
+  busy programs on each core, the debug build always came to the half second that was the limit before, and no note was there. The release build lost none (measured on 2026-12-30).
 - **When it is missing, Codex notes a failed hook and asks as always,** tried.
 
 How long it takes, from its start until Codex would go on. Measured on 2026-12-30 with 20 runs in each way: the middle one, and the longest in brackets. Linux is the development host with 32 cores, and Windows the
@@ -79,8 +83,8 @@ So this rule holds, and it was right in each of those cases:
   before the note's moment. An entry with `"async": true` would lose that, so ours MUST NOT have it.
 - **A slow hook of somebody else can use up the second.** Codex waits for that one too, and until then the prompt looks like a call.
 - **No note is matched to one turn of the reviewer.** The hook gets no ID of the command, and the rule needs none.
-- **A turn of the reviewer that failed does not count.** When a prompt is too large for the reviewer, it begins its turn, fails 6 to 10 seconds later, and Codex then asks the person. The sign is an `error` that is not `null` in
-  the `task_complete` of that turn (tried twice on 2026-12-30 with 0.180.0 on Linux). So a note that was no call at first can become one then.
+- **A turn of the reviewer that failed does not count.** When a prompt is too large for the reviewer, it begins its turn, fails between 8 milliseconds and 15 seconds later, and Codex then asks the person. The sign is an `error` that is not `null` in
+  the `task_complete` of that turn (tried on 2026-12-30 with 0.180.0 on Linux). So a note that was no call at first can become one then.
 - **The end of the reviewer's turn does not end the note.** A command that it allowed ran for 9 seconds after that, and nobody was needed.
 
 ### When a wait is over
