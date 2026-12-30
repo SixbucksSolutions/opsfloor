@@ -63,7 +63,9 @@ fn with_an_open_page(program: &Runtime, sources: Vec<Box<dyn Source>>) -> (Page,
         let address = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, router).await });
         let mut page = Page::connect(&address).await;
-        page.next().await.unwrap();
+        // From then on, each source waits to be told that it is over.
+        page.until(|page| page.sites.values().any(|site| site.reporting))
+            .await;
         (page, ending)
     })
 }
@@ -78,9 +80,11 @@ fn a_source_that_hangs_does_not_hold_up_the_end() {
             told: told.clone(),
         })
     };
+    let sources = vec![source("hangs", true), source("ends", false)];
+    // The sources alone have it now, so the test does not wait for one that is gone.
+    drop(told);
     let program = runtime();
-    let (_page, ending) =
-        with_an_open_page(&program, vec![source("hangs", true), source("ends", false)]);
+    let (_page, ending) = with_an_open_page(&program, sources);
 
     let began = Instant::now();
     program.shutdown_background();

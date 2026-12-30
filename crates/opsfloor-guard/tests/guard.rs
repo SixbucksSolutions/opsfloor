@@ -661,16 +661,20 @@ mod who_can_read_the_files {
     fn a_secret_that_others_could_have_read_is_replaced() {
         let folder = TempDir::new().unwrap();
         let folder = folder.path();
-        let first = after_a_restart(folder);
         let path = folder.join("secret");
-        fs::set_permissions(&path, Permissions::from_mode(0o644)).unwrap();
-        let second = after_a_restart(folder);
-        assert_ne!(second, first);
-        assert_eq!(rights(&path), 0o600);
+        // Everybody, the group alone, and everybody but the group.
+        for (of_the_file, of_the_folder) in [(0o644, 0o755), (0o640, 0o750), (0o604, 0o705)] {
+            let first = after_a_restart(folder);
+            fs::set_permissions(&path, Permissions::from_mode(of_the_file)).unwrap();
+            let second = after_a_restart(folder);
+            assert_ne!(second, first, "The file had {of_the_file:o}");
+            assert_eq!(rights(&path), 0o600);
 
-        fs::set_permissions(folder, Permissions::from_mode(0o755)).unwrap();
-        assert_ne!(after_a_restart(folder), second);
-        assert_eq!(rights(folder), 0o700);
+            fs::set_permissions(folder, Permissions::from_mode(of_the_folder)).unwrap();
+            let third = after_a_restart(folder);
+            assert_ne!(third, second, "The folder had {of_the_folder:o}");
+            assert_eq!(rights(folder), 0o700);
+        }
     }
 
     #[test]

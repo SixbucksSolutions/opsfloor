@@ -9,7 +9,44 @@ room for a third lab later.
 
 ## Status
 
-**The first sprint is being built, and nothing can be used yet.** The shared types and the checks are here, and the parts that build on them come next.
+**The first sprint is nearly done.** OpsFloor shows every Claude Code agent on this computer on one page, with its status, the moment it changes. The tree of
+all sites, the light for "who needs you", Codex and the chat come in the next sprints.
+
+## Start it
+
+On Windows, use Windows' own terminal, and not the one in the Claude app. What the app starts gets another `AppData` folder, and with it another secret.
+
+**Once,** these have to be there:
+
+| What | How to get it |
+|---|---|
+| **Git** | `winget install Git.Git` |
+| **Node,** the version in [`.node-version`](.node-version) or a newer one | `winget install OpenJS.NodeJS` |
+| **The linker of Visual Studio,** which Rust needs on Windows | `winget install Microsoft.VisualStudio.2022.BuildTools --override "--passive --wait --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"` |
+| **Rust,** by rustup. It gets the right version by itself | `winget install Rustlang.Rustup` |
+
+Then open a new terminal, so that it finds them, and get OpsFloor:
+
+```bash
+git clone https://github.com/SixbucksSolutions/opsfloor
+```
+
+**Each time,** in the folder `opsfloor`:
+
+```bash
+npm start
+```
+
+- **The first start takes some minutes,** since it builds the program. After that it takes seconds.
+- **The page opens in your browser,** at `http://opsfloor.localhost:8822`. You can bookmark it: it works whenever OpsFloor runs.
+- **To stop it,** press Ctrl+C in its window, or close the window. An open page says that it has no news, and goes on by itself after the next start.
+- **When a browser is refused,** stop OpsFloor and start it again. That lets your usual browser in. For another browser, open the file that OpsFloor names at its
+  start in it.
+- **When the port is taken,** OpsFloor probably runs already, in another window.
+- **To bring it up to date:** stop it, `git pull`, and start it again.
+- **`npm start -- --help`** shows what else it can be told.
+
+On Linux and macOS it is the same, with Git, Node and rustup from wherever you get them. macOS was not tried.
 
 ## What it will do
 

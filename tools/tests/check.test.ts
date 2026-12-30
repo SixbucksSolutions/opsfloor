@@ -17,13 +17,20 @@ const nothing = (): Uint8Array => new Uint8Array();
 const text = (words: string) => (): Uint8Array => Buffer.from(words);
 
 describe("The names of the checks", () => {
-  const all = ["rust-lint", "rust-test", "web-lint", "generated"];
+  const all = ["rust-lint", "rust-test", "web-build", "web-lint", "generated"];
 
   it("Runs all without a word, and with one what it stands for", () => {
     assert.deepEqual([...selected(all, [])], all);
     assert.deepEqual(
-      [...selected(all, ["rust", "generated"])],
-      ["rust-lint", "rust-test", "generated"],
+      [...selected(all, ["rust-lint", "web", "generated"])],
+      ["rust-lint", "web-build", "web-lint", "generated"],
+    );
+  });
+
+  it("Builds the page for the program's tests", () => {
+    assert.deepEqual(
+      [...selected(all, ["rust"])],
+      ["rust-lint", "rust-test", "web-build"],
     );
   });
 
