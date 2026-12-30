@@ -97,7 +97,7 @@ async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() 
             director.tell(Step::Wait(Duration::from_millis(3)));
         }
     }
-    let begins = join_all((0..100).map(|client| {
+    let clients = join_all((0..100).map(|client| {
         let address = &address;
         async move {
             sleep(Duration::from_millis(3 * client)).await;
@@ -112,8 +112,9 @@ async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() 
             }
             begin
         }
-    }))
-    .await;
+    }));
+    // A change that is lost at the end never comes.
+    let begins = timeout(Duration::from_secs(30), clients).await.unwrap();
 
     // Else the clients came before or after the changes, and this test showed nothing.
     let among: BTreeSet<usize> = begins
@@ -158,10 +159,14 @@ async fn a_client_that_does_not_read_holds_up_nobody() {
     assert!(got < ROUNDS * IN_A_ROUND / 2, "It got {got} events");
 }
 
-/// Reports one chat, and then holds on to its thread for a while, as a source does that reads a slow disk.
+/// Reports one chat when all is quiet, and then holds on to its thread for a while, as a source does that reads a slow disk.
+///
+/// All has to be quiet, since Tokio can lose only a loop that sleeps: the report wakes it on the thread that the source then keeps.
 struct Hangs {
     how_long: Duration,
 }
+
+const QUIET: Duration = Duration::from_millis(500);
 
 impl Source for Hangs {
     fn info(&self) -> SourceInfo {
@@ -170,6 +175,7 @@ impl Source for Hangs {
 
     fn run(self: Box<Self>, reporter: Reporter) -> Running {
         Box::pin(async move {
+            sleep(QUIET).await;
             reporter
                 .send(Report::Snapshot(vec![titled("0")]))
                 .await
@@ -192,6 +198,6 @@ async fn a_source_that_hangs_does_not_hold_up_the_loop() {
     page.until(|page| page.status("chat") == Some(Status::Working))
         .await;
     let took = began.elapsed();
-    assert!(took < Duration::from_secs(1), "It took {took:?}");
+    assert!(took < QUIET + Duration::from_secs(1), "It took {took:?}");
     assert!(page.agents.contains_key(&AgentId::of(&chat())));
 }
