@@ -90,8 +90,8 @@ agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --m
 - **Code MAY be written in any format. A hook puts it into the team's format at each commit,** with exactly one formatter for each language. An
   agent MUST NOT skip the hook, and a reviewer MUST NOT ask for another format.
 - **An agent MUST use the language server of the language that it works in** ([ADR 0011](docs/adr/0011-language-servers.md)): for a definition,
-  for a type, for every use of a name before it changes that name, and for the mistakes reported after an edit. This holds as soon as the
-  repository has the servers.
+  for a type, for every use of a name before it changes that name, and for the mistakes reported after an edit. This holds since `#0052`: a plugin gives
+  the servers to Claude Code on Linux ([how to set it up, and what to know](.claude/skills/language-servers/README.md)).
 
 ## Rules for writing
 

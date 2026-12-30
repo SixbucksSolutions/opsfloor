@@ -1,0 +1,24 @@
+{
+  "opsfloor": {
+    "command": "uv",
+    "args": ["run", "--quiet", "--script", "${CLAUDE_PLUGIN_ROOT}/router.py"],
+    "extensionToLanguage": {
+      ".rs": "rust",
+      ".ts": "typescript",
+      ".mts": "typescript",
+      ".cts": "typescript",
+      ".js": "javascript",
+      ".mjs": "javascript",
+      ".cjs": "javascript",
+      ".svelte": "svelte",
+      ".yml": "yaml",
+      ".yaml": "yaml",
+      ".json": "json",
+      ".jsonc": "jsonc",
+      ".toml": "toml",
+      ".md": "markdown"
+    },
+    "requestTimeout": 150000,
+    "shutdownTimeout": 15000
+  }
+}

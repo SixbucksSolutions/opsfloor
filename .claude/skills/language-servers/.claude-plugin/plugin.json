@@ -1,0 +1,5 @@
+{
+  "name": "language-servers",
+  "version": "1.0.0",
+  "description": "A language server for each language of OpsFloor, one for each checkout, behind one router"
+}
