@@ -118,7 +118,10 @@ tried that (`#0020`, `#0022`).
 
 ## Later
 
-- Google sign-in, and OpsFloor away from the laptop (`#0015`).
+- Google sign-in, and OpsFloor away from the laptop (`#0015`). Terry, 2026-12-29: "plan is to run opsfloor on an EC2, hit it via web browser.
+  Opsfloor has agentspace to create the sub EC2's per project and connect to them". And, asked when: "eventually. but it's why backend has a REST API".
+  So the MVP runs on the laptop. The sign-in and the move belong together: "it's why REST API will need login with google auth
+  eventually" ([ADR 0008](adr/0008-localhost-until-sign-in.md)).
 - A fast native Windows client on the same API (`#0016`).
 - Alarms for appointments, with a snooze and a hard stop (`#0017`).
 - What the AWS hosts cost and which sit idle, from agentspace's own numbers (`#0019`).
