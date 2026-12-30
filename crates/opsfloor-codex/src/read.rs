@@ -27,7 +27,8 @@ pub trait Reader: Send {
     /// Reads what was written since the last time, and gives what all lines together say. The last value of each counts.
     ///
     /// It is `None` as long as the first line is not whole, since nobody knows then what sort of thread it is. A line that is not whole yet
-    /// waits for the next time, and a kind of line that it does not know is passed over.
+    /// waits for the next time, and a kind of line that it does not know is passed over. What a subagent's file has copied from its parent does
+    /// not count.
     ///
     /// # Errors
     ///
@@ -37,7 +38,7 @@ pub trait Reader: Send {
     /// Whether this prompt is over, by the lines read so far: it was answered, or its turn has ended.
     ///
     /// While nothing says so, it is `false`. An allowed command may be on file only when it has ended, so a prompt can look open for longer
-    /// than it was. It MUST NOT say `true` because another command has ended that ran beside the one that Codex asks for.
+    /// than it was. It says nothing about who answers: [`Thread::reviewed`] does, for the reviewer's thread. It MUST NOT say `true` because another command has ended that ran beside the one that Codex asks for.
     fn is_over(&self, prompt: &Prompt) -> bool;
 }
 
@@ -99,11 +100,12 @@ mod tests {
     /// What `opsfloor-codex-threads` does with a reader, in short: a subagent of a made-up chat asks, and the light says who and where.
     #[test]
     fn a_source_needs_nothing_but_a_reader_that_is_made_up() {
-        let turn = Some(Turn {
+        let turns = vec![Turn {
             id: "turn".to_owned(),
             began_at: Timestamp::UNIX_EPOCH,
-            asks_a_question: false,
-        });
+            ended_at: None,
+            started_by_a_person: true,
+        }];
         let open: Open = Box::new(move |file| {
             let id = file.file_stem().unwrap().to_str().unwrap();
             let sort = if id == "lead" {
@@ -115,8 +117,8 @@ mod tests {
                 }
             };
             let thread = Thread {
-                turn: turn.clone(),
-                ..Thread::new(id, sort)
+                turns: turns.clone(),
+                ..Thread::new(id.to_owned(), sort)
             };
             Box::new(MadeUp([thread].into()))
         });

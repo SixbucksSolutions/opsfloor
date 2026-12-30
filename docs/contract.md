@@ -96,7 +96,7 @@ What Codex writes, and how we know it, is in [existing-tools.md](existing-tools.
 | Thread | On the list? |
 |---|---|
 | **A chat** | While a running program holds its lock, idle or not |
-| **A subagent** | While its program holds the lock **and** it is in a turn. It leaves when the turn is over, as Claude's do, and comes back with its next one |
+| **A subagent** | While its program holds the lock **and** it is in a turn. It leaves when the turn is over, as Claude's do, and comes back with its next one. One that still has an open question stays |
 | **One that Codex runs for itself,** such as its automatic reviewer | No |
 | **A lock that nobody holds** | No. Its program is dead, whatever the thread's file says |
 | **A lock with no thread's file** | No. A new chat has its file from its first message on, so it comes then. `.coordination.lock` is no thread at all |
@@ -112,8 +112,8 @@ What Codex writes, and how we know it, is in [existing-tools.md](existing-tools.
 | Field | Comes from |
 |---|---|
 | **Its name in OpsFloor** | `opsfloor_codex::agent`: the lab `openai` and the thread's ID. That is enough for a subagent too |
-| **`session`, `parent`** | `session_id` in the first line is the thread at the top, for a subagent of a subagent too, and `parent_thread_id` is the one that started it |
-| **`status`** | `working` while its last turn has no end on file, and `idle` otherwise. `waiting` for an answer while a question has none |
+| **`session`, `parent`** | `session_id` in the first line is the thread at the top, for a subagent of a subagent too, and `parent_thread_id` is the one that started it. A subagent's file can go on with a copy of its parent's lines, a first line of the parent too, and nothing of that copy counts |
+| **`status`** | `working` while its last turn has no end on file, and `idle` otherwise. `waiting` for an answer while a question is open, **also when its turn is over:** newer models ask and end their turn (tried by `#0081`) |
 | **`title`** | The name that somebody gave the thread. Without one, what Codex takes for its title: the first line of its first message, cut to a row, and for a subagent the name of its task |
 | **`speed`** | `service_tier`: `default` is `standard`, `priority` is `fast`, `ultrafast` is that. Often there is none, and then it is `null` |
 | **`project`** | The folder, by `opsfloor_core::project::of_folder`, as for Claude's agents |
@@ -133,7 +133,7 @@ What Codex writes, and how we know it, is in [existing-tools.md](existing-tools.
 | `read::open`, which gives a `Reader` for a file | `#0085` | `#0007` |
 | `opsfloor-codex-threads` | `#0007` | The program, `#0089` |
 
-- **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone.
+- **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone, and so is which line ends a question.
 - **`#0007` MUST take what opens a reader as a value, `read::Open`.** Its tests then give it made-up threads, and it needs nothing of `#0085`. Until `#0085` is merged, `read::open` gives a reader that says that it cannot read.
 - **A `Reader` waits for the disk,** and a long thread can have 100 MB. So it MUST run where waiting is allowed, and MUST NOT hold up the heartbeat.
 
@@ -144,23 +144,30 @@ The floor needs two things of `opsfloor-codex-live` and `opsfloor-codex-hook`, w
 - **Of the first:** which threads a running program has open, each change of that, and whether it can see it at all.
 - **Of the second, for each prompt and each turn's start:** the thread that waits, a subagent's own when it is one, and the moment. The turn's ID is in what Codex gives the hook (tried on 2026-12-30), and SHOULD be noted: it settles which turn a note belongs to.
 
-| The agent | Is reported as |
-|---|---|
-| **Has a noted prompt in its present turn, and `is_over` is `false`** | `waiting` for `permission`, unless the next row holds |
-| **The same, and Codex's reviewer answers** (`Approver::Reviewer`) | `working` while the reviewer still decides, and `waiting` when its turn is over and the prompt is still open: it can pass a prompt on to Terry. `#0084` tries what is on file then, and that beats this row |
-| **Nobody answers** (`Approver::Nobody`), as under `codex exec` | Never `waiting` for `permission` |
+A noted prompt that is still open (`is_over` is `false`) is Terry's, unless Codex's reviewer answers it. `Thread::reviewed` holds that rule, as `#0084` tried it on 2026-12-30:
 
-- **When nobody knows who answers** (`approver` is `None`), it counts as a person's. A light that is on for nothing is better than a calm one while Terry is needed.
+| Codex's reviewer for that very thread | The agent is |
+|---|---|
+| **Was in a turn at the note's time,** or began one within 1 second after it | Not `waiting` for `permission`, also when the prompt stays open for long: an allowed command does |
+| **Neither, or there is none** | `waiting` for `permission` |
+
+- **The reviewer has a thread and a file of its own,** with the source `guardian` and the waiting thread as its parent. That is the subagent's own thread when a subagent asks. So the source MUST read those threads too, and MUST NOT report them.
+- **A source SHOULD wait that second before it reports a call,** so that the light does not flicker at each prompt that the reviewer answers.
+- **It SHOULD settle that once for each note, and keep the answer,** since a `Thread` holds only its last turns.
+- **`approvals_reviewer` in the file MUST NOT be used.** After a switch it was wrong in both directions.
+- **`codex exec` answers by itself** (`answers_itself`), so such a thread never waits for permission.
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
+- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
 - **`waiting` can last until an allowed command has ended,** since nothing on file says earlier that it was allowed.
 
 ### Prompts that nobody would see
 
 A source sets `prompts_unseen` on an agent when it knows that a prompt of it would not be noticed. For Codex:
 
-- **It is `true` while the agent is in a turn, and the hook has noted no start of that turn.** The hook is then not set up, not trusted or off.
-- **It is `false` for an idle agent,** which cannot ask, and for one whose prompts nobody answers.
-- **A subagent goes by its session's turn** until somebody has tried whether the hook runs at the start of a subagent's own.
+- **A chat is judged by the last turn that a person's message started** (`Thread::last_turn_of_a_person`): when the hook has noted no start of that one, it is not set up, not trusted or off. The hook does not run at the start of a turn that a subagent's answer began (tried by `#0084`).
+- **It is `true` while the chat is in a turn,** of a person or not. An idle one cannot ask.
+- **A subagent is judged by its chat,** and it is `true` while the subagent itself is in a turn.
+- **It is `false` for a thread that answers its prompts by itself.**
 - **The hook and the file do not come at the same moment,** in either order. The source SHOULD wait about 2 seconds after a turn's start before it says `true`, so that the light does not flicker at each turn.
 
 ## Cards, calls and the light
