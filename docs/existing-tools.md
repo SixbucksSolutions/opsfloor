@@ -198,6 +198,9 @@ small, and its README says that parts of its Windows support are untested. Read,
   `tsconfig.json`, and the package `@sveltejs/ts-content-mapper`, it found all planted mistakes of type and markup but the two that ESLint
   found.
 - **TypeScript 7 has a language server of its own,** `tsc --lsp --stdio`. It reported the wrong type, and found a definition.
+- **svelte-check 4.8.2 with TypeScript 7 changes an installed file at its first run after an install:** it puts a new
+  `node_modules/svelte/types/index.d.ts` in the place of the old one. Windows refuses that with `EPERM` while another program reads the file, tried on
+  GitHub's Windows machine. So our install lets it do that once, before any check runs.
 - **svelte-language-server 0.19.3** accepts TypeScript 5.9 and 6, and not 7 (read). With 6 in its own folder, it worked on a project with 7.
 - **A pre-push hook that formats** makes Git refuse that push, on Windows too: the commits to send are chosen before the hook runs. A hook that
   commits the new format and lets the push go on sends the old one.
