@@ -80,6 +80,19 @@ This is the part that matters most. It has three tests.
 It lights for a card in the Needs Terry lane of any localswim board, and for an agent that calls
 ([call-button.md](call-button.md)). It never lights for finished work or an unread message.
 
+### The picture to beat
+
+On 2026-12-29, during sprint 01, Terry sent a picture of OpsFloor's own agents in the Claude app's sidebar: "just so you can see what you are helping me
+make way more inutitive and efficient". It is on `#0030`.
+
+| What was true at that moment | What the sidebar showed |
+|---|---|
+| Three of the four dev leads were working | A gray dot for each, the same as for the idle one |
+| `#0002` could not go on without Terry | A gray dot too. The only dot with a color was the keeper's, which did not need him |
+| Each lead had a story with a name | `T01-S02`, and no word of what that is |
+
+Its nesting was right: the keeper, then the architect, then the dev leads. OpsFloor keeps that.
+
 ## Agents that talk to each other
 
 The best that Terry has seen so far:
