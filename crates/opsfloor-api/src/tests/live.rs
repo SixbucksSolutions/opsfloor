@@ -97,7 +97,7 @@ async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() 
             director.tell(Step::Wait(Duration::from_millis(3)));
         }
     }
-    let clients = join_all((0..100).map(|client| {
+    let begins = join_all((0..100).map(|client| {
         let address = &address;
         async move {
             sleep(Duration::from_millis(3 * client)).await;
@@ -112,9 +112,8 @@ async fn a_client_that_connects_among_changes_misses_none_and_gets_none_twice() 
             }
             begin
         }
-    }));
-    // A change that is lost at the end never comes.
-    let begins = timeout(Duration::from_secs(30), clients).await.unwrap();
+    }))
+    .await;
 
     // Else the clients came before or after the changes, and this test showed nothing.
     let among: BTreeSet<usize> = begins

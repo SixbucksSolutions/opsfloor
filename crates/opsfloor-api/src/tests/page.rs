@@ -31,6 +31,8 @@ pub(super) async fn ask(router: &Router, method: Method, path: &str) -> Response
 pub(super) struct Page {
     chunks: BoxStream<'static, Bytes>,
     unread: Vec<u8>,
+    /// How many more heartbeats it takes. A test that waits for what never comes then fails, and does not hang.
+    patience: u32,
     pub(super) agents: BTreeMap<AgentId, Agent>,
     pub(super) sites: BTreeMap<SiteId, Site>,
 }
@@ -40,23 +42,28 @@ impl Page {
     pub(super) async fn open(router: &Router) -> Self {
         let response = ask(router, Method::GET, EVENTS).await;
         assert_eq!(response.status(), 200);
-        Self::reading(response.into_body().into_data_stream())
+        // On the paused clock, where that takes no time.
+        Self::reading(response.into_body().into_data_stream(), 100)
     }
 
     /// Connects as a browser does.
     pub(super) async fn connect(address: &str) -> Self {
         let response = reqwest::get(format!("{address}{EVENTS}")).await.unwrap();
         assert_eq!(response.status(), 200);
-        Self::reading(response.bytes_stream())
+        Self::reading(response.bytes_stream(), 3)
     }
 
-    fn reading<E>(chunks: impl Stream<Item = Result<Bytes, E>> + Send + 'static) -> Self
+    fn reading<E>(
+        chunks: impl Stream<Item = Result<Bytes, E>> + Send + 'static,
+        patience: u32,
+    ) -> Self
     where
         E: std::fmt::Debug + 'static,
     {
         Self {
             chunks: chunks.map(Result::unwrap).boxed(),
             unread: Vec::new(),
+            patience,
             agents: BTreeMap::new(),
             sites: BTreeMap::new(),
         }
@@ -96,7 +103,9 @@ impl Page {
             Event::Site { site } => {
                 self.sites.insert(site.id.clone(), site);
             }
-            Event::Heartbeat { .. } => {}
+            Event::Heartbeat { .. } => {
+                self.patience = self.patience.checked_sub(1).unwrap();
+            }
         }
         Some(event)
     }
