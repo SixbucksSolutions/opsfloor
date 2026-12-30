@@ -47,11 +47,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
         thread::spawn(move || {
             loop {
                 let (start, mut looks, mut refused) = (Instant::now(), 0, 0);
+                let mut last = String::new();
                 while start.elapsed() < Duration::from_secs(1) {
                     looks += 1;
-                    refused += u32::from(look_once(&home).is_err());
+                    if let Err(why) = look_once(&home) {
+                        refused += 1;
+                        last = format!(". The last one: {why}");
+                    }
                 }
-                println!("{looks} looks in a second, {refused} of them refused");
+                println!("{looks} looks in a second, {refused} of them refused{last}");
             }
         });
     }

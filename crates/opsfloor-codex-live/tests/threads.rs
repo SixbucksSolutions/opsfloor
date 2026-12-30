@@ -350,6 +350,26 @@ async fn a_folder_that_may_not_be_read_is_silence_until_it_may() {
     assert_eq!(next(&mut threads).await, Report::Opened(second));
 }
 
+/// A program that lets nobody else at a file, as a virus scanner may for a moment.
+#[cfg(windows)]
+#[test]
+fn a_file_that_another_program_keeps_to_itself_refuses_the_look() {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    let home = home();
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .share_mode(0)
+        .open(lock_file(home.path(), FIRST))
+        .unwrap();
+    look_once(home.path()).unwrap_err();
+    drop(file);
+    let free = Seen::Locks([(FIRST, Held::Nobody)].into());
+    assert_eq!(look_once(home.path()), Ok(free));
+}
+
 /// Does `meanwhile` at least 1000 times while the stand-in opens and closes threads. Gives how often one could not be opened or closed.
 fn failed_while(home: &Path, mut meanwhile: impl FnMut()) -> u32 {
     let mut codex = StandIn::start(home);

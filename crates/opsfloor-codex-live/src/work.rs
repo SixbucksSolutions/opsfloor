@@ -51,16 +51,14 @@ pub(crate) async fn watch(home: PathBuf, reports: mpsc::UnboundedSender<Report>)
                     said
                 }
             }
-            Some(Err(why)) => {
-                let since = *fails.since.get_or_insert(now);
-                if fails.are_told || now.duration_since(since) < SEES_WITHIN {
-                    Vec::new()
-                } else {
-                    fails.are_told = true;
+            // It says nothing about any thread, so all stay as they are.
+            Some(Err(why)) => match fails.take(why, now) {
+                Some(why) => {
                     threads.forget();
                     vec![Report::CannotSee(why)]
                 }
-            }
+                None => Vec::new(),
+            },
             // The program ends.
             None => return,
         };
@@ -92,11 +90,23 @@ pub(crate) async fn watch(home: PathBuf, reports: mpsc::UnboundedSender<Report>)
     }
 }
 
-/// Looks that saw nothing, one after the other.
+/// Looks that were refused, one after the other. One that was not refused ends the row.
 #[derive(Debug, Default)]
 struct Fails {
     since: Option<Instant>,
     are_told: bool,
+}
+
+impl Fails {
+    /// Takes in that a look at `now` was refused. Gives the reason back once it has lasted long enough to be told, and only then.
+    fn take(&mut self, why: CannotSee, now: Instant) -> Option<CannotSee> {
+        let since = *self.since.get_or_insert(now);
+        if self.are_told || now.duration_since(since) < SEES_WITHIN {
+            return None;
+        }
+        self.are_told = true;
+        Some(why)
+    }
 }
 
 /// Files can take long, and nothing else may wait for them. `None` when the runtime ends.
@@ -110,5 +120,23 @@ async fn see(home: PathBuf, ask: Ask) -> Option<Result<Seen, CannotSee>> {
             );
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    #[test]
+    fn a_look_that_is_refused_is_told_only_when_it_lasts() {
+        let why = || CannotSee::new("Made up", &io::Error::from_raw_os_error(5));
+        let start = Instant::now();
+        let mut fails = Fails::default();
+        assert_eq!(fails.take(why(), start), None);
+        assert_eq!(fails.take(why(), start + SETTLES_WITHIN), None);
+        assert_eq!(fails.take(why(), start + SEES_WITHIN), Some(why()));
+        assert_eq!(fails.take(why(), start + 2 * SEES_WITHIN), None);
     }
 }
