@@ -182,6 +182,17 @@ export const layout = async (
     }),
   );
 
+/** Where something is. */
+export async function placeOf(
+  within: Locator,
+): Promise<{ x: number; y: number; width: number; height: number }> {
+  const box = await within.boundingBox();
+  if (box === null) {
+    throw new Error("Nobody can see it");
+  }
+  return box;
+}
+
 /** Waits until a person can see each of these. */
 export async function see(...locators: readonly Locator[]): Promise<boolean> {
   await Promise.all(

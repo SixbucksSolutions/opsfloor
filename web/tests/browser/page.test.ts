@@ -34,6 +34,7 @@ import {
   open,
   overhang,
   part,
+  placeOf,
   row,
   see,
 } from "./setup.ts";
@@ -144,6 +145,21 @@ const longList: readonly Agent[] = Array.from({ length: 40 }, (_, place) =>
   agent(`many-${String(place).padStart(2, "0")}`, { status: "working" }),
 );
 
+/** Where everything is that a person could be about to click. */
+const placesOf = async (page: Page): Promise<number[][]> =>
+  page.locator("header, [data-agent], [data-light] li").evaluateAll((shown) =>
+    shown.map((one) => {
+      const { x, y, height } = one.getBoundingClientRect();
+      return [x, y, height];
+    }),
+  );
+
+/** Whether a click in the middle of a link hits it. It runs in the page. */
+function isFree(link: Element): boolean {
+  const { x, y, width, height } = link.getBoundingClientRect();
+  return document.elementFromPoint(x + width / 2, y + height / 2) === link;
+}
+
 const isOfApi = (name: string): boolean => name.startsWith("/api/");
 /** Neither the API nor a file of the page. */
 const isStrange = (name: string): boolean =>
@@ -236,7 +252,7 @@ describe("The page in a browser", () => {
     await expect(see(noAnswer(page))).resolves.toBe(true);
   });
 
-  it.for([280, 360, 400, 800, 1199, 1200, 1280, 1600, 1720])(
+  it.for([280, 360, 400, 800, 1199, 1200, 1280, 1600, 1920])(
     "Nothing is wider than a window of %i pixels",
     async (width) => {
       const wide = card("#0007", {
@@ -268,6 +284,90 @@ describe("The page in a browser", () => {
       await expect(overhang(page)).resolves.toBeLessThanOrEqual(0);
     },
   );
+
+  it.for([1200, 1920, 2560])(
+    "The page takes all of a window of %i pixels",
+    async (width) => {
+      const { page } = await open({
+        viewport: { width, height: 900 },
+        floor: [at(laptop()), ...all(busyFloor), lit(busyLight)],
+      });
+      await row(page, "silent").waitFor();
+      const header = await placeOf(page.getByRole("banner"));
+      expect(header.x + header.width).toBe(width);
+      const light = await placeOf(part(page, "light"));
+      expect(light.x + light.width).toBe(width - 16);
+    },
+  );
+
+  it.for([
+    { width: 400, scrolled: 0, isInView: true },
+    { width: 400, scrolled: 300, isInView: false },
+    { width: 860, scrolled: 0, isInView: true },
+    { width: 1280, scrolled: 0, isInView: true },
+    { width: 1920, scrolled: 300, isInView: true },
+  ])(
+    "A connection that is lost and comes back moves nothing, at $width pixels, scrolled by $scrolled",
+    async ({ width, scrolled, isInView }) => {
+      const { page, standIn } = await open({
+        viewport: { width, height: 700 },
+        losesConnection: true,
+        floor: [at(laptop()), ...all(longList), lit(busyLight)],
+      });
+      await row(page, "many-39").waitFor();
+      const answer = part(page, "light").getByRole("link").first();
+      await answer.scrollIntoViewIfNeeded();
+      await page.evaluate((top) => {
+        scrollTo(0, top);
+      }, scrolled);
+      const before = await placesOf(page);
+      standIn.refuse("Made up by the test");
+      standIn.drop();
+      await notice(page).getByText("Made up by the test").waitFor();
+      await expect(placesOf(page)).resolves.toStrictEqual(before);
+      // Whoever is about to answer a call still can, if the light was in view.
+      await expect(answer.evaluate(isFree)).resolves.toBe(isInView);
+      standIn.refuse();
+      const back = page.getByRole("banner").getByText("Live again since");
+      await back.waitFor();
+      await expect(placesOf(page)).resolves.toStrictEqual(before);
+    },
+  );
+
+  it("A row at the end is not under the notice of a lost connection", async () => {
+    const { page, stop } = await open({
+      viewport: { width: 1280, height: 700 },
+      losesConnection: true,
+      floor: [at(laptop()), ...all(longList)],
+    });
+    await row(page, "many-39").waitFor();
+    await stop();
+    await noAnswer(page).waitFor();
+    await page.evaluate(() => {
+      scrollTo(0, document.documentElement.scrollHeight);
+    });
+    const { y, height } = await placeOf(page.locator("[data-agent]").last());
+    const over = await placeOf(notice(page));
+    expect(y + height).toBeLessThan(over.y);
+  });
+
+  it("Notices a silence while the browser holds up the page's own timers", async () => {
+    const { page, standIn } = await open({
+      floor: [at(laptop()), lit()],
+    });
+    await expect(page.title()).resolves.toMatch(/^Nobody needs you/u);
+    // Chrome does so with a page that nobody sees, for a minute at a time. The clock on the wall goes on.
+    await page.evaluate(() => {
+      for (let timer = 1; timer < 1000; timer += 1) {
+        clearInterval(timer);
+      }
+      const real = Date.now.bind(Date);
+      Date.now = (): number => real() + 46_000;
+    });
+    standIn.mute(true);
+    await lost(page).waitFor({ timeout: 10_000 });
+    await expect(page.title()).resolves.toMatch(/^Cannot tell/u);
+  });
 
   it("Who waits below the edge of the window is counted in its color at the top", async () => {
     const { page, standIn } = await open({
@@ -388,12 +488,12 @@ describe("The page in a browser", () => {
     const counts = "2 waiting , 2 working , 2 idle , 1 unknown , 1 ended";
     const banner = page.getByRole("banner");
     await expect(banner.ariaSnapshot()).resolves.toContain(
-      `paragraph: ${counts}`,
+      `paragraph: "Agents: ${counts}"`,
     );
     await stop();
     await noAnswer(page).waitFor();
     await expect(banner.ariaSnapshot()).resolves.toContain(
-      `Last known: ${counts}`,
+      `Agents, last known: ${counts}`,
     );
   });
 

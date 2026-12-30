@@ -78,7 +78,11 @@ use opsfloor_core::source::{Reporter, Running, Source, SourceInfo, SourceSite};
 use crate::{list::ListCommand, sessions::Sessions};
 
 /// How long a file may lack a status before its session is `unknown`. On Windows, a new session's status came about 0.02 s after its
-/// file. On Linux it once came 0.57 s after it (seen on 2026-12-29 with 2.1.358), and such a session is `unknown` meanwhile.
+/// file. On Linux it came 0.57 s and 0.48 s after it (seen on 2026-12-29 and 2026-12-30 with 2.1.358). Each `unknown` turns the light gray, so
+/// with less time than this it would flicker with every chat that starts. With more, an agent that nobody can tell about would look calm.
+pub const STATES_WITHIN: Duration = Duration::from_secs(1);
+
+/// How soon a file that cannot be read or understood is read again.
 pub const SETTLES_WITHIN: Duration = Duration::from_millis(100);
 
 /// How long a file that is there gets new tries, when it cannot be read or understood. Another program, such as a virus scanner, holds

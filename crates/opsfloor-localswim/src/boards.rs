@@ -137,7 +137,7 @@ impl Board {
         let board = Self::whole(client, &listed.id).await?;
         // What is older than the list lacks something that is known to be there.
         if board.revision < named {
-            return Err(Problem::Moving);
+            return Err(Problem::Behind);
         }
         Ok(board)
     }

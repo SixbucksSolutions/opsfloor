@@ -793,12 +793,14 @@ name = "opsfloor"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "futures",
  "jiff",
  "opsfloor-api",
  "opsfloor-claude-details",
  "opsfloor-claude-sessions",
  "opsfloor-core",
  "opsfloor-guard",
+ "opsfloor-localswim",
  "reqwest",
  "rust-embed",
  "serde",
@@ -809,6 +811,7 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "windows-dpapi",
 ]
 
 [[package]]

@@ -23,6 +23,7 @@ opsfloor-claude-details = { path = "crates/opsfloor-claude-details" }
 opsfloor-claude-sessions = { path = "crates/opsfloor-claude-sessions" }
 opsfloor-core = { path = "crates/opsfloor-core" }
 opsfloor-guard = { path = "crates/opsfloor-guard" }
+opsfloor-localswim = { path = "crates/opsfloor-localswim" }
 
 axum = "=0.8.9"
 futures = "=0.3.34"

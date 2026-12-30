@@ -13,6 +13,7 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
 | `src/App.svelte` | The header, the notice of a lost connection or a drill, the places of the two parts, and the colors | Shared |
 | `src/floor.ts` | What the page knows, how each event changes it, and who needs a person | Shared |
 | `src/live.svelte.ts` | The connection, `PartProps`, and what the light shows without a connection | Shared |
+| `src/seconds.ts`, `src/seconds.worker.ts` | A clock that goes on in the background | Shared |
 | `src/words.ts` | What both parts say: times, prompts, counts and links | Shared |
 | `src/api/` | The types and the made-up story, both generated | Nobody's |
 | `tests/browser/tree.test.ts`, `light.test.ts` | Each part in a real browser | As its part |
@@ -26,6 +27,8 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
 - **A row of the tree goes by the width of the tree,** with `@container`, and not by that of the window.
 - **`data-light`, `data-call` and `data-agent` are for the tests** and for `watch-page.ts`. They MUST stay when the looks change, and the element with `data-agent`
   MUST have the color of its row.
+- **An entry of the light that calls no longer has `data-gone` in the place of `data-call`,** with the same ID. It is there until the list closes up, so that nothing else comes under the pointer meanwhile. Where
+  its source went silent, it says "May still need you".
 
 ## Work on it
 
@@ -62,7 +65,12 @@ RFC 2119 keywords; the capitals are load-bearing. For whoever works on the page.
   npm run check
   ```
 
-- **`OPSFLOOR_SCREENSHOTS=<folder> npm run test:browser`** also takes pictures of the page, with made-up agents.
+- **`OPSFLOOR_SCREENSHOTS=<folder> npm run test:browser`** also takes pictures of the page, with made-up agents. Those of the light go into the folder `light` in it. The folder MUST be empty at the start,
+  since the tests count the pictures.
+
+- **Node on Windows cannot find `opsfloor.localhost`,** and the browser can. So a test there that needs the page's address MUST let the page fetch, with `page.evaluate`.
+
+- **Playwright's pages always count as seen.** What Chrome does to a tab in the background cannot be tested with them.
 
 - **`node web/tests/browser/watch-page.ts <open.html>`** says each change that the page of a running OpsFloor shows, with its time. It prints titles only
   with `--texts`, since real chats have private ones.

@@ -1,5 +1,7 @@
 //! A made-up localswim. It answers as the real one did on 2026-12-30: the same addresses, members, times in whole seconds, pages that turn
 //! stale at the next change, and a board that is closed. Nothing but GET gets an answer, and every request is noted.
+//!
+//! The example `made-up-localswim` and the tests of the program `opsfloor` have it too, by its path.
 
 use std::{
     convert::Infallible,
@@ -39,6 +41,10 @@ pub(super) struct World {
     pub(super) boards: Vec<Board>,
     /// Only this one is let in.
     pub(super) token: String,
+    /// Everything is written at the present moment, as in the real one. Otherwise each entry is a second later than the one before.
+    pub(super) keeps_time: bool,
+    /// How often the live events have a heartbeat, if not as often as a test wants it.
+    pub(super) heartbeat_every: Option<Duration>,
     /// The live events have no heartbeat.
     pub(super) is_mute: bool,
     /// The live events end before their first heartbeat, when there was time for a look.
@@ -138,7 +144,11 @@ impl World {
         change: Option<(&'static str, String, String)>,
     ) -> String {
         self.clock += 1;
-        let at = time(self.clock);
+        let at = if self.keeps_time {
+            written(Timestamp::now())
+        } else {
+            written(at(self.clock))
+        };
         let board = self.board(board);
         board.revision += 1;
         let (field, before, after) = change.map_or((None, None, None), |(field, before, after)| {
@@ -424,8 +434,8 @@ impl Entry {
 }
 
 /// As localswim writes it.
-fn time(second: i64) -> String {
-    at(second).strftime("%Y-%m-%d %H:%M:%S+00:00").to_string()
+fn written(at: Timestamp) -> String {
+    at.strftime("%Y-%m-%d %H:%M:%S+00:00").to_string()
 }
 
 /// The moment of the entry with this number, counted over all boards from 1.
@@ -571,8 +581,9 @@ fn respond(shared: &Shared, request: &Request, address: &str) -> Response {
     if request.uri().path().ends_with("/events") {
         let token = world.token.clone();
         let (is_mute, ends_early) = (world.is_mute, world.ends_early);
+        let pause = world.heartbeat_every.unwrap_or(HEARTBEAT_EVERY);
         drop(world);
-        return events(shared.clone(), changes, token, is_mute, ends_early);
+        return events(shared.clone(), changes, token, pause, is_mute, ends_early);
     }
     let url = reqwest::Url::parse(&format!("http://made.up{address}")).unwrap();
     let query: Vec<_> = url.query_pairs().into_owned().collect();
@@ -593,6 +604,7 @@ fn events(
     shared: Shared,
     changes: broadcast::Receiver<()>,
     token: String,
+    pause: Duration,
     is_mute: bool,
     ends_early: bool,
 ) -> Response {
@@ -604,12 +616,12 @@ fn events(
         let token = token.clone();
         async move {
             if ends_early {
-                sleep(HEARTBEAT_EVERY).await;
+                sleep(pause).await;
                 return None;
             }
             let text = tokio::select! {
                 _ = changes.recv() => "data: {\"type\":\"change\",\"resource\":\"catalog\"}\n\n",
-                () = sleep(HEARTBEAT_EVERY), if !is_mute => ": heartbeat\n\n",
+                () = sleep(pause), if !is_mute => ": heartbeat\n\n",
             };
             // It was stopped or started again.
             let is_over = shared.world.lock().unwrap().token != token;

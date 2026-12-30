@@ -16,6 +16,8 @@ Elsewhere, `LOCALSWIM_URL` and `LOCALSWIM_TOKEN` MUST be in its environment. Wit
 
 ## Put it into a program
 
+OpsFloor has it since `#0061`, and [a localswim with made-up cards](../opsfloor/README.md#without-real-cards) can stand in for the real one.
+
 `Localswim::new()` is a `Source`, like those of agents: `sources.push(Box::new(Localswim::new()))`. It needs no localswim at the start, never ends by
 itself, and has nothing to configure. A test that needs another localswim gives its address and token with `Localswim::with_credentials`.
 
@@ -88,6 +90,9 @@ for each try and pass the token through a pipe.
   | **After a change of a card that is signed or calls** | 5 | 11 to 12 KB |
 
 - **On the laptop, beside localswim,** the first report came after 0.16 seconds. In a minute the program used 0.06 seconds of one core, and 16.6 MB of memory at most.
+
+- **In OpsFloor on the laptop, for 6 minutes with every board idle** (at 5df5e9a): 24 reads of the list of boards, 179 KB together, and nothing else. The whole program used 0.66 seconds of one core in them, and
+  25.6 MB of memory at most. Its start took 3.2 seconds of one core.
 
 - **On the development host, over that SSH connection,** the first look took 18 seconds. The program used 0.05 seconds of one core in 80 seconds, and 74 MiB of memory at most.
 

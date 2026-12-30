@@ -33,6 +33,7 @@ import {
   now,
   open,
   part,
+  placeOf,
   row,
   type Setup,
   see,
@@ -123,17 +124,6 @@ const entry = (page: Page, id: string): Locator =>
 
 /** The part of the light that has its color. */
 const sign = (page: Page): Locator => page.locator("[data-light] .sign");
-
-/** Where something is. */
-async function placeOf(
-  within: Locator,
-): Promise<{ x: number; y: number; width: number; height: number }> {
-  const box = await within.boundingBox();
-  if (box === null) {
-    throw new Error("Nobody can see it");
-  }
-  return box;
-}
 
 const chat = "https://example.com/made-up-chat";
 
@@ -235,6 +225,32 @@ const moving = async (
 };
 
 describe("The light in a browser", () => {
+  it("Says where to find an agent that no click goes to", async () => {
+    const waiting = { card: null, answer_url: null, what: null } as const;
+    const { page } = await open({
+      floor: [
+        at(laptop()),
+        is(agent("terminal", { folder: "/work/harbor" })),
+        lit({
+          calls: [
+            call("1", { agent: "terminal", waiting_for: "answer", ...waiting }),
+            call("2", { agent: "terminal" }),
+          ],
+        }),
+      ],
+    });
+    const closed = entry(page, "1");
+    const isSaid = see(
+      closed.getByText("Runs on Laptop in /work/harbor"),
+      closed.getByText("Cannot be opened here"),
+    );
+    await expect(isSaid).resolves.toBe(true);
+    await expect(closed.getByRole("link").count()).resolves.toBe(0);
+    await expect(
+      entry(page, "2").getByText("Cannot be opened here").count(),
+    ).resolves.toBe(0);
+  });
+
   it.for(["light", "dark"] as const)(
     "Its three states differ in words, shape and color, in %s",
     async (colorScheme) => {
@@ -645,6 +661,30 @@ describe("The light in a browser", () => {
     await page.clock.runFor(31_000);
     await expect(ids(page)).resolves.toStrictEqual(["8"]);
     await expect(entryIsInView(page, "8")).resolves.toBe(true);
+  });
+
+  it("A scrolled list does not close up while the pointer rests between two entries", async () => {
+    const calls = Array.from({ length: 10 }, (_, place) => call(`${place}`));
+    const { page, standIn } = await open({
+      time: "2026-01-01T12:05:00Z",
+      viewport: { width: 1600, height: 700 },
+      floor: [lit({ calls })],
+    });
+    await scrollToEnd(page.locator("[data-light] .list"));
+    // Entries have no gap between them now. So the test makes one, as a pointer on the line between two would find it.
+    await page.evaluate(() => {
+      const gap = document.querySelector<HTMLElement>('[data-call="8"]');
+      gap?.style.setProperty("pointer-events", "none");
+    });
+    const { x, y, width, height } = await placeOf(entry(page, "8"));
+    await page.mouse.move(x + width / 2, y + height / 2);
+    standIn.send(lit({ calls: calls.slice(8) }));
+    await page.locator('[data-gone="7"]').waitFor({ state: "attached" });
+    await page.clock.runFor(61_000);
+    await expect(placeOf(entry(page, "8"))).resolves.toMatchObject({ x, y });
+    await page.mouse.move(5, 5);
+    await page.clock.runFor(31_000);
+    await expect(ids(page)).resolves.toStrictEqual(["8", "9"]);
   });
 
   it.for([

@@ -161,4 +161,9 @@ async fn a_board_is_older_than_the_list_says() {
     watched.is_silent("boards?").await;
     watched.localswim.world().is_whole_behind = false;
     watched.until(&["One #0001, work of a-1"]).await;
+    let said = log::said();
+    assert!(
+        said.contains("is older than its list of boards says"),
+        "{said}"
+    );
 }

@@ -58,6 +58,7 @@ The same fields for every lab. A field that a lab does not report is empty, and 
 | Call | Does |
 |---|---|
 | `GET /agents`, `/projects`, `/sites`, `/calls` | Who runs, for what, where, and who needs Terry |
+| `GET /light` | Whether anybody needs Terry, with the calls and with what OpsFloor cannot see |
 | `GET /events` | Pushes each change of those, and answers as they are written |
 | `GET /agents/{id}/messages` | Reads a chat. Each message says who it is `from`, so that two agents can share one chat later (`#0020`) |
 | `POST /agents` | Starts an agent on the laptop (`#0027`) |
@@ -72,7 +73,7 @@ Terry, 2026-12-29: "yeah I prefer push based tech to polling".
   is, and says the same, so OpsFloor reads it once at its start and whenever a file looks wrong.
 - **Codex:** one Codex server, started by OpsFloor, pushes the events of its own chats. For all others OpsFloor watches the session files.
 - **localswim:** its live events say that something changed on some board, with a heartbeat every 15 seconds. OpsFloor then asks which one ([tried](existing-tools.md#terrys-own-tools)). It needs
-  no change.
+  no change. OpsFloor does it since `#0061`: on the laptop, a card that was moved lit the light 0.37 seconds after the command began (measured once, on 2026-12-30).
 - **AWS hosts:** the same collector, built for Linux, writes its changes into one SSH connection that the laptop opens. No host calls in.
 - **Silence is not calm.** Every stream has a heartbeat. After 45 seconds without one, that machine's agents are `unknown` and gray.
 
@@ -133,5 +134,6 @@ Terry, 2026-12-29: "Each sprint ends in a demo". A sprint is done when Terry has
 
 - Whether a prompt inside the Codex app shows up as `waiting`. In the Claude app on the laptop it does ([tried](existing-tools.md#can-another-program-see-that-a-chat-in-the-claude-app-waits-for-terry)
   on 2026-12-29). A chat of the Claude app that runs on an AWS host is not tried (`#0034`).
-- How long `waiting` stays on after Terry's click. Nobody has measured that moment.
+- How long `waiting` stays on after Terry's click in the Claude app. For a `claude -p` that got its answer from a program, the light was off 0.02 seconds later on the laptop (measured once,
+  on 2026-12-30).
 - Whether Terry's own subscriptions may be used this way ([ADR 0005](adr/0005-chat-is-in-the-mvp.md)).

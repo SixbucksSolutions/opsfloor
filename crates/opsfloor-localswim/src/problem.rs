@@ -28,6 +28,8 @@ pub(crate) enum Problem {
     Board,
     #[error("A board changed again and again while it was read")]
     Moving,
+    #[error("localswim's answer for a board is older than its list of boards says")]
+    Behind,
 }
 
 impl Problem {

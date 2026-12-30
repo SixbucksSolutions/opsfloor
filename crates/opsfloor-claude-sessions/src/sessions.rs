@@ -13,7 +13,7 @@ use tokio::{task::JoinSet, time::Instant};
 use tracing::warn;
 
 use crate::{
-    CLOSES_WITHIN, NAMED_WITHIN, READS_WITHIN, SETTLES_WITHIN,
+    CLOSES_WITHIN, NAMED_WITHIN, READS_WITHIN, SETTLES_WITHIN, STATES_WITHIN,
     folder::{file_name, process_of},
     list::Listed,
     process::{Found, Handle, Waited, ended, find, is_later},
@@ -82,7 +82,8 @@ impl Doubted {
         let now = Instant::now();
         let pause = match doubt {
             Doubt::Missing => CLOSES_WITHIN,
-            Doubt::NoStatus | Doubt::Unread => SETTLES_WITHIN,
+            Doubt::NoStatus => STATES_WITHIN,
+            Doubt::Unread => SETTLES_WITHIN,
         };
         Self {
             doubt,
@@ -215,9 +216,9 @@ impl Sessions {
         true
     }
 
-    /// Whether there is a session that the source knows of, and cannot name. Then its list would lack one that may wait.
-    pub(crate) fn has_unnamed(&self) -> bool {
-        !self.unnamed.is_empty()
+    /// The process of each session that the source knows of, and cannot name. With one of them, its list would lack one that may wait.
+    pub(crate) const fn unnamed(&self) -> &BTreeSet<u32> {
+        &self.unnamed
     }
 
     /// The same, for a source that has not said anything yet or not since it was blind: it does not give such a file any time.
@@ -870,7 +871,7 @@ mod tests {
         }
         assert!(looks.contains(&READS_WITHIN), "{looks:?}");
         assert!(looks[1] < Duration::from_millis(500), "{looks:?}");
-        assert!(!test.sessions.has_unnamed(), "It is known");
+        assert!(test.sessions.unnamed().is_empty(), "It is known");
         // Nobody says that it can be read now: the test does not call `look_at`.
         let whole = r#"{"sessionId": "one", "procStart": "1", "status": "waiting"}"#;
         fs::write(test.folder.path().join(file_name(PID)), whole).unwrap();
@@ -902,7 +903,7 @@ mod tests {
             test.write("{");
             let began = Instant::now();
             assert!(test.sessions.may_have_unnamed());
-            while !test.sessions.has_unnamed() {
+            while test.sessions.unnamed().is_empty() {
                 assert!(began.elapsed() < within);
                 test.next_look(began).await;
                 if test.sessions.has_questions() {
@@ -914,7 +915,7 @@ mod tests {
             }
             assert_eq!(began.elapsed(), within);
             test.status("one", 1, "waiting");
-            assert!(!test.sessions.has_unnamed() && !test.sessions.may_have_unnamed());
+            assert!(test.sessions.unnamed().is_empty() && !test.sessions.may_have_unnamed());
             test.is("one", State::Waiting(None));
         }
     }
@@ -952,7 +953,7 @@ mod tests {
         let mut test = Test::new(find);
         let began = Instant::now();
         test.write("{");
-        while !test.sessions.has_unnamed() {
+        while test.sessions.unnamed().is_empty() {
             test.next_look(began).await;
             test.sessions.ask();
             test.sessions.hear_nothing();
@@ -960,7 +961,7 @@ mod tests {
         // It ends, and nobody tells us of a process without a session.
         HAS_ENDED.store(true, Ordering::Relaxed);
         test.next_look(began).await;
-        assert!(!test.sessions.has_unnamed());
+        assert!(test.sessions.unnamed().is_empty());
         test.write("{");
         assert_eq!(test.sessions.next_doubt(), None);
 
