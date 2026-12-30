@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { agent, storyUntil, subagent } from "../../tests/made-up.ts";
 import type { Agent } from "../api/types.ts";
 import { after, emptyFloor } from "../floor.ts";
-import { type Branch, treeOf } from "./tree.ts";
+import { type Branch, rowsOf, treeOf } from "./tree.ts";
 
 /** The tree in one line, such as `a(b(c) d)`. */
 function drawn(branches: readonly Branch[]): string {
@@ -32,6 +32,9 @@ function titlesAt(seconds: number): string[] {
   return lines(treeOf(floor.agents), 0);
 }
 
+const lead = (number: number): Agent =>
+  agent(`lead${number}`, { title: `T01 dev lead ${number}`, parent: "a" });
+
 describe("The tree", () => {
   it("Has four levels in the made-up story", () => {
     const four = [
@@ -54,7 +57,7 @@ describe("The tree", () => {
       subagent("b", "a"),
       agent("e", { parent: "c", lab: "openai" }),
     ];
-    expect(tree(...agents)).toBe("a(d b(c(e)))");
+    expect(tree(...agents)).toBe("a(b(c(e)) d)");
   });
 
   it("Puts a subagent whose parent is not in the list under its session", () => {
@@ -65,7 +68,7 @@ describe("The tree", () => {
         ["b", orphan],
       ]),
     );
-    expect(top?.children).toStrictEqual([
+    expect(top?.children).toMatchObject([
       { agent: orphan, children: [], lacksParent: true },
     ]);
     expect(top?.lacksParent).toBe(false);
@@ -119,5 +122,77 @@ describe("The tree", () => {
       agents.map(({ id }) => id).toSorted(),
     );
     expect(turned).toHaveLength(wanted.length);
+  });
+
+  it("Orders those beside each other by title, with its numbers as numbers, however they came", () => {
+    const agents = [
+      ...[5, 9, 2, 10, 1].map((number) => lead(number)),
+      agent("a"),
+      agent("untitled", { title: null, parent: "a" }),
+    ];
+    expect(tree(...agents)).toBe("a(lead1 lead2 lead5 lead9 lead10 untitled)");
+    expect(tree(...agents.toReversed())).toBe(tree(...agents));
+  });
+
+  it("Keeps that order whatever an agent does", () => {
+    for (const status of ["working", "waiting", "ended", "unknown"] as const) {
+      const news = { status, commands: 7, model: "other", seen_at: "Later" };
+      expect(tree(agent("c"), agent("b", news), agent("a"))).toBe("a b c");
+    }
+  });
+
+  it("Puts sessions before subagents, and at the top each project together", () => {
+    expect(
+      tree(
+        subagent("helper", "keeper", { title: "A" }),
+        agent("keeper", { title: "Keeper", project: "Lighthouse" }),
+        agent("lead", { title: "Lead", parent: "keeper", project: "Harbor" }),
+        agent("nowhere", { title: "A", project: null }),
+        agent("other", { title: "Z", project: "Harbor" }),
+        agent("architect", { title: "B", project: "Lighthouse" }),
+      ),
+    ).toBe("other architect keeper(lead helper) nowhere");
+  });
+
+  it("Gives every agent a row, whatever a newer OpsFloor says of it", () => {
+    const strange = Object.assign(agent("a"), {
+      title: 7,
+      project: {},
+      parent: undefined,
+      session: undefined,
+      ticket: { title: null },
+    });
+    expect(tree(agent("b"), strange)).toBe("b a");
+  });
+
+  it("Folds a branch, and says who is in it", () => {
+    const agents = [
+      agent("a"),
+      agent("b", { parent: "a" }),
+      agent("c", { parent: "b" }),
+      agent("d", { parent: "a" }),
+    ];
+    const branches = treeOf(new Map(agents.map((one) => [one.id, one])));
+    const lines = (...folded: readonly string[]): unknown[] =>
+      rowsOf(branches, (id) => folded.includes(id)).map(
+        ({ branch, level, place, beside, above, hidden, isFolded }) => [
+          branch.agent.id,
+          level,
+          `${place}/${beside}`,
+          above?.id,
+          isFolded,
+          hidden.join(" "),
+        ],
+      );
+    expect(lines("b")).toStrictEqual([
+      ["a", 1, "1/1", undefined, false, ""],
+      ["b", 2, "1/2", "a", true, "c"],
+      ["d", 2, "2/2", "a", false, ""],
+    ]);
+    // One with nobody under it has nothing to fold, and is not told as folded.
+    expect(lines("a", "d")).toStrictEqual([
+      ["a", 1, "1/1", undefined, true, "b c d"],
+    ]);
+    expect(lines("d")).toHaveLength(4);
   });
 });

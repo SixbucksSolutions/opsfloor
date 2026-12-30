@@ -1,302 +1,244 @@
 <!--
-  One agent, and under it those that it started. All text here comes from agents, so it goes into the page only as `{text}`, which Svelte puts
-  there as text.
+  One line of the tree: where it stands, whether it is folded, and its color. What it says is in `AgentCells.svelte`. So when that cannot be drawn,
+  the line is still there, in its color, with its branch.
 -->
 <script lang="ts">
-  import type { AgentId, Call } from "../api/types.ts";
-  import { cardLink, safeLink, targetOf, timeWords } from "../words.ts";
-  import AgentRow from "./AgentRow.svelte";
-  import StatusMark from "./StatusMark.svelte";
-  import type { Branch } from "./tree.ts";
-  import { modelWords, statusWords } from "./words.ts";
+  import type {
+    Agent,
+    AgentId,
+    Call,
+    Site,
+    SiteId,
+    Status,
+  } from "../api/types.ts";
+  import AgentCells from "./AgentCells.svelte";
+  import type { Row } from "./tree.ts";
+  import Unshown from "./Unshown.svelte";
+  import { foldedWords } from "./words.ts";
 
   interface Props {
-    readonly branch: Branch;
-    readonly depth?: number;
+    readonly row: Row;
+    /** Every agent as it is now, and not as it was when it got its place. */
+    readonly agents: ReadonlyMap<AgentId, Agent>;
     /** Every agent that needs a person, as `callersOf` gives them. */
     readonly callers: ReadonlyMap<AgentId, readonly Call[]>;
+    readonly sites: ReadonlyMap<SiteId, Site>;
     /** Whether the page has lost its connection, so that all of this may have changed. */
     readonly isOld: boolean;
     /** The day that it is now. */
     readonly today: string;
-    /** What a person calls the machine, if there is more than one. */
-    readonly siteName: (id: string) => string | undefined;
+    /** Whether the keyboard comes to this line first when it comes to the tree. */
+    readonly isFirstStop: boolean;
+    /** Folds the branch, or opens it. */
+    readonly onfold: () => void;
+    readonly onkeydown: (event: KeyboardEvent) => void;
   }
 
   const {
-    branch,
-    depth = 0,
+    row,
+    agents,
     callers,
+    sites,
     isOld,
     today,
-    siteName,
+    isFirstStop,
+    onfold,
+    onkeydown,
   }: Props = $props();
 
-  const agent = $derived(branch.agent);
-  const link = $derived(safeLink(agent.open_url));
-  const card = $derived(agent.ticket);
-  const cardUrl = $derived(cardLink(card?.url ?? null));
+  // One that has left keeps its place for a moment while somebody points at the tree (`stillness.svelte.ts`). It MUST NOT look as if it still ran.
+  const agent = $derived<Agent>(
+    agents.get(row.branch.agent.id) ?? { ...row.branch.agent, status: "ended" },
+  );
   const calls = $derived(callers.get(agent.id));
-  const since = $derived.by(() => {
-    if (agent.status === "waiting" && agent.waiting_since !== null) {
-      return `Since ${timeWords(agent.waiting_since, today)}`;
-    }
-    // Its card calls, whatever it does itself. The first call is the oldest one that the page knows.
-    const [call] = calls ?? [];
-    if (call !== undefined) {
-      return `${isOld ? "Needed" : "Needs"} you since ${timeWords(call.began_at, today)}`;
-    }
-    return agent.status === "unknown"
-      ? `Last seen ${timeWords(agent.seen_at, today)}`
-      : undefined;
+  const hiddenWith = (status: Status): number =>
+    row.hidden.filter((id) => agents.get(id)?.status === status).length;
+  const hidden = $derived({
+    all: row.hidden.length,
+    calling: row.hidden.filter((id) => callers.has(id)).length,
+    unknown: hiddenWith("unknown"),
+    working: hiddenWith("working"),
   });
-  const details = $derived.by(() => {
-    const count = agent.commands ?? 0;
-    return [
-      count > 0 ? `${count} ${count === 1 ? "command" : "commands"}` : null,
-      siteName(agent.site),
-      agent.title === null ? agent.folder : null,
-      branch.lacksParent ? "Started by an agent that is not in the list" : null,
-    ].filter((text) => typeof text === "string");
-  });
-</script>
 
-<!-- eslint-disable-next-line svelte/no-inline-styles -- CSS cannot count how deep it is. It is a number of ours, and no text of an agent. -->
-<li style:--depth={Math.min(depth, 8)}>
-  <div
-    class={[
-      "row",
-      agent.status,
-      { nested: depth > 0, needs: calls !== undefined },
-    ]}
-    data-agent={agent.id}
-  >
-    <div class="state">
-      <div class="status">
-        <StatusMark status={calls === undefined ? agent.status : "waiting"} />
-        <span class="word">{statusWords(agent, isOld)}</span>
-      </div>
-      <div class="since">{since}</div>
-    </div>
-    <div
-      class={["title", { missing: agent.title === null }]}
-      title={agent.title}
-    >
-      <bdi>{agent.title ?? "No title"}</bdi>
-    </div>
-    <div class="details" title={details.join(", ") || undefined}>
-      {#if card !== null}
-        {#if cardUrl === undefined}
-          <bdi title={card.title}>{card.number}</bdi>
-        {:else}
-          <a
-            href={cardUrl}
-            rel="noopener noreferrer"
-            target={targetOf(cardUrl)}
-            title={card.title}
-          >
-            <bdi>{card.number}</bdi>
-          </a>
-        {/if}
-      {/if}
-      {#each details as text, place (place)}
-        <bdi>{text}</bdi>
-      {/each}
-    </div>
-    <div
-      class={["project", { missing: agent.project === null }]}
-      title={agent.project}
-    >
-      <bdi>{agent.project ?? "Project not known"}</bdi>
-    </div>
-    <div
-      class={["model", { missing: typeof agent.model !== "string" }]}
-      title={modelWords(agent)}
-    >
-      <bdi>{modelWords(agent)}</bdi>
-    </div>
-    <div class="open">
-      {#if link !== undefined}
-        <a
-          href={link}
-          rel="noopener noreferrer"
-          target={targetOf(link)}
-          aria-label="Open {agent.title ?? 'the agent without a title'}"
-        >
-          Open
-        </a>
-      {/if}
-    </div>
-  </div>
-  {#if branch.children.length > 0}
-    <ul>
-      {#each branch.children as child (child.agent.id)}
-        <AgentRow
-          branch={child}
-          depth={depth + 1}
-          {callers}
-          {isOld}
-          {today}
-          {siteName}
-        />
-      {/each}
-    </ul>
-  {/if}
-</li>
-
-<style>
-  ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
+  /** For the console of the browser, since a boundary keeps the mistake to itself. */
+  function note(mistake: unknown): void {
+    reportError(mistake);
   }
 
-  /*
-    Every line has a fixed height and is there when it is empty, and a text that is too long is cut. So news about one agent never moves another
-    one. The whole text is in the tooltip.
-  */
+  /** A click on what folds a branch leaves the keyboard on its line, and not on something that may go away with the click. */
+  function keepFocus(event: MouseEvent): void {
+    event.preventDefault();
+  }
+</script>
+
+{#snippet fold()}
+  {#if row.branch.children.length > 0}
+    <!-- A screen reader has it from the line itself, which says whether it is open, and the keyboard folds it with the arrows. -->
+    <button
+      class="fold"
+      type="button"
+      tabindex="-1"
+      aria-hidden="true"
+      title={row.isFolded ? "Unfold" : "Fold"}
+      onmousedown={keepFocus}
+      onclick={onfold}
+    >
+      <svg viewBox="0 0 16 16" width="16" height="16">
+        <path
+          d={row.isFolded ? "M5.5 2.5 11 8l-5.5 5.5" : "M2.5 5.5 8 11l5.5-5.5"}
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+        />
+      </svg>
+    </button>
+  {:else}
+    <span class="no-fold"></span>
+  {/if}
+{/snippet}
+
+{#snippet folded()}
+  {#if row.isFolded}
+    <button
+      class="folded"
+      type="button"
+      tabindex="-1"
+      title="Unfold"
+      onmousedown={keepFocus}
+      onclick={onfold}
+    >
+      {foldedWords(hidden, isOld)}
+    </button>
+  {/if}
+{/snippet}
+
+<!-- eslint-disable svelte/no-inline-styles -- CSS cannot count how deep it is. It is a number of ours, and no text of an agent. -->
+<div
+  style:--depth={Math.min(row.level, 9)}
+  class={[
+    "row",
+    agent.status,
+    {
+      hides: hidden.unknown > 0,
+      needs: calls !== undefined || hidden.calling > 0,
+    },
+  ]}
+  role="row"
+  tabindex={isFirstStop ? 0 : -1}
+  aria-level={row.level}
+  aria-posinset={row.place}
+  aria-setsize={row.beside}
+  aria-expanded={row.branch.children.length > 0 ? !row.isFolded : undefined}
+  data-agent={row.branch.agent.id}
+  {onkeydown}
+>
+  <!-- eslint-enable svelte/no-inline-styles -->
+  <svelte:boundary onerror={note}>
+    <AgentCells {row} {agent} {calls} {sites} {isOld} {today} {fold} {folded} />
+    <!-- eslint-disable-next-line @typescript-eslint/no-unused-vars -- Svelte gives the mistake first. It is in the console, and may hold a text of a chat. -->
+    {#snippet failed(_mistake, onagain)}
+      <Unshown
+        {agent}
+        needsYou={calls !== undefined}
+        {fold}
+        {folded}
+        {onagain}
+      />
+    {/snippet}
+  </svelte:boundary>
+</div>
+
+<style>
   .row {
+    --guide: var(--line);
+    --says: var(--text);
+    --status: var(--quiet);
     --step: 1.5rem;
+    --title-weight: 400;
+    --word-weight: 400;
 
     border-block-end: 1px solid var(--line);
     border-inline-start: 0.375rem solid transparent;
     column-gap: 1rem;
     display: grid;
     grid-template:
-      "status title project model open" 1.35rem
-      "since details project model open" 1.1rem
-      / 13.5rem minmax(0, 1fr) 11rem 13rem 3rem;
-    padding: 0.375rem 0.75rem;
+      "marks state what runs open" auto / auto 14rem minmax(0, 1fr)
+      8rem 2.75rem;
+    padding-inline: 0.625rem 0.75rem;
   }
 
-  .state {
-    display: contents;
+  .row:focus-visible {
+    outline: 3px solid var(--link);
+    outline-offset: -3px;
   }
 
-  .word,
-  .since,
-  .title > bdi,
-  .details,
-  .project,
-  .model {
-    min-inline-size: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .fold,
+  .no-fold {
+    flex: none;
+    inline-size: 1.5rem;
+  }
+
+  button {
+    background: none;
+    border: 0;
+    color: inherit;
+    cursor: pointer;
+    font: inherit;
+    padding: 0;
+  }
+
+  /* As high as its line, so that nobody has to aim. */
+  .fold {
+    align-items: center;
+    align-self: stretch;
+    block-size: 1.35rem;
+    display: flex;
+    justify-content: center;
+    position: relative;
+  }
+
+  .fold::after {
+    block-size: 2.9rem;
+    content: "";
+    inset-block-start: -0.3125rem;
+    inset-inline: 0;
+    position: absolute;
+  }
+
+  .folded {
+    border: 1px solid currentcolor;
+    border-radius: 0.625rem;
+    flex: none;
+    font-size: 0.8125rem;
+    line-height: 1.1rem;
+    padding-inline: 0.5rem;
     white-space: nowrap;
   }
 
-  .status {
-    align-items: center;
-    display: flex;
-    gap: 0.625rem;
-    grid-area: status;
-  }
-
-  .word {
-    font-weight: 600;
-  }
-
-  .since,
-  .details {
-    color: var(--quiet);
-    font-size: 0.8125rem;
-    line-height: 1.1rem;
-  }
-
-  .since {
-    grid-area: since;
-    /* Under the word, and not under the shape. */
-    padding-inline-start: 1.625rem;
-  }
-
-  .title {
-    display: flex;
-    font-weight: 600;
-    gap: 0.5rem;
-    grid-area: title;
-    min-inline-size: 0;
-  }
-
-  .details {
-    grid-area: details;
-  }
-
-  .details > * {
-    margin-inline-end: 0.75rem;
-  }
-
-  /* The line cuts off what is outside of it, and the frame of a chosen link with it. */
-  .details > a {
-    outline-offset: -2px;
-  }
-
-  .nested .title {
-    padding-inline-start: calc((var(--depth) - 1) * var(--step));
-  }
-
-  .nested .title::before {
-    block-size: 0.75rem;
-    border: solid var(--quiet);
-    border-width: 0 0 1.5px 1.5px;
-    content: "";
-    flex: none;
-    inline-size: 0.75rem;
-    margin-inline-start: 0.25rem;
-  }
-
-  .nested .details {
-    padding-inline-start: calc((var(--depth) - 1) * var(--step) + 1.5rem);
-  }
-
-  .project {
-    grid-area: project;
-  }
-
-  .model {
-    grid-area: model;
-  }
-
-  .open {
-    grid-area: open;
-  }
-
-  .missing {
-    color: var(--quiet);
-    font-style: italic;
-    font-weight: 400;
-  }
-
-  a {
+  button:hover {
     color: var(--link);
   }
 
+  /* Who works is what a person looks for, so all of it is stronger than what is idle, and its edge is a line that the eye can follow. */
   .working {
+    --status: var(--busy);
+    --title-weight: 600;
+    --word-weight: 600;
+
     border-inline-start-color: var(--busy);
   }
 
-  .working .status {
-    color: var(--busy);
-  }
-
-  .idle .status {
-    color: var(--quiet);
-  }
-
-  .idle .word,
-  .ended .word {
-    font-weight: 400;
-  }
-
   .ended {
-    color: var(--quiet);
-  }
+    --says: var(--quiet);
 
-  .ended .title {
-    font-weight: 400;
+    color: var(--quiet);
   }
 
   /* Nobody knows what it does, and that MUST NOT look calm. */
   .unknown {
+    --status: var(--doubt);
+    --word-weight: 600;
+
     background: repeating-linear-gradient(
       -45deg,
       var(--hatch) 0 0.5rem,
@@ -305,62 +247,58 @@
     border-inline-start: 0.375rem dashed var(--doubt);
   }
 
-  .unknown .status {
+  /* It hides one of those, and MUST NOT look calm either. */
+  .hides {
+    border-inline-start: 0.375rem dashed var(--doubt);
+  }
+
+  .hides .folded {
     color: var(--doubt);
   }
 
-  .unknown .since {
-    color: inherit;
-  }
-
-  /* It needs a person: it waits, or its card calls. Only this one fills its whole row with a color, whatever else is true of it. */
+  /*
+    It needs a person: it waits, its card calls, or one in its folded branch does. Only this one fills its whole row with a color, whatever else is
+    true of it.
+  */
   .needs {
+    --busy: var(--on-call);
+    --doubt: var(--on-call);
+    --guide: color-mix(in srgb, var(--on-call) 35%, transparent);
+    --link: var(--on-call);
     --mark-cut: var(--call);
     --quiet: var(--on-call);
-    --link: var(--on-call);
+    --says: var(--on-call);
+    --status: var(--on-call);
+    --title-weight: 600;
+    --word-weight: 800;
 
     background: var(--call);
     border-inline-start: 0.375rem solid var(--on-call);
     color: var(--on-call);
   }
 
-  .needs .status {
+  .needs .folded {
     color: inherit;
-  }
-
-  .needs .word {
     font-weight: 800;
   }
 
-  @container (width < 60rem) {
+  /* With room for a moment of another day, which has its date. */
+  @container (width >= 60rem) {
+    .row {
+      grid-template-columns: auto 16.5rem minmax(0, 1fr) 11rem 2.75rem;
+    }
+  }
+
+  @container (width < 44rem) {
     .row {
       --step: 0.75rem;
 
       column-gap: 0.75rem;
       grid-template:
-        "state state state" 1.35rem
-        "title title title" 1.35rem
-        "project model open" 1.35rem
-        "details details details" 1.1rem
-        / minmax(0, 1fr) minmax(0, 1fr) 3rem;
-      row-gap: 0.125rem;
-    }
-
-    .state {
-      align-items: center;
-      display: flex;
-      gap: 0.75rem;
-      grid-area: state;
-      min-inline-size: 0;
-    }
-
-    .status {
-      flex: none;
-    }
-
-    .since,
-    .nested .details {
-      padding: 0;
+        "marks state open" auto
+        "what what what" auto
+        "runs runs runs" auto
+        / auto minmax(0, 1fr) 2.75rem;
     }
   }
 
@@ -371,7 +309,8 @@
     }
 
     .working,
-    .unknown {
+    .unknown,
+    .hides {
       border-inline-start-color: CanvasText;
     }
 
