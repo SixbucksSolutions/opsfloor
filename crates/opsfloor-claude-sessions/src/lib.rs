@@ -11,15 +11,25 @@
 //! |---|---|
 //! | A session starts or changes | Claude Code writes `sessions/<pid>.json`, and the system reports each write |
 //! | A session ends | The system reports that its process ended. After a kill, the file stays as it was |
-//! | What a file means, when it cannot be understood or its process did not start when it says | `claude agents --json`, asked once. It is documented, and the files are not |
+//! | What a file means, when it cannot be understood, or its process did not start when it says | `claude agents --json`, asked once. It is documented, and the files are not |
 //!
-//! The list is also asked once at the start. Nothing is asked on a timer, with two exceptions, where the system tells us nothing:
+//! The list is also asked once at the start. Nothing is asked on a timer, with three exceptions, where the system tells us nothing:
 //!
 //! - A process that it does not let us wait for is looked at every 15 seconds. Nobody has seen one yet, and the log says when there
 //!   is one.
 //! - A file that cannot be read is read again, soon at first and then every 15 seconds.
+//! - Whether the folder that is watched is still the one that is there is looked at every 15 seconds. A watch can die without a word.
 //!
-//! When the system has no file watch left, the source keeps trying, and sends nothing until it has one.
+//! # When it sees nothing
+//!
+//! Without the folder, or without a watch on it, the source sends nothing at all, so that the floor counts it as silent. The page then
+//! says so and is not calm. That holds from the start too, on a computer where Claude Code has no folder yet. The source tries again
+//! for as long as it takes, whatever the system's reason is, and says in the log why. Only a folder that this program is refused for
+//! 25 seconds ends it.
+//!
+//! When it sees again, it trusts nothing from before. It reads every file, asks the system about every process, and only then reports
+//! a `Snapshot`. So a session that died meanwhile is not in it, also when another program has the number of its process by now. When
+//! the system does not say whether a process runs, its session is `unknown`.
 //!
 //! # When a file says nothing
 //!
@@ -71,8 +81,8 @@ pub struct ClaudeSessions {
 
 impl ClaudeSessions {
     /// Watches the sessions whose records are in `claude_folder`, which is `~/.claude` unless `CLAUDE_CONFIG_DIR` names another. It
-    /// need not be there yet. The folder MUST be the one that the command `claude` uses too. For any other, use
-    /// [`Self::without_list`].
+    /// need not be there yet: until it is, the source does not report. The folder MUST be the one that the command `claude` uses too.
+    /// For any other, use [`Self::without_list`].
     #[must_use]
     pub fn new(site: SourceSite, claude_folder: impl Into<PathBuf>) -> Self {
         let folder = claude_folder.into().join("sessions");

@@ -32,7 +32,7 @@ use tempfile::TempDir;
 use tokio::{
     sync::mpsc::Receiver,
     task::{JoinHandle, JoinSet},
-    time::{Instant, timeout, timeout_at},
+    time::{Instant, resume, timeout, timeout_at},
 };
 
 /// Much longer than a change takes, for a busy machine, and shorter than the time between two heartbeats. So a change that only a
@@ -55,18 +55,23 @@ struct Watching {
 }
 
 impl Watching {
-    /// Starts it, and waits for its first report.
-    async fn start(source: ClaudeSessions) -> Self {
+    /// Starts it, and does not wait for anything.
+    fn begin(source: ClaudeSessions) -> Self {
         let mut floor = Floor::new();
         floor.add_source(source.info(), Now::read());
         let (sender, incoming) = reports();
         let reporter = Reporter::new(source.info().id, sender);
-        let mut watching = Self {
+        Self {
             floor,
             incoming,
             running: tokio::spawn(Box::new(source).run(reporter)),
             snapshots: 0,
-        };
+        }
+    }
+
+    /// Starts it, and waits for its first report.
+    async fn start(source: ClaudeSessions) -> Self {
+        let mut watching = Self::begin(source);
         watching.next().await;
         assert_eq!(watching.snapshots, 1, "The first report is a snapshot");
         watching
@@ -82,6 +87,27 @@ impl Watching {
                 (None, None, None, None),
                 "The other source states these"
             );
+        }
+    }
+
+    /// Whether the machine counts as one whose sources report.
+    fn is_live(&self) -> bool {
+        self.floor.sites()[0].reporting
+    }
+
+    /// Lets the floor hear the source until the machine counts as silent. The clock is to be paused: then the 45 seconds take no
+    /// time, and only the news of the system does.
+    async fn until_silent(&mut self) {
+        let began = std::time::Instant::now();
+        while self.is_live() {
+            assert!(
+                began.elapsed() < SOON,
+                "It still says that it sees everything"
+            );
+            let silence = self.floor.next_silence().unwrap();
+            if timeout_at(silence, self.next()).await.is_err() {
+                self.floor.notice_silence(Now::read());
+            }
         }
     }
 
@@ -469,7 +495,7 @@ async fn a_folder_that_goes_and_comes_back_is_read_again() {
     claude.write(&program, &program.status("one", "idle").to_string());
     let mut watching = Watching::start(claude.source()).await;
     fs::remove_dir_all(claude.sessions()).unwrap();
-    watching.until(&[("one", UNKNOWN)]).await;
+    // It is silent now, so nothing here can tell when it has seen that. Either way it has to go on.
     fs::create_dir_all(claude.sessions()).unwrap();
     for (status, does) in [("busy", WORKING), ("idle", IDLE), ("busy", WORKING)] {
         claude.write(&program, &program.status("one", status).to_string());
@@ -522,8 +548,7 @@ async fn a_folder_that_is_not_there_yet_is_waited_for() {
     let folder = home.path().join("not").join("yet");
     let program = Program::start();
     let source = ClaudeSessions::new(laptop(), &folder).without_list();
-    let mut watching = Watching::start(source).await;
-    assert_eq!(watching.all(), BTreeMap::new());
+    let mut watching = Watching::begin(source);
     let sessions = folder.join("sessions");
     fs::create_dir_all(&sessions).unwrap();
     let file = sessions.join(format!("{}.json", program.child.id()));
@@ -531,6 +556,77 @@ async fn a_folder_that_is_not_there_yet_is_waited_for() {
     watching.until(&[("one", IDLE)]).await;
     fs::write(&file, program.status("one", "busy").to_string()).unwrap();
     watching.until(&[("one", WORKING)]).await;
+}
+
+/// Without its folder the source sees nothing. So the page has to say so, and must not look calm.
+#[tokio::test(start_paused = true)]
+async fn a_folder_that_goes_turns_the_machine_silent_and_live_again_when_it_is_back() {
+    let claude = Claude::new();
+    let (stays, mut dies) = (Program::start(), Program::start());
+    let waits = |program: &Program, session| {
+        let status = program.waits_for(session, "permission prompt");
+        claude.write(program, &status.to_string());
+    };
+    waits(&stays, "stays");
+    waits(&dies, "dies");
+    let mut watching = Watching::start(claude.source()).await;
+    assert!(watching.is_live());
+    assert_eq!(watching.all()["dies"], PERMISSION);
+
+    fs::remove_dir_all(claude.sessions()).unwrap();
+    watching.until_silent().await;
+    assert_eq!(
+        watching.all(),
+        [("dies", UNKNOWN), ("stays", UNKNOWN)]
+            .map(|(session, does)| (session.to_owned(), does))
+            .into()
+    );
+    assert_eq!(watching.snapshots, 1);
+
+    dies.kill();
+    resume();
+    let beside = claude.0.path().join("beside");
+    fs::create_dir_all(&beside).unwrap();
+    for (program, session) in [(&stays, "stays"), (&dies, "dies")] {
+        let status = program.waits_for(session, "permission prompt");
+        let name = claude.file(program);
+        fs::write(beside.join(name.file_name().unwrap()), status.to_string()).unwrap();
+    }
+    fs::rename(&beside, claude.sessions()).unwrap();
+    // The very first report is right: the one that died is not in it.
+    timeout(SOON, watching.next()).await.unwrap();
+    assert!(watching.is_live());
+    assert_eq!(watching.snapshots, 2);
+    assert_eq!(watching.all(), [("stays".to_owned(), PERMISSION)].into());
+    claude.write(&stays, &stays.status("stays", "busy").to_string());
+    watching.until(&[("stays", WORKING)]).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn without_its_folder_it_does_not_count_as_reporting() {
+    let home = tempfile::tempdir().unwrap();
+    for folder in [home.path().to_path_buf(), home.path().join("not/yet")] {
+        let source = ClaudeSessions::new(laptop(), folder).without_list();
+        let mut watching = Watching::begin(source);
+        let hour = Duration::from_hours(1);
+        assert!(timeout(hour, watching.next()).await.is_err());
+        assert!(!watching.is_live());
+        assert!(!watching.running.is_finished());
+    }
+}
+
+/// Not even the root of its path is there, such as when a drive is taken away.
+#[cfg(windows)]
+#[tokio::test(start_paused = true)]
+async fn a_drive_that_is_not_there_does_not_end_it() {
+    let mut drives = ('D'..='Z').rev().map(|letter| format!("{letter}:\\"));
+    let drive = drives.find(|drive| !Path::new(drive).exists()).unwrap();
+    let source = ClaudeSessions::new(laptop(), Path::new(&drive).join("claude")).without_list();
+    let mut watching = Watching::begin(source);
+    let hour = Duration::from_hours(1);
+    assert!(timeout(hour, watching.next()).await.is_err());
+    assert!(!watching.is_live());
+    assert!(!watching.running.is_finished());
 }
 
 #[tokio::test]
@@ -668,7 +764,11 @@ async fn a_folder_that_cannot_be_read_ends_it_with_an_error() {
     fs::remove_dir(claude.sessions()).unwrap();
     fs::create_dir_all(claude.sessions()).unwrap();
     fs::set_permissions(claude.sessions(), fs::Permissions::from_mode(0o000)).unwrap();
-    while let Some(report) = watching.incoming.recv().await {
+    // The clock is paused, and only the system's news takes time. So the limit is by a clock that runs.
+    let began = std::time::Instant::now();
+    let hour = Duration::from_hours(1);
+    while let Some(report) = timeout(hour, watching.incoming.recv()).await.unwrap() {
+        assert!(began.elapsed() < SOON, "It goes on");
         watching.floor.take(report, Now::read()).unwrap();
     }
     let ended = watching.running.await.unwrap();

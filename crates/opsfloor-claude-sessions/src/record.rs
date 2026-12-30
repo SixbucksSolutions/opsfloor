@@ -6,8 +6,8 @@ use std::{fs, io::ErrorKind, path::Path};
 use opsfloor_core::{agent::WaitingFor, source::State};
 use serde_json::Value;
 
-/// The link to a session of the Claude app is this and its `hostSessionId`. That was read, and nobody has clicked one yet
-/// (docs/existing-tools.md).
+/// The link to a session of the Claude app is this and its `hostSessionId`. Tried on 2026-12-30: Terry pasted one into the address
+/// bar of Chrome on Windows, and the app jumped to that chat. A click on a page is not tried (docs/existing-tools.md).
 const OPEN_IN_APP: &str = "claude://claude.ai/epitaxy/";
 
 /// What Claude Code calls this system in a status file.

@@ -25,17 +25,31 @@ use crate::{
 struct Program {
     /// Tells it from an earlier one with the same number.
     token: u64,
+    /// When it started, as its file says.
     started: Option<u64>,
+    /// The same as the system says. After a time in which nobody told us of an end, another process with its number has another.
+    began: Option<u64>,
     session: String,
     folder: Option<String>,
     open_url: Option<String>,
     state: State,
-    /// The start in its file is not that of the process, and the list says that it runs all the same. Then the number has to do.
+    /// The start in its file is not that of the process, and the list says that it runs all the same. Then only `began` tells it from
+    /// another.
     is_vouched_for: bool,
-    /// Whether the system tells us when it ends.
-    is_waited_for: bool,
+    life: Life,
     /// Whether the log says already that it does not.
     is_warned_of: bool,
+}
+
+/// What the system says about a process that runs a session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Life {
+    /// It runs, and the system tells us when it ends.
+    Told,
+    /// It runs, and has to be looked at now and then.
+    Untold,
+    /// The system does not say whether it still runs. So its session is `unknown`, and it is looked at again.
+    Unsure,
 }
 
 /// Why the file of a process says nothing right now, and is looked at again.
@@ -77,6 +91,9 @@ pub(crate) struct Sessions {
     /// Where the status files are.
     folder: PathBuf,
     programs: BTreeMap<u32, Program>,
+    /// The files that name no start, and whose process was gone when we looked, while another one had its number. They count again
+    /// once they change, or when the list says so.
+    left_behind: BTreeSet<u32>,
     /// The files that say nothing, and when they are looked at again.
     doubts: BTreeMap<u32, (Doubt, Instant)>,
     /// Those whose time is up, or whose status we do not know. The list has to be asked about them.
@@ -98,6 +115,7 @@ impl Sessions {
         Self {
             folder,
             programs: BTreeMap::new(),
+            left_behind: BTreeSet::new(),
             doubts: BTreeMap::new(),
             unsure: BTreeSet::new(),
             asked: BTreeSet::new(),
@@ -114,26 +132,43 @@ impl Sessions {
         &self.folder
     }
 
-    /// Reads every file. A process whose file is not there stays, and its file counts as missing.
-    pub(crate) fn look_at_all(&mut self) -> io::Result<()> {
-        let mut all: BTreeSet<u32> = self.programs.keys().copied().collect();
-        match fs::read_dir(&self.folder) {
-            Ok(files) => {
-                for file in files {
-                    all.extend(process_of(&file?.path()));
-                }
-            }
-            Err(why) if why.kind() == ErrorKind::NotFound => {}
+    /// Reads every file, and then asks the system about every process, since any of them can have ended while nobody watched. A
+    /// process whose file is not there stays, and its file counts as missing. Says whether the folder is there.
+    pub(crate) fn look_at_all(&mut self) -> io::Result<bool> {
+        let files = match fs::read_dir(&self.folder) {
+            Ok(files) => files,
+            Err(why) if why.kind() == ErrorKind::NotFound => return Ok(false),
             Err(why) => return Err(why),
+        };
+        let mut all = BTreeSet::new();
+        for file in files {
+            all.extend(process_of(&file?.path()));
         }
+        // These are known by their number alone. So before a new process with that number gets their file, they have to be gone.
+        self.look_at_programs(|program| program.started.is_none());
+        all.extend(self.programs.keys());
         for pid in all {
-            self.look_at(pid);
+            self.look_again_at(pid);
         }
-        Ok(())
+        self.look_at_programs(|_| true);
+        Ok(true)
+    }
+
+    /// Nobody watched for a while. So what each session did before that says nothing about now, until its file is read again.
+    pub(crate) fn lose_sight(&mut self) {
+        for program in self.programs.values_mut() {
+            program.state = State::Unknown;
+        }
     }
 
     /// Reads the file of a process after it changed.
     pub(crate) fn look_at(&mut self, pid: u32) {
+        self.left_behind.remove(&pid);
+        self.look_again_at(pid);
+    }
+
+    /// Reads the file of a process, which may be the same as before.
+    fn look_again_at(&mut self, pid: u32) {
         self.unsure.remove(&pid);
         self.asked.remove(&pid);
         match self.read(pid) {
@@ -295,11 +330,18 @@ impl Sessions {
         }
     }
 
+    /// Takes in every end that is known by now. What a file says about such a process does not count anymore.
+    pub(crate) fn take_ends(&mut self) {
+        while let Some(end) = self.ends.try_join_next() {
+            self.end(end.ok());
+        }
+    }
+
     /// Takes in how such a wait went. `None` is one that broke, and it could be any.
     pub(crate) fn end(&mut self, end: Option<EndOf>) {
         let Some((pid, token, waited)) = end else {
             for program in self.programs.values_mut() {
-                program.is_waited_for = false;
+                program.lose_end();
             }
             return;
         };
@@ -314,32 +356,48 @@ impl Sessions {
         match waited {
             Waited::Ended => self.forget(pid),
             Waited::Failed => {
-                program.is_waited_for = false;
+                program.lose_end();
                 program.warn_of_unwaited(pid);
             }
         }
     }
 
-    /// Whether there is a process whose end the system does not tell us.
-    pub(crate) fn has_unwaited(&self) -> bool {
-        self.programs.values().any(|program| !program.is_waited_for)
-    }
-
     /// Looks at each process whose end the system does not tell us, such as when a program may not open more files.
     pub(crate) fn look_at_unwaited(&mut self) {
-        let unwaited: Vec<_> = self
+        self.look_at_programs(|program| program.life != Life::Told);
+    }
+
+    /// Asks the system whether these processes still run. One that does not is forgotten, whatever its file says.
+    fn look_at_programs(&mut self, which: fn(&Program) -> bool) {
+        let which: Vec<_> = self
             .programs
             .iter()
-            .filter(|(_, program)| !program.is_waited_for)
-            .map(|(pid, program)| (*pid, program.token, program.started))
+            .filter(|(_, program)| which(program))
+            .map(|(pid, program)| (*pid, program.token, program.started, program.began))
             .collect();
-        for (pid, token, started) in unwaited {
+        for (pid, token, started, known) in which {
             match (self.find)(pid, started) {
                 Found::Ended | Found::Another => self.forget(pid),
-                Found::Runs(handle) => {
-                    let is_waited_for = self.wait_for(pid, token, handle);
+                Found::Runs { began, .. } if is_another(known, began) => {
+                    self.forget(pid);
+                    self.left_behind.insert(pid);
+                }
+                Found::Runs { handle, began } => {
+                    // One that is told of already needs no second thread.
+                    let is_told = self.life_of(pid) == Some(Life::Told);
+                    let life = if is_told {
+                        Life::Told
+                    } else {
+                        self.wait_for(pid, token, handle)
+                    };
                     if let Some(program) = self.programs.get_mut(&pid) {
-                        program.is_waited_for = is_waited_for;
+                        program.life = life;
+                        program.began = known.or(began);
+                    }
+                }
+                Found::Unsure => {
+                    if let Some(program) = self.programs.get_mut(&pid) {
+                        program.life = Life::Unsure;
                     }
                 }
             }
@@ -352,7 +410,10 @@ impl Sessions {
         let mut all = BTreeMap::<String, Facts>::new();
         for program in self.programs.values() {
             let mut facts = Facts {
-                state: Some(program.state),
+                state: Some(match program.life {
+                    Life::Told | Life::Untold => program.state,
+                    Life::Unsure => State::Unknown,
+                }),
                 folder: program.folder.clone(),
                 open_url: program.open_url.clone(),
                 ..Facts::new(
@@ -389,6 +450,10 @@ impl Sessions {
     /// Takes over what a file says. The list is asked about what we do not understand.
     fn believe(&mut self, pid: u32, record: Record) {
         self.doubts.remove(&pid);
+        if record.started.is_none() && self.left_behind.contains(&pid) {
+            self.unsure.insert(pid);
+            return;
+        }
         let state = record.state.unwrap_or(State::Unknown);
         match self.set(pid, record, state, false) {
             // Most likely a killed session left the file, and the number is used again. But if a new version of Claude Code writes
@@ -421,39 +486,47 @@ impl Sessions {
         if is_vouched_for {
             found = (self.find)(pid, None);
         }
-        let handle = match found {
+        let token = self.next_token;
+        self.next_token += 1;
+        let (life, began) = match found {
             // A file that a killed program left, or one that ends right now.
             Found::Ended => return Fit::Ended,
             Found::Another => return Fit::Another,
-            Found::Runs(handle) => handle,
+            Found::Runs { handle, began } => (self.wait_for(pid, token, handle), began),
+            Found::Unsure => (Life::Unsure, None),
         };
-        let token = self.next_token;
-        self.next_token += 1;
         let mut program = Program {
             token,
             started: record.started.filter(|_| !is_vouched_for),
+            began,
             is_vouched_for,
+            life,
             session: record.session,
             folder: record.folder,
             open_url: record.open_url,
             state,
-            is_waited_for: self.wait_for(pid, token, handle),
             is_warned_of: false,
         };
-        if !program.is_waited_for {
+        if program.life != Life::Told {
             program.warn_of_unwaited(pid);
         }
         self.programs.insert(pid, program);
+        self.left_behind.remove(&pid);
         Fit::Runs
     }
 
-    /// Says whether the system will tell us.
-    fn wait_for(&mut self, pid: u32, token: u64, handle: Option<Handle>) -> bool {
-        handle.is_some_and(|handle| {
-            self.ends
-                .spawn(async move { (pid, token, ended(handle).await) });
-            true
-        })
+    fn life_of(&self, pid: u32) -> Option<Life> {
+        self.programs.get(&pid).map(|program| program.life)
+    }
+
+    /// Waits for the end of a process that runs, if the system lets us.
+    fn wait_for(&mut self, pid: u32, token: u64, handle: Option<Handle>) -> Life {
+        let Some(handle) = handle else {
+            return Life::Untold;
+        };
+        self.ends
+            .spawn(async move { (pid, token, ended(handle).await) });
+        Life::Told
     }
 
     fn forget(&mut self, pid: u32) {
@@ -465,6 +538,13 @@ impl Sessions {
 }
 
 impl Program {
+    /// Nobody will tell us of its end anymore.
+    fn lose_end(&mut self) {
+        if self.life == Life::Told {
+            self.life = Life::Untold;
+        }
+    }
+
     fn warn_of_unwaited(&mut self, pid: u32) {
         if !self.is_warned_of {
             self.is_warned_of = true;
@@ -474,6 +554,11 @@ impl Program {
             );
         }
     }
+}
+
+/// Whether two starts that the system named are those of two processes.
+fn is_another(known: Option<u64>, began: Option<u64>) -> bool {
+    known.is_some() && began.is_some() && known != began
 }
 
 /// A record made of an entry of the list, and of what was known about the process before.
@@ -513,11 +598,17 @@ impl Sessions {
 /// With processes that are made up. The tests beside `src` have real ones.
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
     use opsfloor_core::agent::WaitingFor;
     use tempfile::TempDir;
 
     use super::*;
 
+    const RUNS: Found = Found::Runs {
+        handle: None,
+        began: None,
+    };
     const PID: u32 = 42;
     const PERMISSION: State = State::Waiting(Some(WaitingFor::Permission));
 
@@ -568,13 +659,13 @@ mod tests {
     }
 
     fn runs(_pid: u32, _started: Option<u64>) -> Found {
-        Found::Runs(None)
+        RUNS
     }
 
     /// The process started at 7, whatever its file says.
     fn started_at_7(_pid: u32, started: Option<u64>) -> Found {
         if started.is_none_or(|started| started == 7) {
-            Found::Runs(None)
+            RUNS
         } else {
             Found::Another
         }
@@ -669,5 +760,116 @@ mod tests {
         test.sessions.settle_doubts(next);
         test.is("one", State::Waiting(None));
         assert_eq!(test.sessions.next_doubt(), None);
+    }
+
+    impl Test {
+        /// Nobody watched for a while, and now somebody does again.
+        fn is_watched_again(&mut self) {
+            assert!(self.sessions.look_at_all().unwrap());
+        }
+    }
+
+    #[test]
+    fn after_a_gap_a_process_that_got_the_number_of_a_dead_one_is_no_session() {
+        static BEGAN: AtomicU64 = AtomicU64::new(7);
+        fn find(_pid: u32, started: Option<u64>) -> Found {
+            let began = BEGAN.load(Ordering::Relaxed);
+            if started.is_none_or(|started| started == began) {
+                Found::Runs {
+                    handle: None,
+                    began: Some(began),
+                }
+            } else {
+                Found::Another
+            }
+        }
+
+        // One whose file says when it started, one that the list vouched for, and one whose file does not say it.
+        for file in [
+            r#"{"sessionId": "one", "procStart": "7", "status": "waiting"}"#,
+            r#"{"sessionId": "one", "procStart": "8", "status": "waiting"}"#,
+            r#"{"sessionId": "one", "status": "waiting"}"#,
+        ] {
+            BEGAN.store(7, Ordering::Relaxed);
+            let mut test = Test::new(find);
+            test.write(file);
+            test.sessions.ask();
+            test.list_says("one", State::Waiting(None));
+            test.is("one", State::Waiting(None));
+            test.is_watched_again();
+            test.is("one", State::Waiting(None));
+
+            BEGAN.store(9, Ordering::Relaxed);
+            test.is_watched_again();
+            assert_eq!(test.all(), [], "{file}");
+            test.sessions.ask();
+            test.sessions.hear(Vec::new());
+            test.is_watched_again();
+            assert_eq!(test.all(), [], "The list does not name it: {file}");
+            // The other process runs a session as well, and now it writes the file.
+            test.status("two", 9, "idle");
+            test.is("two", State::Idle);
+        }
+    }
+
+    #[test]
+    fn one_that_the_system_says_nothing_about_is_unknown_until_it_does() {
+        static SAYS: AtomicBool = AtomicBool::new(false);
+        fn find(_pid: u32, _started: Option<u64>) -> Found {
+            if SAYS.load(Ordering::Relaxed) {
+                RUNS
+            } else {
+                Found::Unsure
+            }
+        }
+
+        let mut test = Test::new(find);
+        test.status("one", 1, "waiting");
+        test.is("one", State::Unknown);
+        SAYS.store(true, Ordering::Relaxed);
+        test.sessions.look_at_unwaited();
+        test.is("one", State::Waiting(None));
+        SAYS.store(false, Ordering::Relaxed);
+        test.is_watched_again();
+        test.is("one", State::Unknown);
+    }
+
+    #[test]
+    fn what_a_session_did_before_a_gap_does_not_count_after_it() {
+        let mut test = Test::new(runs);
+        test.status("one", 1, "waiting");
+        test.write("{");
+        test.is("one", State::Waiting(None));
+        test.sessions.lose_sight();
+        test.is_watched_again();
+        test.is("one", State::Unknown);
+    }
+
+    #[test]
+    fn a_file_without_a_start_counts_again_when_it_changes_or_the_list_names_it() {
+        static BEGAN: AtomicU64 = AtomicU64::new(7);
+        fn find(_pid: u32, _started: Option<u64>) -> Found {
+            Found::Runs {
+                handle: None,
+                began: Some(BEGAN.load(Ordering::Relaxed)),
+            }
+        }
+
+        let file = |status: &str| format!(r#"{{"sessionId": "one", "status": "{status}"}}"#);
+        let mut test = Test::new(find);
+        test.write(&file("waiting"));
+        test.is("one", State::Waiting(None));
+        BEGAN.store(8, Ordering::Relaxed);
+        test.is_watched_again();
+        assert_eq!(test.all(), []);
+        test.sessions.ask();
+        test.list_says("one", State::Idle);
+        test.is("one", State::Waiting(None));
+
+        BEGAN.store(9, Ordering::Relaxed);
+        test.is_watched_again();
+        assert_eq!(test.all(), []);
+        test.write(&file("busy"));
+        test.is("one", State::Working);
     }
 }

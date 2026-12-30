@@ -10,12 +10,19 @@ pub(crate) use system::{Handle, find};
 /// What came of looking for a process.
 #[derive(Debug)]
 pub(crate) enum Found {
-    /// It runs. Without a handle, the system does not tell us when it ends.
-    Runs(Option<Handle>),
+    /// It runs.
+    Runs {
+        /// Without one, the system does not tell us when it ends.
+        handle: Option<Handle>,
+        /// When it started, as this system counts. Another process with its number has another start.
+        began: Option<u64>,
+    },
     /// It does not run.
     Ended,
     /// A process with this number runs, and it did not start at that moment.
     Another,
+    /// The system does not say, such as when this program may not open more files. So it may be long gone.
+    Unsure,
 }
 
 /// How waiting for the end of a process ended.
@@ -38,6 +45,8 @@ pub(crate) async fn ended(handle: Handle) -> Waited {
             if tell.send(handle.wait()).is_err() {
                 trace!("A process ended after its source did");
             }
+            // On Windows, nobody else gets the number of the process before this. So its end is told first.
+            drop(handle);
         });
     match thread {
         Ok(_runs) => told.await.unwrap_or(Waited::Failed),
@@ -62,7 +71,7 @@ mod system {
     pub(crate) struct Handle(OwnedFd);
 
     impl Handle {
-        pub(super) fn wait(self) -> Waited {
+        pub(super) fn wait(&self) -> Waited {
             loop {
                 match poll(&mut [PollFd::new(&self.0, PollFlags::IN)], None) {
                     Ok(_ready) => return Waited::Ended,
@@ -86,9 +95,18 @@ mod system {
         };
         match fs::read_to_string(format!("/proc/{pid}/stat")) {
             Ok(stat) if has_ended(&stat) => Found::Ended,
-            Ok(stat) if !fits(&stat, started) => Found::Another,
+            Ok(stat) => {
+                let began = began(&stat);
+                if fits(began, started) {
+                    Found::Runs { handle, began }
+                } else {
+                    Found::Another
+                }
+            }
             Err(why) if why.kind() == ErrorKind::NotFound => Found::Ended,
-            _ => Found::Runs(handle),
+            // It ended while its file was read.
+            Err(why) if why.raw_os_error() == Some(Errno::SRCH.raw_os_error()) => Found::Ended,
+            Err(_why) => Found::Unsure,
         }
     }
 
@@ -104,8 +122,11 @@ mod system {
     }
 
     /// The start is field 22.
-    fn fits(stat: &str, started: Option<u64>) -> bool {
-        let began: Option<u64> = fields(stat).nth(19).and_then(|began| began.parse().ok());
+    fn began(stat: &str) -> Option<u64> {
+        fields(stat).nth(19)?.parse().ok()
+    }
+
+    fn fits(began: Option<u64>, started: Option<u64>) -> bool {
         started.is_none() || began.is_none() || began == started
     }
 
@@ -118,9 +139,11 @@ mod system {
 
         #[test]
         fn the_start_tells_a_process_from_a_later_one() {
-            assert!(fits(STAT, Some(298_443)));
-            assert!(fits(STAT, None));
-            assert!(!fits(STAT, Some(298_444)));
+            let began = began(STAT);
+            assert_eq!(began, Some(298_443));
+            assert!(fits(began, Some(298_443)));
+            assert!(fits(began, None));
+            assert!(!fits(began, Some(298_444)));
         }
 
         #[test]
@@ -129,7 +152,11 @@ mod system {
                 .arg("60")
                 .spawn()
                 .unwrap();
-            let Found::Runs(Some(handle)) = find(child.id(), None) else {
+            let Found::Runs {
+                handle: Some(handle),
+                began: Some(_),
+            } = find(child.id(), None)
+            else {
                 panic!("It runs");
             };
             child.kill().unwrap();
@@ -162,7 +189,7 @@ mod system {
     }
 
     impl Handle {
-        pub(super) fn wait(self) -> Waited {
+        pub(super) fn wait(&self) -> Waited {
             let process = self.system.process(self.pid);
             match process.and_then(sysinfo::Process::wait) {
                 Some(_status) => Waited::Ended,
@@ -176,7 +203,7 @@ mod system {
         let pid = Pid::from_u32(pid);
         let own = Pid::from_u32(std::process::id());
         let Ok(mut system) = System::new().map(Box::new) else {
-            return Found::Runs(None);
+            return Found::Unsure;
         };
         system.refresh_processes_specifics(
             ProcessesToUpdate::Some(&[pid, own]),
@@ -185,10 +212,13 @@ mod system {
         );
         match system.process(pid) {
             Some(process) if !fits(process.start_time(), started) => Found::Another,
-            Some(_process) => Found::Runs(Some(Handle { pid, system })),
+            Some(process) => Found::Runs {
+                began: Some(process.start_time()).filter(|began| *began != 0),
+                handle: Some(Handle { pid, system }),
+            },
             None if system.process(own).is_some() => Found::Ended,
             // Not even our own process was found, so this says nothing about any other.
-            None => Found::Runs(None),
+            None => Found::Unsure,
         }
     }
 

@@ -27,6 +27,7 @@ pub(crate) enum Notice {
 #[derive(Debug)]
 pub(crate) struct Watch {
     notices: mpsc::UnboundedReceiver<Notice>,
+    places: Places,
     /// It watches until it is dropped.
     watcher: RecommendedWatcher,
 }
@@ -77,7 +78,22 @@ impl Watch {
         for place in &places.watched {
             watcher.watch(&place.path, RecursiveMode::NonRecursive)?;
         }
-        Ok(Self { notices, watcher })
+        Ok(Self {
+            notices,
+            places: places.clone(),
+            watcher,
+        })
+    }
+
+    /// Whether the folder with the status files was there when this began. Without it, this only waits for the folder to come.
+    pub(crate) fn sees_the_folder(&self) -> bool {
+        self.places.has_the_folder()
+    }
+
+    /// Whether what is watched is still what is there. The system says when that changes, but a watch can also die without a word,
+    /// such as with a drive on a network. This asks the system for two folders and reads nothing.
+    pub(crate) fn is_right(&self) -> bool {
+        self.places == Places::now(&self.places.folder)
     }
 
     /// Ends the watch, and waits until the system has back what it took. A new one may need just that.
@@ -98,6 +114,21 @@ impl Watch {
     /// The next notice, if there is one already.
     pub(crate) fn next_now(&mut self) -> Option<Notice> {
         self.notices.try_recv().ok()
+    }
+}
+
+#[cfg(test)]
+impl Watch {
+    /// One that hears nothing, whatever happens in `folder`.
+    pub(crate) fn deaf(folder: &Path) -> Result<Self, CannotWatch> {
+        let places = Places {
+            watched: Vec::new(),
+            ..Places::now(folder)
+        };
+        Ok(Self {
+            places: Places::now(folder),
+            ..Self::on(&places)?
+        })
     }
 }
 
@@ -160,6 +191,10 @@ impl Places {
             watched: vec![Place::now(folder)],
             next,
         }
+    }
+
+    fn has_the_folder(&self) -> bool {
+        self.watched.iter().any(|place| place.path == self.folder)
     }
 
     fn notices(&self, event: notify::Result<Event>) -> Vec<Notice> {

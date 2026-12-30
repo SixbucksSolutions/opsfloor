@@ -3,18 +3,19 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     convert::Infallible,
+    path::Path,
     time::Duration,
 };
 
 use opsfloor_core::source::{Facts, FloorClosed, HEARTBEAT_EVERY, Report, Reporter};
 use tokio::{
     task::JoinSet,
-    time::{Instant, MissedTickBehavior, interval, sleep, sleep_until},
+    time::{Instant, MissedTickBehavior, interval, sleep, sleep_until, timeout},
 };
 use tracing::{info, warn};
 
 use crate::{
-    CannotWatch,
+    CLOSES_WITHIN, CannotWatch,
     folder::{Notice, Watch},
     list::{ListCommand, Listed},
     sessions::Sessions,
@@ -26,11 +27,15 @@ const FIRST_PAUSE: Duration = Duration::from_millis(100);
 /// The longest pause.
 const LONGEST_PAUSE: Duration = Duration::from_millis(12_800);
 
-/// How often in a row it tries, unless the system has only run out of something. That takes 25.5 s, and the floor waits for 45 s.
+/// How often in a row the system may refuse the folder to this program. That takes 25.5 s, and the floor waits for 45 s. Nothing else
+/// ends the source.
 const TRIES: u32 = 9;
 
 /// How far apart two new watches are at least, so that one that breaks again and again does not take a whole core.
 const BETWEEN_WATCHES: Duration = Duration::from_millis(250);
+
+/// Begins to watch a folder. A test has its own, which can fail as a system does.
+type Begin = fn(&Path) -> Result<Watch, CannotWatch>;
 
 /// Why the loop ended.
 pub(crate) enum End {
@@ -56,7 +61,7 @@ pub(crate) async fn watch(
     list: Option<ListCommand>,
     reporter: &Reporter,
 ) -> End {
-    match go(sessions, list, reporter).await {
+    match go(sessions, list, reporter, Watch::start).await {
         Err(end) => end,
     }
 }
@@ -65,6 +70,7 @@ async fn go(
     mut sessions: Sessions,
     list: Option<ListCommand>,
     reporter: &Reporter,
+    begin: Begin,
 ) -> Result<Infallible, End> {
     let mut heartbeat = interval(HEARTBEAT_EVERY);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -73,8 +79,9 @@ async fn go(
     let mut looks = interval(HEARTBEAT_EVERY);
     looks.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
-    let mut watch = start(&mut sessions).await?;
+    let mut watch = start(&mut sessions, begin, Instant::now()).await?;
     let mut watched_since = Instant::now();
+    let mut seen = watched_since;
     let mut told = sessions.facts();
     reporter
         .send(Report::Snapshot(told.values().cloned().collect()))
@@ -101,15 +108,9 @@ async fn go(
                     }
                     next = watch.next_now();
                 }
-                if is_new {
-                    if watched_since.elapsed() < BETWEEN_WATCHES {
-                        sleep(BETWEEN_WATCHES).await;
-                    }
-                    // The old one goes first. It may hold the last thing of its kind that the system has.
-                    watch.stop().await;
-                    watch = start(&mut sessions).await?;
-                    watched_since = Instant::now();
-                } else {
+                seen = Instant::now();
+                if !is_new {
+                    sessions.take_ends();
                     for pid in files {
                         sessions.look_at(pid);
                     }
@@ -123,9 +124,27 @@ async fn go(
                 }
             }
             () = sleep_until(next_doubt.unwrap_or_else(Instant::now)), if next_doubt.is_some() => {}
-            _ = looks.tick(), if sessions.has_unwaited() => sessions.look_at_unwaited(),
+            _ = looks.tick() => {
+                if watch.is_right() {
+                    seen = Instant::now();
+                    sessions.look_at_unwaited();
+                } else {
+                    is_new = true;
+                }
+            }
             _ = heartbeat.tick() => is_time = true,
         }
+        if is_new {
+            if watched_since.elapsed() < BETWEEN_WATCHES {
+                sleep(BETWEEN_WATCHES).await;
+            }
+            // The old one goes first. It may hold the last thing of its kind that the system has.
+            watch.stop().await;
+            watch = start(&mut sessions, begin, seen).await?;
+            watched_since = Instant::now();
+            seen = watched_since;
+        }
+        sessions.take_ends();
         sessions.settle_doubts(Instant::now());
         // One question at a time. What comes up meanwhile is asked after it.
         if sessions.has_questions() && answers.is_empty() {
@@ -150,34 +169,50 @@ async fn go(
     }
 }
 
-/// Starts a watch, and then reads everything, so that nothing falls between the two. It tries again, since nobody starts this source
-/// a second time. It is silent meanwhile, and that is right: it does not see anything.
-async fn start(sessions: &mut Sessions) -> Result<Watch, CannotWatch> {
+/// Starts a watch, and then reads everything, so that nothing falls between the two. Until it can, the source does not see anything,
+/// so it sends nothing: whoever is silent does not look calm. It tries for as long as that takes, since nobody starts this source a
+/// second time. `seen` is when it last saw the folder.
+async fn start(sessions: &mut Sessions, begin: Begin, seen: Instant) -> Result<Watch, CannotWatch> {
     let mut pause = FIRST_PAUSE;
-    let mut tries = 0;
+    let mut refusals = 0;
     let mut told = None;
     loop {
-        let started = Watch::start(sessions.folder()).and_then(|watch| {
-            sessions.look_at_all()?;
-            Ok(watch)
-        });
-        let why = match started {
-            Ok(watch) => {
-                if told.is_some() {
-                    info!("Claude's sessions are watched again");
+        let mut waits_for_folder = None;
+        let why = match begin(sessions.folder()) {
+            Ok(watch) if watch.sees_the_folder() => {
+                if seen.elapsed() > CLOSES_WITHIN {
+                    sessions.lose_sight();
                 }
-                return Ok(watch);
+                match sessions.look_at_all() {
+                    Ok(true) => {
+                        if told.is_some() {
+                            info!("Claude's sessions are watched again");
+                        }
+                        return Ok(watch);
+                    }
+                    Ok(false) => CannotWatch::no_folder(),
+                    Err(why) => why.into(),
+                }
+            }
+            Ok(watch) => {
+                waits_for_folder = Some(watch);
+                CannotWatch::no_folder()
             }
             Err(why) => why,
         };
-        // What the system lacks comes back when another program ends, and that can take long.
-        tries = if why.is_lack() { 0 } else { tries + 1 };
-        if tries == TRIES {
+        refusals = if why.is_refused() { refusals + 1 } else { 0 };
+        if refusals == TRIES {
             return Err(why);
         }
         if told.as_ref() != Some(&why) {
             warn!(%why, "Claude's sessions cannot be watched, and this is tried again");
             told = Some(why);
+        }
+        if let Some(mut watch) = waits_for_folder {
+            // The system says when the folder comes. That this watch still works is looked at now and then.
+            while timeout(LONGEST_PAUSE, watch.next()).await.is_err() && watch.is_right() {}
+            watch.stop().await;
+            pause = FIRST_PAUSE;
         }
         sleep(pause).await;
         pause = (pause * 2).min(LONGEST_PAUSE);
@@ -213,21 +248,26 @@ fn changes(old: &BTreeMap<String, Facts>, new: &BTreeMap<String, Facts>) -> Vec<
 #[cfg(test)]
 mod tests {
     use std::{
-        fs,
+        fs, io,
         sync::{
-            atomic::{AtomicBool, Ordering},
+            atomic::{AtomicBool, AtomicUsize, Ordering},
             mpsc,
         },
     };
 
     use opsfloor_core::{
         fake::laptop,
-        source::{SourceInfo, reports},
+        source::{SourceInfo, SourceReport, State, reports},
     };
     use tokio::{task::spawn_blocking, time::advance};
 
     use super::*;
     use crate::process::Found;
+
+    const RUNS: Found = Found::Runs {
+        handle: None,
+        began: None,
+    };
 
     /// The system tells nothing about process 1, and it ends. Process 2 goes on, and something changes there every 5 seconds.
     #[tokio::test(start_paused = true)]
@@ -237,7 +277,7 @@ mod tests {
             if pid == 1 && HAS_ENDED.load(Ordering::Relaxed) {
                 Found::Ended
             } else {
-                Found::Runs(None)
+                RUNS
             }
         }
 
@@ -279,5 +319,155 @@ mod tests {
         source.abort();
         drop(let_go);
         assert!(holds_the_clock.await.unwrap());
+    }
+
+    /// A source whose folder and watch a test can take away.
+    struct Test {
+        folder: tempfile::TempDir,
+        incoming: tokio::sync::mpsc::Receiver<SourceReport>,
+        running: tokio::task::JoinHandle<Result<Infallible, End>>,
+    }
+
+    impl Test {
+        fn new(find: fn(u32, Option<u64>) -> Found, begin: Begin) -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            fs::create_dir_all(folder.path().join("sessions")).unwrap();
+            let sessions = Sessions::with_find(folder.path().join("sessions"), find);
+            let (sender, incoming) = reports();
+            let reporter = Reporter::new(SourceInfo::new("made-up", laptop()).id, sender);
+            write(&folder, "waiting");
+            let running = tokio::spawn(async move { go(sessions, None, &reporter, begin).await });
+            Self {
+                folder,
+                incoming,
+                running,
+            }
+        }
+
+        async fn next(&mut self) -> Report {
+            let news = timeout(Duration::from_secs(20), self.incoming.recv()).await;
+            news.unwrap().unwrap().report
+        }
+
+        /// Puts another folder in the place of the one that is watched. So the source needs a new watch.
+        fn replace_the_folder(&self) {
+            let folder = self.folder.path();
+            fs::rename(folder.join("sessions"), folder.join("old")).unwrap();
+            fs::create_dir_all(folder.join("sessions")).unwrap();
+            write(&self.folder, "waiting");
+        }
+    }
+
+    fn write(folder: &tempfile::TempDir, status: &str) {
+        let text = format!(r#"{{"sessionId": "one", "procStart": "7", "status": "{status}"}}"#);
+        fs::write(folder.path().join("sessions").join("1.json"), text).unwrap();
+    }
+
+    fn states(all: &[Facts]) -> Vec<Option<State>> {
+        all.iter().map(|facts| facts.state).collect()
+    }
+
+    /// No watch is left while the process of a session that waits ends, and nobody but `find` could tell. When there is a watch
+    /// again, its file still says that it waits.
+    #[tokio::test]
+    async fn a_session_that_died_without_a_watch_never_shows_as_waiting() {
+        static HAS_ENDED: AtomicBool = AtomicBool::new(false);
+        static HAS_WATCHES: AtomicBool = AtomicBool::new(true);
+        static FAILED: AtomicUsize = AtomicUsize::new(0);
+        fn find(_pid: u32, _started: Option<u64>) -> Found {
+            if HAS_ENDED.load(Ordering::Relaxed) {
+                Found::Ended
+            } else {
+                RUNS
+            }
+        }
+        fn begin(folder: &Path) -> Result<Watch, CannotWatch> {
+            if HAS_WATCHES.load(Ordering::Relaxed) {
+                Watch::start(folder)
+            } else {
+                FAILED.fetch_add(1, Ordering::Relaxed);
+                Err(notify::Error::new(notify::ErrorKind::MaxFilesWatch).into())
+            }
+        }
+
+        let mut test = Test::new(find, begin);
+        let Report::Snapshot(all) = test.next().await else {
+            panic!("The first report is a snapshot");
+        };
+        assert_eq!(states(&all), [Some(State::Waiting(None))]);
+
+        HAS_WATCHES.store(false, Ordering::Relaxed);
+        test.replace_the_folder();
+        while FAILED.load(Ordering::Relaxed) == 0 {
+            sleep(Duration::from_millis(10)).await;
+        }
+        HAS_ENDED.store(true, Ordering::Relaxed);
+        HAS_WATCHES.store(true, Ordering::Relaxed);
+        assert_eq!(test.next().await, Report::Snapshot(Vec::new()));
+        test.running.abort();
+    }
+
+    /// The folder goes, and the watch does not say so, as with a drive that is taken away. The next look finds it.
+    #[tokio::test(start_paused = true)]
+    async fn a_watch_that_died_without_a_word_does_not_keep_it_reporting() {
+        static IS_DEAF: AtomicBool = AtomicBool::new(true);
+        fn find(_pid: u32, _started: Option<u64>) -> Found {
+            RUNS
+        }
+        fn begin(folder: &Path) -> Result<Watch, CannotWatch> {
+            if IS_DEAF.swap(false, Ordering::Relaxed) {
+                Watch::deaf(folder)
+            } else {
+                Watch::start(folder)
+            }
+        }
+
+        let mut test = Test::new(find, begin);
+        assert!(matches!(test.next().await, Report::Snapshot(_)));
+        fs::remove_dir_all(test.folder.path().join("sessions")).unwrap();
+        let mut heartbeats = 0;
+        while let Ok(report) = timeout(Duration::from_hours(1), test.incoming.recv()).await {
+            assert_eq!(report.unwrap().report, Report::Heartbeat);
+            heartbeats += 1;
+            assert!(heartbeats <= 1, "It sees nothing, so it is silent");
+        }
+        assert!(!test.running.is_finished());
+        test.running.abort();
+    }
+
+    /// Whatever the system says, and for however long: the source is silent, and then goes on.
+    #[tokio::test(start_paused = true)]
+    async fn no_reason_of_the_system_ends_it() {
+        static FAILED: AtomicUsize = AtomicUsize::new(0);
+        /// For each reason, about an hour.
+        const TIMES: usize = 300;
+        // On Windows: the path is not there, the drive is not ready, and three times too little memory. The codes mean something else
+        // on Linux, and no more there.
+        const CODES: [i32; 5] = [3, 21, 1450, 1455, 1816];
+        fn find(_pid: u32, _started: Option<u64>) -> Found {
+            RUNS
+        }
+        fn begin(folder: &Path) -> Result<Watch, CannotWatch> {
+            let failed = FAILED.fetch_add(1, Ordering::Relaxed);
+            Err(match failed / TIMES {
+                0 => notify::Error::path_not_found(),
+                1 => notify::Error::generic("Made up"),
+                reason => match CODES.get(reason - 2) {
+                    Some(code) => notify::Error::io(io::Error::from_raw_os_error(*code)),
+                    None => return Watch::start(folder),
+                },
+            }
+            .into())
+        }
+
+        let mut test = Test::new(find, begin);
+        let first = test.incoming.recv().await;
+        let first = first.expect("The source goes on").report;
+        assert!(matches!(first, Report::Snapshot(all) if all.len() == 1));
+        assert_eq!(
+            FAILED.load(Ordering::Relaxed),
+            (CODES.len() + 2) * TIMES + 1
+        );
+        test.running.abort();
     }
 }
