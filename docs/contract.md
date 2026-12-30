@@ -156,7 +156,7 @@ Codex writes nothing when it opens a thread. So a chat that was killed in a turn
 | `opsfloor-codex-threads` | `#0007` | The program, `#0089` |
 
 - **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone. It takes a question out of `Thread::questions` when that is over, by [the rule below](#a-question-to-a-person).
-- **`#0085` MUST fill the turns with `Thread::begin_turn` and `Thread::end_turn`.** They know which turns to keep.
+- **`#0085` MUST fill the turns with `Thread::begin_turn`, `Thread::end_turn` and `Thread::fail_turn`.** They know which turns to keep.
 - **`#0007` MUST take what opens a reader as a value, `read::Open`.** Its tests then give it made-up threads, and it needs nothing of `#0085`. Until `#0085` is merged, `read::open` gives a reader that says that it cannot read.
 - **A `Reader` waits for the disk,** and a long thread can have 100 MB. So it MUST run where waiting is allowed, and MUST NOT hold up the heartbeat.
 
@@ -174,6 +174,10 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 | **Was in a turn at the note's time,** or began one within 1 second after it | Not `waiting` for `permission`, also when the prompt stays open for long: an allowed command does |
 | **Neither, or there is none** | `waiting` for `permission` |
 
+- **A turn of the reviewer that failed does not count,** since Codex then asks the person. That happens when a prompt is too large for the reviewer. Its turn begins as any other and ends 6 to 10 seconds
+  later, and its `task_complete` has an `error` that is not `null` (`context_window_exceeded`). Tried twice on 2026-12-30 with 0.180.0 on Linux, and 19 other turns of reviewers ended without that field. `Turn::failed` says it.
+- **So the answer for a note can change until the reviewer's turn has ended:** first the reviewer answers it, and then the person has to. A source MUST ask `Thread::reviewed` again after each read of the reviewer's file.
+- **Another review of the same thread that was open at the note's time and did not fail still counts.** Nothing on file says which of the two the note belongs to.
 - **The reviewer has a thread and a file of its own,** with the source `guardian` and the waiting thread as its parent. That is the subagent's own thread when a subagent asks. So the source MUST read those threads too, and MUST NOT report them.
 - **A source SHOULD wait that second before it reports a call,** so that the light does not flicker at each prompt that the reviewer answers.
 - **A reviewer's `Thread` holds all of its turns,** and any other one the last 16 and the last one of a person. An allowed command can run on while the reviewer answers many others, and it MUST

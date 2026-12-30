@@ -55,6 +55,8 @@ pub struct Turn {
     pub ended_at: Option<Timestamp>,
     /// Whether a person's message started it. The answer of a subagent starts one too, and `UserPromptSubmit` does not run then.
     pub started_by_a_person: bool,
+    /// Whether it ended with an error. A turn of the reviewer that failed has answered nothing, and Codex then asks a person.
+    pub failed: bool,
 }
 
 /// A question to a person that has no answer yet. That is a fixed kind of line, and no reading of the chat (docs/adr/0004).
@@ -130,6 +132,7 @@ impl Thread {
             began_at,
             ended_at: None,
             started_by_a_person,
+            failed: false,
         });
         if matches!(self.sort, Sort::Reviewer { .. }) {
             return;
@@ -147,6 +150,17 @@ impl Thread {
     pub fn end_turn(&mut self, id: &str, ended_at: Timestamp) {
         if self.open_turn().is_some_and(|turn| turn.id == id) {
             self.end_open_turn(ended_at);
+        }
+    }
+
+    /// The turn with this ID ended with an error. One that is over already stays as it is.
+    pub fn fail_turn(&mut self, id: &str, ended_at: Timestamp) {
+        if let Some(turn) = self.turns.last_mut()
+            && turn.ended_at.is_none()
+            && turn.id == id
+        {
+            turn.ended_at = Some(ended_at);
+            turn.failed = true;
         }
     }
 
@@ -206,13 +220,18 @@ impl Thread {
     /// Whether this thread is the reviewer of the thread `asking`, and answers what that one asked at this moment, by the rule of `#0084`: it was in
     /// a turn then, or began one within [`REVIEW_BEGINS_WITHIN`]. Such a prompt is nobody's to answer, and any other one is a person's.
     ///
+    /// A turn that failed does not count: when a prompt is too large for the reviewer, its turn ends with an error, and Codex then asks a person. So
+    /// the answer can change from `true` to `false` until that turn has ended, 6 to 10 seconds after it began (tried twice on 2026-12-30 with
+    /// Codex 0.180.0 on Linux).
+    ///
     /// It looks at the time alone, since the reviewer's file does not name the prompt. While it is busy, Codex reviews a second prompt in a copy of
     /// it that leaves no file, so a turn that was open counts for that one too.
     #[must_use]
     pub fn reviewed(&self, asking: &str, asked_at: Timestamp) -> bool {
         matches!(&self.sort, Sort::Reviewer { of } if of == asking)
             && self.turns.iter().any(|turn| {
-                turn.began_at.duration_since(asked_at) <= REVIEW_BEGINS_WITHIN
+                !turn.failed
+                    && turn.began_at.duration_since(asked_at) <= REVIEW_BEGINS_WITHIN
                     && turn.ended_at.is_none_or(|ended_at| ended_at >= asked_at)
             })
     }
@@ -279,6 +298,7 @@ mod tests {
             began_at: at(began),
             ended_at: ended.map(at),
             started_by_a_person: true,
+            failed: false,
         }
     }
 
@@ -401,6 +421,41 @@ mod tests {
             ..chat()
         };
         assert!(!chat.reviewed("lead", at(0)), "It is no reviewer");
+    }
+
+    /// As when the prompt is too large for the reviewer.
+    #[test]
+    fn a_review_that_failed_answers_nothing() {
+        let mut thread = reviewer(vec![]);
+        thread.begin_turn("large".to_owned(), at(0), false);
+        assert!(
+            thread.reviewed("lead", at(-10)),
+            "Nobody knows yet that it fails"
+        );
+        thread.fail_turn("another", at(5000));
+        assert!(thread.open_turn().is_some());
+        thread.fail_turn("large", at(6000));
+        assert_eq!(thread.open_turn(), None);
+        assert!(!thread.reviewed("lead", at(-10)));
+
+        // The next one goes well, and takes nothing back.
+        thread.begin_turn("small".to_owned(), at(20_000), false);
+        thread.end_turn("small", at(22_000));
+        thread.fail_turn("small", at(23_000));
+        assert!(thread.reviewed("lead", at(19_990)));
+        assert!(!thread.reviewed("lead", at(-10)));
+    }
+
+    #[test]
+    fn another_review_that_was_open_then_and_did_not_fail_still_counts() {
+        let failed = Turn {
+            failed: true,
+            ..turn(1000, Some(7000))
+        };
+        let both = reviewer(vec![turn(0, Some(1000)), failed]);
+        // The first one was open when it was asked. The one that failed began within a second after it.
+        assert!(both.reviewed("lead", at(990)));
+        assert!(!both.reviewed("lead", at(1001)));
     }
 
     #[test]
