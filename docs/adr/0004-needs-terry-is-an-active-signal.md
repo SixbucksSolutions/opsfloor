@@ -23,6 +23,11 @@ text in session".
 - **It MUST NOT look like a call.** A call is full yellow with a number, and the tape is always striped and has none. Terry: "going diagonal plus black&yellow ensures it'll never look like N3T". N3T is "needs Terry".
 - **A light that nobody needs is white on a full green,** which WCAG calls AAA, as black on the yellow is.
 
+**Added on 2026-12-30, for sprint 03 (`#0032`).** Terry said "Yes, start" to two suggestions of the architect, and this is one of them:
+- **A Codex chat whose prompts OpsFloor cannot see does not make the light stale.** That is a chat whose hook is not set up, not trusted or off. The light keeps its state, and MUST say in words which chats those are, where nobody has to
+  click or point to read it. A light that is stale the whole time would soon not be looked at.
+- **It is no exception for a source that is silent.** That one makes the light stale, as before.
+
 **Why not the Claude app's own yellow dot.** On 2026-12-29 it was wrong in both directions at the same time:
 - MileageDollarTracker had a card in Needs Terry, a demo that only he can do. The Claude app showed nothing yellow for that project,
   and swimcoach was red.

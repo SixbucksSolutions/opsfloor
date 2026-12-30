@@ -4,7 +4,7 @@ RFC 2119 keywords; the capitals are load-bearing. Written on 2026-12-30 by the a
 now, what to do first, and what is not solved.** The rules are in [AGENTS.md](../AGENTS.md). When this page and a card differ, the card is right.
 
 **Sprint 03 is planned since 2026-12-30.** The turns, both plans, what Terry has to decide and the trial in the Codex app are on `#0032`, and each story is on its card. What was not known below, and was tried that day, is in
-[existing-tools.md](existing-tools.md#what-codex-writes-and-whether-a-waiting-chat-can-be-seen). No story has started. The scripts of those tries are in `/data/opsfloor-git-repo/kept/codex-trial`.
+[existing-tools.md](existing-tools.md#what-codex-writes-and-whether-a-waiting-chat-can-be-seen). **Terry gave the word to start on 2026-12-30.** The lanes on the board say how far it is. The scripts of those tries are in `/data/opsfloor-git-repo/kept/codex-trial`.
 
 ## The task
 
