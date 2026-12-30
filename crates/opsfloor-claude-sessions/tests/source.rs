@@ -8,6 +8,10 @@
     reason = "A test stops at a surprise. Clippy knows that of the tests, and not of what they share"
 )]
 
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt as _;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt as _;
 use std::{
     collections::BTreeMap,
     env,
@@ -19,7 +23,7 @@ use std::{
     time::Duration,
 };
 
-use opsfloor_claude_sessions::{CLOSES_WITHIN, ClaudeSessions, SETTLES_WITHIN};
+use opsfloor_claude_sessions::{CLOSES_WITHIN, ClaudeSessions, READS_WITHIN, SETTLES_WITHIN};
 use opsfloor_core::{
     agent::{Agent, Status, WaitingFor},
     fake::laptop,
@@ -757,8 +761,6 @@ async fn it_ends_when_nobody_reads_its_reports() {
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn a_folder_that_cannot_be_read_does_not_end_it_and_is_seen_again_once_it_can_be() {
-    use std::os::unix::fs::PermissionsExt as _;
-
     let claude = Claude::new();
     let program = Program::start();
     claude.write(&program, &program.status("one", "idle").to_string());
@@ -778,4 +780,202 @@ async fn a_folder_that_cannot_be_read_does_not_end_it_and_is_seen_again_once_it_
     timeout(HEARTBEAT_EVERY, watching.next()).await.unwrap();
     assert!(watching.is_live());
     assert_eq!(watching.all(), [("one".to_owned(), WORKING)].into());
+}
+
+/// Another program holds a file, so that nobody can read it until this is dropped.
+struct Locked {
+    #[cfg(unix)]
+    file: PathBuf,
+    #[cfg(windows)]
+    _held: fs::File,
+}
+
+#[cfg(unix)]
+impl Locked {
+    fn lock(file: &Path) -> Self {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o000)).unwrap();
+        Self {
+            file: file.to_path_buf(),
+        }
+    }
+
+    /// A new file that nobody could read for even a moment.
+    fn create(file: PathBuf, text: &str) -> Self {
+        let beside = file.with_extension("made-up");
+        fs::write(&beside, text).unwrap();
+        fs::set_permissions(&beside, fs::Permissions::from_mode(0o000)).unwrap();
+        fs::rename(&beside, &file).unwrap();
+        Self { file }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Locked {
+    fn drop(&mut self) {
+        // It can fail when a test has failed already and its folder is still closed.
+        drop(fs::set_permissions(
+            &self.file,
+            fs::Permissions::from_mode(0o600),
+        ));
+    }
+}
+
+#[cfg(windows)]
+impl Locked {
+    /// Windows refuses this while the source reads the file, so it is tried again.
+    fn lock(file: &Path) -> Self {
+        let began = std::time::Instant::now();
+        loop {
+            match fs::OpenOptions::new().read(true).share_mode(0).open(file) {
+                Ok(held) => return Self { _held: held },
+                Err(why) => assert!(began.elapsed() < SOON, "{why}"),
+            }
+        }
+    }
+
+    /// A new file that nobody could read for even a moment.
+    fn create(file: PathBuf, text: &str) -> Self {
+        use std::io::Write as _;
+
+        let mut held = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .share_mode(0)
+            .open(file)
+            .unwrap();
+        held.write_all(text.as_bytes()).unwrap();
+        Self { _held: held }
+    }
+}
+
+/// How long it can take until a lock is noticed that the system does not tell of, and until it counts.
+const COUNTS_WITHIN: Duration = HEARTBEAT_EVERY.saturating_add(READS_WITHIN);
+
+#[tokio::test(start_paused = true)]
+async fn a_known_file_that_stays_locked_is_unknown_and_all_others_stay_true() {
+    let claude = Claude::new();
+    let (held, other) = (Program::start(), Program::start());
+    let waits = held.waits_for("held", "permission prompt").to_string();
+    claude.write(&held, &waits);
+    claude.write(&other, &other.status("other", "busy").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    assert_eq!(watching.all()["held"], PERMISSION);
+
+    let locked = Locked::lock(&claude.file(&held));
+    let end = Instant::now() + COUNTS_WITHIN + SETTLES_WITHIN;
+    while watching.all()["held"] != UNKNOWN {
+        timeout_at(end, watching.next()).await.unwrap();
+        assert_eq!(watching.all()["other"], WORKING);
+    }
+    for _ in 0..5 {
+        timeout(HEARTBEAT_EVERY * 2, watching.next()).await.unwrap();
+        assert!(watching.is_live());
+        assert_eq!(watching.all()["held"], UNKNOWN);
+        assert_eq!(watching.all()["other"], WORKING);
+    }
+
+    drop(locked);
+    let end = Instant::now() + HEARTBEAT_EVERY + SETTLES_WITHIN;
+    while watching.all()["held"] != PERMISSION {
+        timeout_at(end, watching.next()).await.unwrap();
+    }
+    assert_eq!(watching.snapshots, 1, "It needed no new start");
+}
+
+/// Nobody can say which session it is, and it may wait. So the machine must not look calm.
+#[tokio::test(start_paused = true)]
+async fn a_new_file_that_stays_locked_turns_the_machine_silent_until_it_can_be_read() {
+    let claude = Claude::new();
+    let (new, other) = (Program::start(), Program::start());
+    claude.write(&other, &other.status("other", "busy").to_string());
+    let mut watching = Watching::start(claude.source()).await;
+    let waits = new.waits_for("new", "permission prompt").to_string();
+    let locked = Locked::create(claude.file(&new), &waits);
+    watching.until_silent().await;
+    let hour = Duration::from_hours(1);
+    assert!(timeout(hour, watching.next()).await.is_err());
+
+    drop(locked);
+    let within = HEARTBEAT_EVERY + SETTLES_WITHIN;
+    timeout(within, watching.next()).await.unwrap();
+    assert!(watching.is_live());
+    assert_eq!(
+        watching.all(),
+        [("new", PERMISSION), ("other", WORKING)]
+            .map(|(session, does)| (session.to_owned(), does))
+            .into()
+    );
+}
+
+/// The same from the start: the first report must not lack a session.
+#[tokio::test(start_paused = true)]
+async fn it_does_not_begin_to_report_while_a_file_is_locked_that_nobody_can_name() {
+    let claude = Claude::new();
+    let program = Program::start();
+    let waits = program.waits_for("one", "permission prompt").to_string();
+    let locked = Locked::create(claude.file(&program), &waits);
+    let mut watching = Watching::begin(claude.source());
+    let hour = Duration::from_hours(1);
+    assert!(timeout(hour, watching.next()).await.is_err());
+    assert!(!watching.is_live());
+    drop(locked);
+    let within = HEARTBEAT_EVERY + SETTLES_WITHIN;
+    timeout(within, watching.next()).await.unwrap();
+    assert!(watching.is_live());
+    assert_eq!(watching.all(), [("one".to_owned(), PERMISSION)].into());
+}
+
+#[tokio::test]
+async fn the_list_can_name_the_session_of_a_locked_file() {
+    let claude = Claude::new();
+    let program = Program::start();
+    let listed = json!([{
+        "pid": program.child.id(), "sessionId": "one", "status": "waiting", "waitingFor": "permission prompt",
+    }]);
+    let list = claude.0.path().join("list.json");
+    fs::write(&list, listed.to_string()).unwrap();
+    let _locked = Locked::create(claude.file(&program), "{}");
+    let (command, args) = prints(&list);
+    let watching = Watching::start(claude.source().with_list(command, args)).await;
+    assert!(watching.is_live());
+    assert_eq!(watching.all(), [("one".to_owned(), PERMISSION)].into());
+}
+
+/// The first case of the review: the folder and the file of a new session cannot be read anymore, and the watch lives on.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_new_session_in_a_folder_that_cannot_be_read_anymore_does_not_look_calm() {
+    let claude = Claude::new();
+    let new = Program::start();
+    let mut watching = Watching::start(claude.source()).await;
+    let waits = new.waits_for("new", "permission prompt").to_string();
+    let file = Locked::create(claude.file(&new), &waits);
+    fs::set_permissions(claude.sessions(), fs::Permissions::from_mode(0o000)).unwrap();
+    watching.until_silent().await;
+
+    fs::set_permissions(claude.sessions(), fs::Permissions::from_mode(0o700)).unwrap();
+    drop(file);
+    timeout(HEARTBEAT_EVERY, watching.next()).await.unwrap();
+    assert!(watching.is_live());
+    assert_eq!(watching.all(), [("new".to_owned(), PERMISSION)].into());
+}
+
+/// The third case of the review. The session may have gone on since, and nobody could tell.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_session_that_waited_does_not_go_on_waiting_when_its_folder_cannot_be_read_anymore() {
+    let claude = Claude::new();
+    let program = Program::start();
+    let waits = program.waits_for("one", "permission prompt").to_string();
+    claude.write(&program, &waits);
+    let mut watching = Watching::start(claude.source()).await;
+    assert_eq!(watching.all()["one"], PERMISSION);
+    fs::set_permissions(claude.sessions(), fs::Permissions::from_mode(0o000)).unwrap();
+    watching.until_silent().await;
+    assert_eq!(watching.all()["one"], UNKNOWN);
+
+    fs::set_permissions(claude.sessions(), fs::Permissions::from_mode(0o700)).unwrap();
+    timeout(HEARTBEAT_EVERY, watching.next()).await.unwrap();
+    assert!(watching.is_live());
+    assert_eq!(watching.all()["one"], PERMISSION);
 }

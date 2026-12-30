@@ -5,7 +5,7 @@ use std::{
     fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use opsfloor_core::source::{AgentKind, Facts, HEARTBEAT_EVERY, State};
@@ -13,10 +13,10 @@ use tokio::{task::JoinSet, time::Instant};
 use tracing::warn;
 
 use crate::{
-    CLOSES_WITHIN, SETTLES_WITHIN,
+    CLOSES_WITHIN, NAMED_WITHIN, READS_WITHIN, SETTLES_WITHIN,
     folder::{file_name, process_of},
     list::Listed,
-    process::{Found, Handle, Waited, ended, find},
+    process::{Found, Handle, Waited, ended, find, is_later},
     record::{Reading, Record, read},
 };
 
@@ -57,19 +57,50 @@ enum Life {
 enum Doubt {
     /// It is not there. It gets some time before that counts.
     Missing,
-    /// It is there, and holds no status that can be read. It gets some time as well.
-    Unclear,
-    /// Its time is up, and it still could not be read. The system does not say when it can be, so it is read again after this long.
-    Unreadable(Duration),
+    /// It names a session and no status. It gets some time as well.
+    NoStatus,
+    /// It is there, and cannot be read or understood. It may be half written, or another program holds it.
+    Unread,
 }
 
-impl Doubt {
-    const fn passes_within(self) -> Duration {
-        match self {
-            Self::Missing => CLOSES_WITHIN,
-            Self::Unclear => SETTLES_WITHIN,
-            Self::Unreadable(pause) => pause,
+/// A file that says nothing right now.
+#[derive(Clone, Copy, Debug)]
+struct Doubted {
+    doubt: Doubt,
+    /// Since when it says nothing.
+    since: Instant,
+    /// When it is looked at again. The system does not say when a file can be read.
+    until: Instant,
+    /// How long the next pause is.
+    pause: Duration,
+    /// Whether the list was asked about what it says now.
+    is_asked: bool,
+}
+
+impl Doubted {
+    fn new(doubt: Doubt) -> Self {
+        let now = Instant::now();
+        let pause = match doubt {
+            Doubt::Missing => CLOSES_WITHIN,
+            Doubt::NoStatus | Doubt::Unread => SETTLES_WITHIN,
+        };
+        Self {
+            doubt,
+            since: now,
+            until: now + pause,
+            pause,
+            is_asked: false,
         }
+    }
+
+    /// Looks at it again later, and at the moments when its time is up.
+    fn put_off(&mut self, now: Instant) {
+        self.pause = (self.pause * 2).min(HEARTBEAT_EVERY);
+        let next = [self.since + READS_WITHIN, self.since + NAMED_WITHIN];
+        self.until = next
+            .into_iter()
+            .filter(|moment| *moment > now)
+            .fold(now + self.pause, Instant::min);
     }
 }
 
@@ -94,8 +125,12 @@ pub(crate) struct Sessions {
     /// The files that name no start, and whose process was gone when we looked, while another one had its number. They count again
     /// once they change, or when the list says so.
     left_behind: BTreeSet<u32>,
-    /// The files that say nothing, and when they are looked at again.
-    doubts: BTreeMap<u32, (Doubt, Instant)>,
+    /// The files that say nothing right now.
+    doubts: BTreeMap<u32, Doubted>,
+    /// The files that cannot be read, and whose session the list has named since they last changed.
+    listed: BTreeSet<u32>,
+    /// The files that cannot be read for too long, whose process runs, and whose session nobody can name.
+    unnamed: BTreeSet<u32>,
     /// Those whose time is up, or whose status we do not know. The list has to be asked about them.
     unsure: BTreeSet<u32>,
     /// Those that the list was asked about.
@@ -108,6 +143,8 @@ pub(crate) struct Sessions {
     is_warned_of_start: bool,
     /// Looks for a process. A test has its own.
     find: fn(u32, Option<u64>) -> Found,
+    /// Whether a process started after this moment.
+    is_later: fn(u32, SystemTime) -> bool,
 }
 
 impl Sessions {
@@ -117,6 +154,8 @@ impl Sessions {
             programs: BTreeMap::new(),
             left_behind: BTreeSet::new(),
             doubts: BTreeMap::new(),
+            listed: BTreeSet::new(),
+            unnamed: BTreeSet::new(),
             unsure: BTreeSet::new(),
             asked: BTreeSet::new(),
             states_when_asked: BTreeMap::new(),
@@ -124,6 +163,7 @@ impl Sessions {
             next_token: 0,
             is_warned_of_start: false,
             find,
+            is_later,
         }
     }
 
@@ -135,15 +175,11 @@ impl Sessions {
     /// Reads every file, and then asks the system about every process, since any of them can have ended while nobody watched. A
     /// process whose file is not there stays, and its file counts as missing. Says whether the folder is there.
     pub(crate) fn look_at_all(&mut self) -> io::Result<bool> {
-        let files = match fs::read_dir(&self.folder) {
+        let mut all = match self.files() {
             Ok(files) => files,
             Err(why) if why.kind() == ErrorKind::NotFound => return Ok(false),
             Err(why) => return Err(why),
         };
-        let mut all = BTreeSet::new();
-        for file in files {
-            all.extend(process_of(&file?.path()));
-        }
         // These are known by their number alone. So before a new process with that number gets their file, they have to be gone.
         self.look_at_programs(|program| program.started.is_none());
         all.extend(self.programs.keys());
@@ -152,6 +188,43 @@ impl Sessions {
         }
         self.look_at_programs(|_| true);
         Ok(true)
+    }
+
+    /// The number of each process that has a status file.
+    fn files(&self) -> io::Result<BTreeSet<u32>> {
+        fs::read_dir(&self.folder)?
+            .filter_map(|file| file.map(|file| process_of(&file.path())).transpose())
+            .collect()
+    }
+
+    /// Whether the files can still be seen. The system tells of a change, and not that this program may not read anymore, or may not
+    /// open more files. A single file that cannot be opened is looked at again, as after a change.
+    pub(crate) fn can_see(&mut self) -> bool {
+        if self.files().is_err() {
+            return false;
+        }
+        let known: Vec<u32> = self.programs.keys().copied().collect();
+        for pid in known {
+            let opened = fs::File::open(self.folder.join(file_name(pid)));
+            if opened.is_err_and(|why| why.kind() != ErrorKind::NotFound)
+                && !self.doubts.contains_key(&pid)
+            {
+                self.doubt(pid, Doubt::Unread);
+            }
+        }
+        true
+    }
+
+    /// Whether there is a session that the source knows of, and cannot name. Then its list would lack one that may wait.
+    pub(crate) fn has_unnamed(&self) -> bool {
+        !self.unnamed.is_empty()
+    }
+
+    /// The same, for a source that has not said anything yet or not since it was blind: it does not give such a file any time.
+    pub(crate) fn may_have_unnamed(&self) -> bool {
+        self.doubts
+            .iter()
+            .any(|(pid, file)| file.doubt == Doubt::Unread && !self.programs.contains_key(pid))
     }
 
     /// Nobody watched for a while. So what each session did before that says nothing about now, until its file is read again.
@@ -175,58 +248,82 @@ impl Sessions {
             Reading::Missing if self.programs.contains_key(&pid) => {
                 self.doubt(pid, Doubt::Missing);
             }
-            Reading::Missing => {
-                self.doubts.remove(&pid);
-            }
-            Reading::Clear(record) if !record.is_here => {
-                self.doubts.remove(&pid);
-            }
-            Reading::Clear(Record { state: None, .. }) | Reading::Unclear => {
-                self.doubt(pid, Doubt::Unclear);
-            }
+            Reading::Clear(record) if !record.is_here => self.settle(pid),
+            Reading::Clear(Record { state: None, .. }) => self.doubt(pid, Doubt::NoStatus),
             Reading::Clear(record) => self.believe(pid, record),
+            Reading::Unclear if self.may_run(pid) => self.doubt(pid, Doubt::Unread),
+            Reading::Missing | Reading::Unclear => self.settle(pid),
         }
     }
 
     /// When a file has to be looked at again. `None` when none has to.
     pub(crate) fn next_doubt(&self) -> Option<Instant> {
-        self.doubts.values().map(|(_, until)| *until).min()
+        self.doubts.values().map(|file| file.until).min()
     }
 
-    /// Looks once more at each file whose time is up. One that still says nothing leaves its session `unknown`.
+    /// Looks once more at each file whose time is up.
     pub(crate) fn settle_doubts(&mut self, now: Instant) {
-        let due: Vec<(u32, Doubt)> = self
+        let due: Vec<(u32, Doubted)> = self
             .doubts
             .iter()
-            .filter(|(_, (_, until))| *until <= now)
-            .map(|(pid, (doubt, _))| (*pid, *doubt))
+            .filter(|(_, file)| file.until <= now)
+            .map(|(pid, file)| (*pid, *file))
             .collect();
-        for (pid, doubt) in due {
-            self.doubts.remove(&pid);
-            match (self.read(pid), doubt) {
-                (Reading::Clear(record), _) if !record.is_here => {}
-                (Reading::Clear(record), _) => self.believe(pid, record),
-                // It was there until now, so its time begins.
-                (Reading::Missing, Doubt::Unreadable(_)) if self.programs.contains_key(&pid) => {
-                    self.doubt(pid, Doubt::Missing);
-                }
-                (Reading::Missing, _) => self.lose_sight_of(pid),
-                (Reading::Unclear, Doubt::Unreadable(pause)) => {
-                    // One that names no session has no program here, and then its process may be long gone.
-                    if self.programs.contains_key(&pid)
-                        || !matches!((self.find)(pid, None), Found::Ended)
-                    {
-                        let pause = (pause * 2).min(HEARTBEAT_EVERY);
-                        self.doubt(pid, Doubt::Unreadable(pause));
-                    }
-                }
-                (Reading::Unclear, _) => {
+        for (pid, file) in due {
+            match self.read(pid) {
+                Reading::Clear(record) if !record.is_here => self.settle(pid),
+                Reading::Clear(record) => self.believe(pid, record),
+                Reading::Missing if !self.programs.contains_key(&pid) => self.settle(pid),
+                Reading::Missing if file.doubt == Doubt::Missing => {
+                    self.settle(pid);
                     self.lose_sight_of(pid);
-                    self.unsure.insert(pid);
-                    self.doubt(pid, Doubt::Unreadable(SETTLES_WITHIN));
                 }
+                // It was there until now, so its time begins.
+                Reading::Missing => self.doubt(pid, Doubt::Missing),
+                Reading::Unclear if !self.may_run(pid) => self.settle(pid),
+                Reading::Unclear if file.doubt == Doubt::Unread => self.try_later(pid, file, now),
+                Reading::Unclear => self.doubt(pid, Doubt::Unread),
             }
         }
+    }
+
+    /// A file still cannot be read. The list is asked at once, since it may know. When the time is up and it does not, a session that is
+    /// known is `unknown`, and one that is not makes the whole source blind.
+    fn try_later(&mut self, pid: u32, mut file: Doubted, now: Instant) {
+        if !file.is_asked {
+            file.is_asked = true;
+            self.unsure.insert(pid);
+        }
+        let is_awaited = self.unsure.contains(&pid) || self.asked.contains(&pid);
+        let tried_for = now.saturating_duration_since(file.since);
+        if self.programs.contains_key(&pid) {
+            if tried_for >= READS_WITHIN && !self.listed.contains(&pid) {
+                self.lose_sight_of(pid);
+            }
+        } else if tried_for >= NAMED_WITHIN || (tried_for >= READS_WITHIN && !is_awaited) {
+            self.unnamed.insert(pid);
+        }
+        file.put_off(now);
+        self.doubts.insert(pid, file);
+    }
+
+    /// Whether the process of a file that cannot be read may run a session. A dead session leaves its file, and its number can belong to
+    /// another program by now: then that one started after the file was written.
+    fn may_run(&self, pid: u32) -> bool {
+        if self.programs.contains_key(&pid) {
+            return true;
+        }
+        let written =
+            fs::metadata(self.folder.join(file_name(pid))).and_then(|file| file.modified());
+        !matches!((self.find)(pid, None), Found::Ended)
+            && !written.is_ok_and(|written| (self.is_later)(pid, written))
+    }
+
+    /// There is no doubt about a file anymore.
+    fn settle(&mut self, pid: u32) {
+        self.doubts.remove(&pid);
+        self.listed.remove(&pid);
+        self.unnamed.remove(&pid);
     }
 
     fn lose_sight_of(&mut self, pid: u32) {
@@ -270,14 +367,6 @@ impl Sessions {
                 self.set(pid, record_of(entry, None), State::Unknown, true);
             }
         }
-        for pid in asked {
-            if !self.programs.contains_key(&pid) && self.read(pid) == Reading::Unclear {
-                warn!(
-                    pid,
-                    "A status file names no session, and neither does the list"
-                );
-            }
-        }
     }
 
     /// The list has no answer. That is no harm for a file that cannot be read, which is read again. But when the start of a process
@@ -315,7 +404,13 @@ impl Sessions {
                     _ => return,
                 }
             }
-            Reading::Unclear => (record_of(entry, self.programs.get(&pid)), listed, true),
+            Reading::Unclear => {
+                let record = record_of(entry, self.programs.get(&pid));
+                if self.set(pid, record, listed, true) == Fit::Runs {
+                    self.listed.insert(pid);
+                }
+                return;
+            }
             Reading::Missing => return,
         };
         self.set(pid, record, state, is_same);
@@ -439,17 +534,30 @@ impl Sessions {
         read(&self.folder.join(file_name(pid)))
     }
 
-    /// Gives a file some time. One that says nothing for the same reason as before gets no more.
+    /// Gives a file some time. One that says nothing for the same reason as before gets no more, unless the list spoke for it.
     fn doubt(&mut self, pid: u32, doubt: Doubt) {
-        if self.doubts.get(&pid).is_none_or(|(old, _)| *old != doubt) {
-            let until = Instant::now() + doubt.passes_within();
-            self.doubts.insert(pid, (doubt, until));
+        let was_listed = self.listed.remove(&pid);
+        match self.doubts.get_mut(&pid) {
+            Some(file) if file.doubt == doubt => {
+                if doubt == Doubt::Unread {
+                    let next = Doubted::new(doubt);
+                    file.is_asked = false;
+                    file.until = file.until.min(next.until);
+                    if was_listed {
+                        file.since = next.since;
+                    }
+                }
+            }
+            _ => {
+                self.unnamed.remove(&pid);
+                self.doubts.insert(pid, Doubted::new(doubt));
+            }
         }
     }
 
     /// Takes over what a file says. The list is asked about what we do not understand.
     fn believe(&mut self, pid: u32, record: Record) {
-        self.doubts.remove(&pid);
+        self.settle(pid);
         if record.started.is_none() && self.left_behind.contains(&pid) {
             self.unsure.insert(pid);
             return;
@@ -512,6 +620,7 @@ impl Sessions {
         }
         self.programs.insert(pid, program);
         self.left_behind.remove(&pid);
+        self.unnamed.remove(&pid);
         Fit::Runs
     }
 
@@ -531,7 +640,7 @@ impl Sessions {
 
     fn forget(&mut self, pid: u32) {
         self.programs.remove(&pid);
-        self.doubts.remove(&pid);
+        self.settle(pid);
         self.unsure.remove(&pid);
         self.asked.remove(&pid);
     }
@@ -590,6 +699,7 @@ impl Sessions {
     pub(crate) fn with_find(folder: PathBuf, find: fn(u32, Option<u64>) -> Found) -> Self {
         Self {
             find,
+            is_later: |_, _| false,
             ..Self::new(folder)
         }
     }
@@ -733,6 +843,16 @@ mod tests {
         }
     }
 
+    impl Test {
+        /// Lets the time pass until the next look at a file, and says how much passed since `began`.
+        async fn next_look(&mut self, began: Instant) -> Duration {
+            let next = self.sessions.next_doubt().unwrap();
+            tokio::time::sleep_until(next).await;
+            self.sessions.settle_doubts(next);
+            began.elapsed()
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn a_file_that_cannot_be_read_is_read_again_until_it_can() {
         let mut test = Test::new(runs);
@@ -741,17 +861,16 @@ mod tests {
         let began = Instant::now();
         let mut looks = Vec::new();
         while began.elapsed() < Duration::from_mins(1) {
-            let next = test.sessions.next_doubt().unwrap();
-            tokio::time::sleep_until(next).await;
-            test.sessions.settle_doubts(next);
-            looks.push(began.elapsed());
-            test.is("one", State::Unknown);
+            looks.push(test.next_look(began).await);
+            let is_long = began.elapsed() >= READS_WITHIN;
+            test.is("one", if is_long { State::Unknown } else { State::Idle });
             assert_eq!(test.sessions.has_questions(), looks.len() == 1);
             test.sessions.ask();
             test.sessions.hear_nothing();
         }
-        assert!(looks.len() > 5, "{looks:?}");
+        assert!(looks.contains(&READS_WITHIN), "{looks:?}");
         assert!(looks[1] < Duration::from_millis(500), "{looks:?}");
+        assert!(!test.sessions.has_unnamed(), "It is known");
         // Nobody says that it can be read now: the test does not call `look_at`.
         let whole = r#"{"sessionId": "one", "procStart": "1", "status": "waiting"}"#;
         fs::write(test.folder.path().join(file_name(PID)), whole).unwrap();
@@ -760,6 +879,117 @@ mod tests {
         test.sessions.settle_doubts(next);
         test.is("one", State::Waiting(None));
         assert_eq!(test.sessions.next_doubt(), None);
+    }
+
+    /// Each write is news, and none can be understood. That does not keep an old state alive.
+    #[tokio::test(start_paused = true)]
+    async fn a_file_that_changes_again_and_again_gets_no_more_time() {
+        let mut test = Test::new(runs);
+        test.status("one", 1, "waiting");
+        let began = Instant::now();
+        while began.elapsed() < READS_WITHIN {
+            test.is("one", State::Waiting(None));
+            test.write("{");
+            test.next_look(began).await;
+        }
+        test.is("one", State::Unknown);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_new_file_that_nobody_can_read_or_name_is_unnamed_after_its_time() {
+        for (is_answered, within) in [(true, READS_WITHIN), (false, NAMED_WITHIN)] {
+            let mut test = Test::new(runs);
+            test.write("{");
+            let began = Instant::now();
+            assert!(test.sessions.may_have_unnamed());
+            while !test.sessions.has_unnamed() {
+                assert!(began.elapsed() < within);
+                test.next_look(began).await;
+                if test.sessions.has_questions() {
+                    test.sessions.ask();
+                    if is_answered {
+                        test.sessions.hear(Vec::new());
+                    }
+                }
+            }
+            assert_eq!(began.elapsed(), within);
+            test.status("one", 1, "waiting");
+            assert!(!test.sessions.has_unnamed() && !test.sessions.may_have_unnamed());
+            test.is("one", State::Waiting(None));
+        }
+    }
+
+    /// The list is asked again after each change, so what it says holds for as long as nothing changes.
+    #[tokio::test(start_paused = true)]
+    async fn the_list_can_speak_for_a_file_that_cannot_be_read() {
+        let mut test = Test::new(runs);
+        let began = Instant::now();
+        for state in [PERMISSION, State::Idle] {
+            test.write("{");
+            test.next_look(began).await;
+            assert!(test.sessions.has_questions());
+            test.sessions.ask();
+            test.list_says("one", state);
+            assert!(!test.sessions.may_have_unnamed());
+            for _ in 0..10 {
+                test.next_look(began).await;
+                test.is("one", state);
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_file_that_cannot_be_read_counts_for_nothing_without_its_process() {
+        static HAS_ENDED: AtomicBool = AtomicBool::new(false);
+        fn find(_pid: u32, _started: Option<u64>) -> Found {
+            if HAS_ENDED.load(Ordering::Relaxed) {
+                Found::Ended
+            } else {
+                RUNS
+            }
+        }
+
+        let mut test = Test::new(find);
+        let began = Instant::now();
+        test.write("{");
+        while !test.sessions.has_unnamed() {
+            test.next_look(began).await;
+            test.sessions.ask();
+            test.sessions.hear_nothing();
+        }
+        // It ends, and nobody tells us of a process without a session.
+        HAS_ENDED.store(true, Ordering::Relaxed);
+        test.next_look(began).await;
+        assert!(!test.sessions.has_unnamed());
+        test.write("{");
+        assert_eq!(test.sessions.next_doubt(), None);
+
+        // Another process has the number now, and it started after the file was written.
+        HAS_ENDED.store(false, Ordering::Relaxed);
+        test.sessions.is_later = |_, _| true;
+        test.write("{");
+        assert_eq!(test.sessions.next_doubt(), None);
+    }
+
+    /// A lock is no change, so the system says nothing about it.
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn a_known_file_that_cannot_be_opened_anymore_is_found_by_a_look() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let mut test = Test::new(runs);
+        test.status("one", 1, "waiting");
+        assert!(test.sessions.can_see());
+        assert_eq!(test.sessions.next_doubt(), None);
+        let file = test.folder.path().join(file_name(PID));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        let began = Instant::now();
+        assert!(test.sessions.can_see());
+        while began.elapsed() < READS_WITHIN {
+            test.is("one", State::Waiting(None));
+            test.next_look(began).await;
+        }
+        test.is("one", State::Unknown);
     }
 
     impl Test {

@@ -55,16 +55,50 @@ async fn go(
     let mut watch = start(&mut sessions, begin, Instant::now()).await;
     let mut watched_since = Instant::now();
     let mut seen = watched_since;
-    let mut told = sessions.facts();
-    reporter
-        .send(Report::Snapshot(told.values().cloned().collect()))
-        .await?;
-    heartbeat.reset();
+    let mut told = BTreeMap::new();
+    // Until its first report, and after it could not see. What it says next is everything.
+    let mut is_silent = true;
+    let mut is_warned = false;
+    let mut is_time = false;
 
     let mut answers = JoinSet::new();
     ask(&mut sessions, list.as_ref(), &mut answers);
     loop {
-        let mut is_time = false;
+        // A list that lacks a session would look calm. So then nothing is said, and no heartbeat sent.
+        if sessions.has_unnamed() {
+            is_silent = true;
+            if !is_warned {
+                is_warned = true;
+                warn!(
+                    "A status file of a running process cannot be read, and nobody can name its session. So nothing is reported \
+                     until it can"
+                );
+            }
+        }
+        if !is_silent || !sessions.may_have_unnamed() {
+            if is_warned {
+                is_warned = false;
+                info!("Every session of a running process can be named again");
+            }
+            let facts = sessions.facts();
+            let reports = if is_silent {
+                vec![Report::Snapshot(facts.values().cloned().collect())]
+            } else {
+                changes(&told, &facts)
+            };
+            told = facts;
+            is_silent = false;
+            if !reports.is_empty() {
+                heartbeat.reset();
+            } else if is_time {
+                reporter.send(Report::Heartbeat).await?;
+            }
+            for report in reports {
+                reporter.send(report).await?;
+            }
+        }
+
+        is_time = false;
         let mut is_new = false;
         let next_doubt = sessions.next_doubt();
         tokio::select! {
@@ -98,11 +132,11 @@ async fn go(
             }
             () = sleep_until(next_doubt.unwrap_or_else(Instant::now)), if next_doubt.is_some() => {}
             _ = looks.tick() => {
-                if watch.is_right() {
+                is_new = !watch.is_right();
+                if !is_new {
                     seen = Instant::now();
                     sessions.look_at_unwaited();
-                } else {
-                    is_new = true;
+                    is_new = !sessions.can_see();
                 }
             }
             _ = heartbeat.tick() => is_time = true,
@@ -116,28 +150,13 @@ async fn go(
             watch = start(&mut sessions, begin, seen).await;
             watched_since = Instant::now();
             seen = watched_since;
+            is_silent = true;
         }
         sessions.take_ends();
         sessions.settle_doubts(Instant::now());
         // One question at a time. What comes up meanwhile is asked after it.
         if sessions.has_questions() && answers.is_empty() {
             ask(&mut sessions, list.as_ref(), &mut answers);
-        }
-
-        let facts = sessions.facts();
-        let reports = if is_new {
-            vec![Report::Snapshot(facts.values().cloned().collect())]
-        } else {
-            changes(&told, &facts)
-        };
-        told = facts;
-        if !reports.is_empty() {
-            heartbeat.reset();
-        } else if is_time {
-            reporter.send(Report::Heartbeat).await?;
-        }
-        for report in reports {
-            reporter.send(report).await?;
         }
     }
 }
@@ -400,6 +419,48 @@ mod tests {
             assert!(heartbeats <= 1, "It sees nothing, so it is silent");
         }
         assert!(!test.running.is_finished());
+        test.running.abort();
+    }
+
+    /// While nobody watched for longer than a moment, a session that waited can have gone on. Its file is half written when the watch is
+    /// back. So the first report does not say that it waits.
+    #[tokio::test(start_paused = true)]
+    async fn after_a_gap_a_file_that_says_nothing_yet_is_unknown() {
+        static HAS_WATCHES: AtomicBool = AtomicBool::new(true);
+        static FAILED: AtomicUsize = AtomicUsize::new(0);
+        fn find(_pid: u32, _started: Option<u64>) -> Found {
+            RUNS
+        }
+        fn begin(folder: &Path) -> Result<Watch, CannotWatch> {
+            if HAS_WATCHES.load(Ordering::Relaxed) {
+                Watch::start(folder)
+            } else {
+                FAILED.fetch_add(1, Ordering::Relaxed);
+                Err(notify::Error::new(notify::ErrorKind::MaxFilesWatch).into())
+            }
+        }
+
+        let mut test = Test::new(find, begin);
+        let Report::Snapshot(all) = test.next().await else {
+            panic!("The first report is a snapshot");
+        };
+        assert_eq!(states(&all), [Some(State::Waiting(None))]);
+        HAS_WATCHES.store(false, Ordering::Relaxed);
+        test.replace_the_folder();
+        fs::write(test.folder.path().join("sessions").join("1.json"), "{").unwrap();
+        // The pauses between so many tries are longer than the moment.
+        while FAILED.load(Ordering::Relaxed) < 6 {
+            sleep(Duration::from_millis(10)).await;
+        }
+        HAS_WATCHES.store(true, Ordering::Relaxed);
+        let all = loop {
+            match test.next().await {
+                Report::Heartbeat => {}
+                Report::Snapshot(all) => break all,
+                other => panic!("Not {other:?}"),
+            }
+        };
+        assert_eq!(states(&all), [Some(State::Unknown)]);
         test.running.abort();
     }
 

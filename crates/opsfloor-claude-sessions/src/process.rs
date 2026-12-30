@@ -1,11 +1,24 @@
 //! Whether the process of a session runs, and the moment when it ends.
 
-use std::thread;
+use std::{
+    thread,
+    time::{Duration, SystemTime},
+};
 
 use tokio::sync::oneshot;
 use tracing::trace;
 
-pub(crate) use system::{Handle, find};
+pub(crate) use system::{Handle, find, is_later};
+
+/// The clocks of files and of processes are not the same, and some systems count whole seconds.
+const CLOCKS_DIFFER_BY: Duration = Duration::from_secs(2);
+
+/// Whether something that began this long after 1970 did so after `moment`.
+fn is_after(began: Duration, moment: SystemTime) -> bool {
+    moment
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .is_ok_and(|moment| began > moment + CLOCKS_DIFFER_BY)
+}
 
 /// What came of looking for a process.
 #[derive(Debug)]
@@ -57,7 +70,12 @@ pub(crate) async fn ended(handle: Handle) -> Waited {
 /// Linux has a handle for a process, which becomes readable when it ends.
 #[cfg(target_os = "linux")]
 mod system {
-    use std::{fs, io::ErrorKind, os::fd::OwnedFd};
+    use std::{
+        fs,
+        io::ErrorKind,
+        os::fd::OwnedFd,
+        time::{Duration, SystemTime},
+    };
 
     use rustix::{
         event::{PollFd, PollFlags, poll},
@@ -65,7 +83,7 @@ mod system {
         process::{Pid, PidfdFlags, pidfd_open},
     };
 
-    use super::{Found, Waited};
+    use super::{Found, Waited, is_after};
 
     #[derive(Debug)]
     pub(crate) struct Handle(OwnedFd);
@@ -108,6 +126,22 @@ mod system {
             Err(why) if why.raw_os_error() == Some(Errno::SRCH.raw_os_error()) => Found::Ended,
             Err(_why) => Found::Unsure,
         }
+    }
+
+    /// Whether the process started after `moment`. `false` when the system does not say.
+    pub(crate) fn is_later(pid: u32, moment: SystemTime) -> bool {
+        let read = |file: &str| fs::read_to_string(file).ok();
+        let since_1970 = || {
+            let all = read("/proc/stat")?;
+            let booted = all.lines().find_map(|line| line.strip_prefix("btime "))?;
+            let began = began(&read(&format!("/proc/{pid}/stat"))?)?;
+            // Linux gives programs 100 ticks for each second, whatever it counts itself.
+            Some(
+                Duration::from_secs(booted.trim().parse().ok()?)
+                    + Duration::from_millis(began * 10),
+            )
+        };
+        since_1970().is_some_and(|began| is_after(began, moment))
     }
 
     /// The fields of the file from the third on. The name of the program stands before them in brackets, and can hold anything.
@@ -177,9 +211,11 @@ mod system {
 /// every 10 ms by itself if Windows does not let it wait, which nobody has seen with a program of the same user.
 #[cfg(not(target_os = "linux"))]
 mod system {
+    use std::time::{Duration, SystemTime};
+
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-    use super::{Found, Waited};
+    use super::{Found, Waited, is_after};
 
     #[derive(Debug)]
     pub(crate) struct Handle {
@@ -222,6 +258,14 @@ mod system {
         }
     }
 
+    /// Whether the process started after `moment`. `false` when the system does not say.
+    pub(crate) fn is_later(pid: u32, moment: SystemTime) -> bool {
+        matches!(
+            find(pid, None),
+            Found::Runs { began: Some(began), .. } if is_after(Duration::from_secs(began), moment)
+        )
+    }
+
     /// `sysinfo` knows the start in whole seconds since 1970, and gives 0 when Windows does not say.
     fn fits(began: u64, started: Option<u64>) -> bool {
         const FROM_1601_TO_1970: u64 = 11_644_473_600;
@@ -245,5 +289,19 @@ mod system {
             assert!(fits(0, Some(STARTED)));
             assert!(!fits(1_798_591_062, Some(STARTED)));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_older_than_a_process_that_got_the_number_of_its_writer() {
+        let now = SystemTime::now();
+        let own = std::process::id();
+        assert!(!is_later(own, now));
+        assert!(is_later(own, now - Duration::from_hours(24 * 365)));
+        assert!(!is_later(u32::MAX, SystemTime::UNIX_EPOCH));
     }
 }
