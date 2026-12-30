@@ -98,8 +98,8 @@ pub struct Thread {
     ///   is what says that nobody is needed.
     /// - Of any other thread the last [`LAST_TURNS`], and the last one that a person started, however old that is.
     pub turns: Vec<Turn>,
-    /// Every question that is still open, the oldest first. A thread can be idle with one, since newer models ask and end their turn. Which line
-    /// ends a question is the reader's to know, and it then takes the question out.
+    /// Every question that is still open, the oldest first. A thread can be idle with one, since newer models ask and end their turn. The
+    /// reader takes a question out when it is over, by the rule in `docs/contract.md`. Whether it was answered or dropped is not known.
     pub questions: Vec<Question>,
 }
 
@@ -153,7 +153,7 @@ impl Thread {
     /// Every turn that began before this moment is over, since the thread was opened again after it. [`Opening`](crate::opening::Opening) says
     /// which moment that is.
     ///
-    /// With the turn its prompts are over too: [`Thread::can_wait_for`] says so. A question is not, since it may outlive a new start. For a
+    /// With the turn its prompts are over too: [`Thread::can_wait_for`] says so. A question is not, since nobody answered it. For a
     /// reviewer's thread, the moment of the thread that it answers counts as well as its own.
     pub fn end_turns_from_before(&mut self, moment: Timestamp) {
         if self.open_turn().is_some_and(|turn| turn.began_at < moment) {

@@ -142,7 +142,7 @@ Codex writes nothing when it opens a thread. So a chat that was killed in a turn
 - **When another program takes a thread over, both reports come at once,** and its first turn can have begun just before them. So the moment is never later than 1 second before the report of
   the opening.
 - **It holds for a reviewer's thread too,** by its own moment and by that of the thread that it answers: a review from before the chat was opened again answers no prompt.
-- **An open question is not ended by this.** Whether it outlives a new start waits for `#0081`.
+- **An open question is not ended by this,** since nobody answered it. [Its own rule](#a-question-to-a-person) says when it is over.
 - **`Thread::can_wait_for` says whether a noted prompt can still wait:** only when the thread is in a turn that began before it.
 - **Known gaps, both only when OpsFloor started later than the program that holds the lock.** On Windows nobody says which program that is, so a turn that was broken off looks open until the
   chat's next message. And so it does on every system when that program was running already before the turn began, such as an app that opened the chat again after another program was killed.
@@ -155,7 +155,7 @@ Codex writes nothing when it opens a thread. So a chat that was killed in a turn
 | `read::open`, which gives a `Reader` for a file | `#0085` | `#0007` |
 | `opsfloor-codex-threads` | `#0007` | The program, `#0089` |
 
-- **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone, and so is which line ends a question.
+- **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone. It takes a question out of `Thread::questions` when that is over, by [the rule below](#a-question-to-a-person).
 - **`#0085` MUST fill the turns with `Thread::begin_turn` and `Thread::end_turn`.** They know which turns to keep.
 - **`#0007` MUST take what opens a reader as a value, `read::Open`.** Its tests then give it made-up threads, and it needs nothing of `#0085`. Until `#0085` is merged, `read::open` gives a reader that says that it cannot read.
 - **A `Reader` waits for the disk,** and a long thread can have 100 MB. So it MUST run where waiting is allowed, and MUST NOT hold up the heartbeat.
@@ -183,6 +183,21 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
 - **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
 - **`waiting` can last until an allowed command has ended,** since nothing on file says earlier that it was allowed.
+
+### A question to a person
+
+`Thread::questions` holds each question that is open. `#0081` tried on 2026-12-30 what begins and ends one, with 0.180.0 on Linux, and the reader of `#0085` MUST go by it:
+
+| The model | A question is open from | Until the first of these in the same file |
+|---|---|---|
+| **A newer one,** which asks and goes on or ends its turn | Its `AgentMessage` with the `delivery` `async`. The question's ID is the `call_id` | A later `UserMessage`, or a `turn_aborted` of the turn that asked |
+| **An older one,** which waits inside its turn | The call that asks | The call's output, or the end of its turn. A next turn's beginning is that end too, when none is on file |
+
+- **For a newer model, the start of the next turn MUST NOT end a question,** since a message can come inside a turn that runs. The call's output MUST NOT end it either: it is there at once, says `accepted`, and is no answer.
+- **OpsFloor does not claim that a question was answered.** Codex does not say whether it was answered or dropped, so all that is known is that it is over.
+- **No line marks a question whose chat was closed.** The chat leaves the list, and its question with it. When the chat is opened again, the question counts again.
+- **An older model's wait ends with its turn by our reasoning, and that is not tried.** A chat that is killed while it waits never writes the output, and would call Terry for good. When it is
+  opened again, the question counts until the next message, as any other one does.
 
 ### Prompts that nobody would see
 
