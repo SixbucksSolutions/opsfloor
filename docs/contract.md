@@ -153,7 +153,7 @@ Codex writes nothing when it opens a thread. So a chat that was killed in a turn
 |---|---|---|
 | `Thread` with its rules, `Opening`, `names` | Done, `#0082` | `#0085`, `#0007` |
 | `read::open`, which gives a `Reader` for a file | Done, `#0085` | `#0007` |
-| `opsfloor-codex-threads` | `#0007` | The program, `#0089` |
+| `opsfloor-codex-threads` | Done, `#0007` | The program, since `#0089` |
 
 - **`Reader::read` gives the whole `Thread` as all lines so far say it,** and reads only what is new. `Reader::is_over` says whether a prompt that the hook noted has been answered. What a line means is known in the reader alone. It takes a question out of `Thread::questions` when that is over, by [the rule below](#a-question-to-a-person).
 - **`#0085` MUST fill the turns with `Thread::begin_turn`, `Thread::end_turn` and `Thread::fail_turn`.** They know which turns to keep.
@@ -320,7 +320,8 @@ More on the table:
   agents are silent.
 - **A source that has never reported is silent,** and so is one that is not there at all. Its gap then has no `seen_at`. It has no `name` only when
   OpsFloor has no source at all for what is missing.
-- **The program has all three sources since `#0061`:** the two of Claude Code and `opsfloor-localswim`. Without a localswim, that one is silent from the start, and the light cannot tell.
+- **The program has all four sources since `#0089`:** the two of Claude Code, `opsfloor-codex-threads` and `opsfloor-localswim`. Without a localswim, that one is silent from the start, and the light cannot tell. Without Codex, its source reports
+  that there are no agents, and the light can be calm. A `CODEX_HOME` that names a file is a gap for good.
 - **The light comes whole:** `state`, `calls`, `gaps`, `unclear` and `prompts_unseen` are one value, in the `snapshot`, in a `light` event at each change, and at `GET /api/v1/light`. So a page never has a call without its state.
 - **An agent needs Terry when a call names it,** also when it is idle. The tree MUST go by the calls, and not by the status `waiting` alone.
 - **A page that has lost OpsFloor shows the light as not known,** whatever it said last.

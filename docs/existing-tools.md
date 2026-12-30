@@ -188,6 +188,8 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 
 **More of what was tried on 2026-12-30, on Linux:**
 
+- **Codex's terminal program writes `~/.codex/config.toml` by itself,** if there is none: it noted there that it had looked for a screen reader. `codex exec` did not.
+- **A chat in the terminal leaves OpsFloor's page as its program ends,** within 0.03 seconds, by Ctrl+C, a kill or the closed terminal.
 - **A question to Terry can outlive its turn.** The GPT-6 models ask with `request_user_input_async`. Its output is there at once, the turn ends and the chat is idle, with the question still open. An older model waits inside the turn.
 - **A connected tool that asks a person something runs no hook,** and the file has only an open tool call.
 - **A subagent's file can begin with a copy of its parent's history,** with a second `session_meta`. The first one is its own.
