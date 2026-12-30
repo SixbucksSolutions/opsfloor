@@ -66,6 +66,22 @@ describe("The places of the calls", () => {
     expect(placesOf(back)).toStrictEqual(["1 here", "2 here", "3 here"]);
   });
 
+  it("An agent that still waits has not settled its prompt", () => {
+    const waits = agent("a", { status: "waiting", waiting_for: "permission" });
+    const seen = through([
+      { type: "site", site: laptop() },
+      { type: "agent", agent: waits },
+      lit({ calls: [call("1", { agent: "a", card: null })] }),
+      lit({ gaps: [silentLaptop] }),
+    ]);
+    expect(placesOf(seen)).toStrictEqual(["1 unseen"]);
+    const works = through(
+      [{ type: "agent", agent: { ...waits, status: "working" } }],
+      seen,
+    );
+    expect(placesOf(works)).toStrictEqual(["1 over"]);
+  });
+
   it("Leaves the entries down to the one that a pointer rests on", () => {
     const calls = ["1", "2", "3", "4"].map((id) => call(id));
     const { memory } = through([

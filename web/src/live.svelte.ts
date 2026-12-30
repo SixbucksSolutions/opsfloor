@@ -1,6 +1,7 @@
 // The page's connection to OpsFloor. It takes the news, notices when they stop, and comes back by itself.
 import type { Event, LightState } from "./api/types.ts";
 import { after, emptyFloor, type Floor, type PageLight } from "./floor.ts";
+import { everySecond } from "./seconds.ts";
 import { dayOf } from "./words.ts";
 
 const eventsPath = "/api/v1/events";
@@ -143,11 +144,11 @@ export class Live {
     const look = (): void => {
       this.#look();
     };
-    const timer = setInterval(look, 1000);
-    // The browser slows the timer of a page that nobody sees.
+    const stop = everySecond(look);
+    // A browser can stop all of a page that nobody sees. So it looks at once when somebody does again.
     document.addEventListener("visibilitychange", look);
     return () => {
-      clearInterval(timer);
+      stop();
       document.removeEventListener("visibilitychange", look);
       this.#close();
     };

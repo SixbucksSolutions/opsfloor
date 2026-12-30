@@ -48,7 +48,10 @@
       {/if}
     </p>
     <p class="counts">
-      {#if isOld && floor.agents.size > 0}<span>Last known:</span>{/if}
+      <!-- The light counts calls. One agent can have several, and a card that nobody signed has none. -->
+      {#if floor.agents.size > 0}
+        <span>{isOld ? "Agents, last known:" : "Agents:"}</span>
+      {/if}
       {#each countsOf(floor.agents.values(), callersOf(floor)) as { status, count }, place (status)}
         {#if place > 0}<span class="separator">,</span>{/if}<span
           class={status}
@@ -62,7 +65,7 @@
   </header>
 
   {#if link.state === "lost"}
-    <section class="notice lost" role="alert">
+    <section class="notice lost over" role="alert">
       <h2>This page gets no news from OpsFloor</h2>
       {#if link.reason !== undefined}
         <p>{link.reason.what}</p>
@@ -70,8 +73,8 @@
       {/if}
       {#if link.news !== undefined}
         <p>
-          What you see below is from {timeWords(link.news, live.today)}, and may
-          be wrong by now.
+          What you see is from {timeWords(link.news, live.today)}, and may be
+          wrong by now.
         </p>
       {/if}
     </section>
@@ -131,6 +134,11 @@
     scroll-padding-block-start: 6rem;
   }
 
+  /* The same for the notice at the end of the window. */
+  :global(:root:has(.over)) {
+    scroll-padding-block-end: 11.5rem;
+  }
+
   :global(:root:has(.drill)) {
     --header: 5rem;
 
@@ -160,7 +168,6 @@
   main,
   .notice {
     box-sizing: border-box;
-    max-inline-size: 110rem;
   }
 
   /* It stays in view, so that nobody who waits is only below the edge of the window. Its height never depends on the counts. */
@@ -245,6 +252,11 @@
     padding-block-start: 0.75rem;
   }
 
+  /* The end is always free, so that the notice of a lost connection can lie there and every row can be scrolled out from under it. */
+  .tree {
+    padding-block-end: 12rem;
+  }
+
   .notice {
     border: 2px dashed var(--doubt);
     margin-block-end: 0.75rem;
@@ -254,6 +266,22 @@
 
   .notice.lost {
     border: 3px solid var(--text);
+  }
+
+  /*
+    It lies over the end of the window and moves nothing, since the connection can go at the moment in which somebody clicks. That click then
+    hits what it was meant for, or the notice, and never another link. The light is never under it, unless the window is very low.
+  */
+  .over {
+    background: var(--ground);
+    inset-block-end: 0.75rem;
+    inset-inline: 1rem;
+    margin: 0;
+    max-block-size: 10rem;
+    max-inline-size: 60rem;
+    overflow-y: auto;
+    position: fixed;
+    z-index: 1;
   }
 
   /* No color at all, so that nothing here looks as if it were true now. It stays as easy to read. */
@@ -294,6 +322,10 @@
       grid-template-areas: "tree light";
       grid-template-columns: minmax(0, 1fr) 24rem;
       padding-inline-end: 1rem;
+    }
+
+    .over {
+      inset-inline-end: 26rem;
     }
 
     .tree {

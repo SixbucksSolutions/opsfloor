@@ -647,6 +647,30 @@ describe("The light in a browser", () => {
     await expect(entryIsInView(page, "8")).resolves.toBe(true);
   });
 
+  it("A scrolled list does not close up while the pointer rests between two entries", async () => {
+    const calls = Array.from({ length: 10 }, (_, place) => call(`${place}`));
+    const { page, standIn } = await open({
+      time: "2026-01-01T12:05:00Z",
+      viewport: { width: 1600, height: 700 },
+      floor: [lit({ calls })],
+    });
+    await scrollToEnd(page.locator("[data-light] .list"));
+    // Entries have no gap between them now. So the test makes one, as a pointer on the line between two would find it.
+    await page.evaluate(() => {
+      const gap = document.querySelector<HTMLElement>('[data-call="8"]');
+      gap?.style.setProperty("pointer-events", "none");
+    });
+    const { x, y, width, height } = await placeOf(entry(page, "8"));
+    await page.mouse.move(x + width / 2, y + height / 2);
+    standIn.send(lit({ calls: calls.slice(8) }));
+    await page.locator('[data-gone="7"]').waitFor({ state: "attached" });
+    await page.clock.runFor(61_000);
+    await expect(placeOf(entry(page, "8"))).resolves.toMatchObject({ x, y });
+    await page.mouse.move(5, 5);
+    await page.clock.runFor(31_000);
+    await expect(ids(page)).resolves.toStrictEqual(["8", "9"]);
+  });
+
   it.for([
     ["the number", 0.15, 0.5],
     ["a corner", 0.99, 0.98],

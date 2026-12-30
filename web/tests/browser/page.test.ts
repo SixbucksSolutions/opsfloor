@@ -236,7 +236,7 @@ describe("The page in a browser", () => {
     await expect(see(noAnswer(page))).resolves.toBe(true);
   });
 
-  it.for([280, 360, 400, 800, 1199, 1200, 1280, 1600, 1720])(
+  it.for([280, 360, 400, 800, 1199, 1200, 1280, 1600, 1920])(
     "Nothing is wider than a window of %i pixels",
     async (width) => {
       const wide = card("#0007", {
@@ -268,6 +268,109 @@ describe("The page in a browser", () => {
       await expect(overhang(page)).resolves.toBeLessThanOrEqual(0);
     },
   );
+
+  it.for([1200, 1920, 2560])(
+    "The page takes all of a window of %i pixels",
+    async (width) => {
+      const { page } = await open({
+        viewport: { width, height: 900 },
+        floor: [at(laptop()), ...all(busyFloor), lit(busyLight)],
+      });
+      await row(page, "silent").waitFor();
+      const edges = await page.evaluate(() =>
+        ["header", "main > .light"].map((name) => {
+          const { right } =
+            document.querySelector(name)?.getBoundingClientRect() ??
+            new DOMRect();
+          return document.documentElement.clientWidth - right;
+        }),
+      );
+      expect(edges).toStrictEqual([0, 16]);
+    },
+  );
+
+  it.for([
+    [400, 0],
+    [400, 300],
+    [860, 0],
+    [1280, 0],
+    [1920, 300],
+  ] as const)(
+    "A connection that is lost and comes back moves nothing, at %i pixels, scrolled by %i",
+    async ([width, scrolled]) => {
+      const { page, standIn } = await open({
+        viewport: { width, height: 700 },
+        losesConnection: true,
+        floor: [at(laptop()), ...all(longList), lit(busyLight)],
+      });
+      await row(page, "many-39").waitFor();
+      const answer = part(page, "light").getByRole("link").first();
+      await answer.scrollIntoViewIfNeeded();
+      await page.evaluate((top) => {
+        scrollTo(0, top);
+      }, scrolled);
+      const places = async (): Promise<unknown> =>
+        page
+          .locator("header, [data-agent], [data-light] li")
+          .evaluateAll((shown) =>
+            shown.map((one) => {
+              const { x, y, height } = one.getBoundingClientRect();
+              return [x, y, height];
+            }),
+          );
+      const before = await places();
+      standIn.refuse("Made up by the test");
+      standIn.drop();
+      await notice(page).getByText("Made up by the test").waitFor();
+      await expect(places()).resolves.toStrictEqual(before);
+      // Whoever is about to answer a call still sees its link.
+      const isFree = await answer.evaluate((link) => {
+        const { x, y, width: wide, height } = link.getBoundingClientRect();
+        const there = document.elementFromPoint(x + wide / 2, y + height / 2);
+        return there === link;
+      });
+      expect(isFree).toBe(scrolled === 0 || width >= 1200);
+      standIn.refuse();
+      const back = page.getByRole("banner").getByText("Live again since");
+      await back.waitFor();
+      await expect(places()).resolves.toStrictEqual(before);
+    },
+  );
+
+  it("A row at the end is not under the notice of a lost connection", async () => {
+    const { page, stop } = await open({
+      viewport: { width: 1280, height: 700 },
+      losesConnection: true,
+      floor: [at(laptop()), ...all(longList)],
+    });
+    await row(page, "many-39").waitFor();
+    await stop();
+    await noAnswer(page).waitFor();
+    await page.evaluate(() => {
+      scrollTo(0, document.documentElement.scrollHeight);
+    });
+    const last = await page.locator("[data-agent]").last().boundingBox();
+    const over = await notice(page).boundingBox();
+    expect((last?.y ?? 0) + (last?.height ?? 0)).toBeLessThan(over?.y ?? 0);
+  });
+
+  it("Notices a silence while the browser holds up the page's own timers", async () => {
+    const { page, standIn } = await open({
+      floor: [at(laptop()), lit()],
+    });
+    await expect(page.title()).resolves.toMatch(/^Nobody needs you/u);
+    // Chrome does so with a page that nobody sees, for a minute at a time. The clock on the wall goes on.
+    await page.evaluate(() => {
+      for (let timer = 1; timer < 1000; timer += 1) {
+        clearInterval(timer);
+      }
+      const now = Date.now.bind(Date);
+      Date.now = (): number => now() + 46_000;
+    });
+    standIn.mute(true);
+    await lost(page).waitFor({ timeout: 10_000 });
+    await expect(page.title()).resolves.toMatch(/^Cannot tell/u);
+  });
 
   it("Who waits below the edge of the window is counted in its color at the top", async () => {
     const { page, standIn } = await open({
@@ -388,12 +491,12 @@ describe("The page in a browser", () => {
     const counts = "2 waiting , 2 working , 2 idle , 1 unknown , 1 ended";
     const banner = page.getByRole("banner");
     await expect(banner.ariaSnapshot()).resolves.toContain(
-      `paragraph: ${counts}`,
+      `paragraph: "Agents: ${counts}"`,
     );
     await stop();
     await noAnswer(page).waitFor();
     await expect(banner.ariaSnapshot()).resolves.toContain(
-      `Last known: ${counts}`,
+      `Agents, last known: ${counts}`,
     );
   });
 
