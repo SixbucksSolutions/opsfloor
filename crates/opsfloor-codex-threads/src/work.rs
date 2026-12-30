@@ -206,7 +206,7 @@ impl Work {
                 self.chats.look_again(now);
             }
             if cfg!(windows) && now.instant >= read_again {
-                // Windows can keep to itself that a file grows for as long as its writer has it open.
+                // Windows does not say that a file grows while its writer has it open (measured on 2026-12-30 on Windows Server 2025).
                 read_again = now.instant + READS_AGAIN_EVERY;
                 self.chats.read_again(now);
             }

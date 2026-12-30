@@ -89,8 +89,8 @@ struct World {
     files: BTreeMap<String, OnFile>,
     notes: Vec<Note>,
     is_hook_heard: bool,
-    /// When the prompts are over by the file, by the time at which they were asked.
-    over: BTreeSet<Timestamp>,
+    /// When the files said something that ends every prompt that was asked before it.
+    outputs: BTreeSet<Timestamp>,
     /// Every state in which a thread was seen, and when that began.
     seen: BTreeMap<String, Vec<(i64, Option<State>)>>,
 }
@@ -105,7 +105,7 @@ impl World {
             files: BTreeMap::new(),
             notes: Vec::new(),
             is_hook_heard: true,
-            over: BTreeSet::new(),
+            outputs: BTreeSet::new(),
             seen: BTreeMap::new(),
         };
         world.find_open(&[], None);
@@ -139,12 +139,15 @@ impl World {
                 let on_file = self.files.get(&read.thread);
                 let on_file = on_file.filter(|on_file| on_file.path == read.file);
                 let says = on_file.map_or(Err(ErrorKind::NotFound), |on_file| on_file.says.clone());
-                let over = |note: &Note| self.over.contains(&note.at);
+                let judge = |asks: Asks| {
+                    let is_over = self.outputs.iter().any(|at| *at >= asks.prompt().asked_at);
+                    (asks, is_over)
+                };
                 let done = Done {
                     thread: read.thread,
                     visit: read.visit,
                     result: says.map_err(Unreadable),
-                    over: read.prompts.into_iter().filter(over).collect(),
+                    judged: read.prompts.into_iter().map(judge).collect(),
                 };
                 self.chats.take_read(done, now);
             }
@@ -372,7 +375,7 @@ fn a_review_that_fails_makes_it_a_call_and_an_answer_ends_that() {
             world.until(60_000);
             assert_eq!(world.does(LEAD), Some(CALLS));
 
-            world.over.insert(at(1000));
+            world.outputs.insert(at(60_000));
             world.write(&chat(vec![turn(100, None)]));
             assert_eq!(world.does(LEAD), Some(WORKS), "A person answered");
         });
@@ -384,7 +387,7 @@ fn an_answer_that_is_on_file_before_its_note_is_heard_of_makes_no_call() {
     let news: [News<'_>; 3] = [
         &|world| world.open(LEAD, Some(7)),
         &|world| {
-            world.over.insert(at(1000));
+            world.outputs.insert(at(1500));
             world.write(&chat(vec![turn(100, None)]));
         },
         &|world| world.note(note(Kind::Asks, 1000)),
@@ -724,7 +727,7 @@ fn a_read_from_before_a_new_opening_is_passed_over() {
         thread: old.thread,
         visit: old.visit,
         result: Ok(Some(chat(vec![turn(100, None)]))),
-        over: Vec::new(),
+        judged: Vec::new(),
     };
     // The read of the new opening runs already.
     let order = world.chats.order().unwrap();
@@ -801,4 +804,90 @@ fn a_chat_from_before_we_watched_has_only_the_turns_of_its_last_opening() {
         world.open(LEAD, None);
         assert_eq!(world.does(LEAD), Some(state));
     }
+}
+
+/// What another command says while the reviewer decides is no answer of a person, and may look like one.
+#[test]
+fn an_output_during_a_review_that_fails_hides_no_call() {
+    let news: [News<'_>; 5] = [
+        &|world| world.open(LEAD, Some(7)),
+        &|world| {
+            world.outputs.insert(at(4000));
+            world.write(&chat(vec![turn(100, None)]));
+        },
+        &|world| world.note(note(Kind::Asks, 1000)),
+        &|world| world.open(REVIEWER, Some(7)),
+        &|world| world.write(&reviewer(LEAD, vec![turn(1015, None)])),
+    ];
+    in_every_order(4000, 40, &news, |mut world| {
+        world.until(7000);
+        assert!(!world.was_ever(LEAD, CALLS), "{:?}", world.seen);
+        let failed = Turn {
+            failed: true,
+            ..turn(1015, Some(7000))
+        };
+        world.write(&reviewer(LEAD, vec![failed]));
+        assert_eq!(world.does(LEAD), Some(CALLS), "{:?}", world.seen);
+        world.until(60_000);
+        assert_eq!(world.does(LEAD), Some(CALLS));
+        world.outputs.insert(at(60_000));
+        world.write(&chat(vec![turn(100, None)]));
+        world.until(90_000);
+        assert_eq!(world.does(LEAD), Some(WORKS));
+    });
+}
+
+/// OpsFloor may start after all of it, and then reads every file at once.
+#[test]
+fn a_review_that_failed_and_was_answered_long_ago_makes_no_call() {
+    for (answered_at, state) in [(4000, CALLS), (9000, WORKS)] {
+        let mut world = World::new(90_000);
+        world.outputs.insert(at(answered_at));
+        world.put(&chat(vec![turn(100, None)]));
+        let failed = Turn {
+            failed: true,
+            ..turn(1015, Some(7000))
+        };
+        world.put(&reviewer(LEAD, vec![failed]));
+        world.note(note(Kind::Asks, 1000));
+        world.find_open(&[(LEAD, Some(7)), (REVIEWER, Some(7))], Some(-9000));
+        world.until(95_000);
+        assert_eq!(world.does(LEAD), Some(state));
+        assert_eq!(world.was_ever(LEAD, CALLS), state == CALLS);
+    }
+}
+
+/// The reviewer's end is read first, and the file of the chat has yet to be asked whether a person has answered since.
+#[test]
+fn a_prompt_is_not_decided_before_the_file_was_asked_about_the_time_after_the_review() {
+    let mut world = World::new(500);
+    world.open(LEAD, Some(7));
+    world.open(REVIEWER, Some(7));
+    world.write(&chat(vec![turn(100, None)]));
+    world.write(&reviewer(LEAD, vec![turn(1015, None)]));
+    world.note(note(Kind::Asks, 1000));
+    world.until(7000);
+    let failed = Turn {
+        failed: true,
+        ..turn(1015, Some(7000))
+    };
+    world.write(&reviewer(LEAD, vec![failed.clone()]));
+    let now = world.now();
+    let read = world.chats.reads(now).pop().unwrap();
+    let done = Done {
+        thread: read.thread,
+        visit: read.visit,
+        result: Ok(Some(reviewer(LEAD, vec![failed]))),
+        judged: Vec::new(),
+    };
+    world.chats.take_read(done, now);
+    world.chats.keep_up(now);
+    let agents = world.chats.agents(now);
+    assert!(agents.is_settling);
+    assert_eq!(
+        agents.all[&id(LEAD).to_string()].state,
+        Some(WORKS),
+        "It is a call only when nobody has answered"
+    );
+    assert_eq!(world.does(LEAD), Some(CALLS));
 }

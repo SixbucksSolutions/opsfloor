@@ -19,7 +19,7 @@ use std::{
     collections::BTreeMap,
     env, fs,
     io::{BufRead as _, BufReader, ErrorKind, stdin},
-    path::{Path, PathBuf},
+    path::Path,
     process::{Child, Command, Stdio},
     sync::{Mutex, mpsc},
     time::Duration,
@@ -364,7 +364,7 @@ async fn threads_that_are_taken_away_and_come_back() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn it_opens_only_what_it_needs_and_writes_nothing() {
-    use std::{collections::BTreeSet, sync::Arc};
+    use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
     use notify::{
         Config, Event, EventKind, EventKindMask, RecommendedWatcher, RecursiveMode, Watcher as _,

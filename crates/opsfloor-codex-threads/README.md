@@ -22,7 +22,8 @@ from all that is known.
 | **Was it opened again?** | Turns from before that are over: by the closing and opening that we saw, and by the start of the program that has it open. A thread that was made while we watched and never closed keeps all of its turns, however late the news of its opening comes |
 | **Would a prompt be missed?** | Its hook has not spoken 5 seconds after the last turn that a person started. Or the hook's notes cannot be read |
 
-- **A review is asked for anew each time.** One that fails 6 to 10 seconds later makes the prompt a call at that moment.
+- **A review is asked for anew each time.** One that fails later makes the prompt a call at that moment: 6 to 11 seconds in four trials.
+- **After a review that failed, only what the file says after its end is an answer.** While the reviewer decides, Codex also writes down what other commands say, and that looks like one. So a prompt that was over by its note's time can become a call.
 - **The file of a closed reviewer still counts** while the thread that it answers is open, since a command that it allowed can run on.
 - **A subagent whose chat nobody has open** comes with a chat that is idle, 2 seconds later. Otherwise nobody would see its call.
 - **When a thread has two files, the newer one counts.** Codex begins another one when somebody goes back to an earlier message, and writes into that one alone from then on (tried on 2026-12-30 with 0.180.0 on Linux).
@@ -45,7 +46,7 @@ The log says each of them once, and once when it is over. It holds no path and n
 ## How it hears the news
 
 - **The system reports each write.** On Linux it watches the folders that matter alone: Codex's home, today's folder, those of the open threads, and the hook's. On Windows it watches `sessions` with all below it.
-- **On Windows it also reads the files of the open threads each second.** That system can keep to itself that a file grows while its writer has it open.
+- **On Windows it also reads the files of the open threads each second,** since that system does not say that a file grows while its writer has it open.
 - **It looks at everything again every 10 seconds,** in case some news was lost.
 - **Whatever waits for the disk runs elsewhere:** one look at the folders at a time, and up to 8 reads. The loop itself never waits, so a disk that hangs costs that one agent.
 - **It looks for a thread's file by the ID,** which holds the day on which it was made. Only for a thread that is older than its opening, and whose file is not there, does it read the names in every folder, and once.
@@ -58,13 +59,17 @@ Measured on 2026-12-30 with a made-up Codex that writes and locks as the real on
 
 | News | Linux | Windows |
 |---|---|---|
-| **A new chat with its first turn** | 113 | Not measured yet |
-| **A prompt for a person** | 1000, the second that a reviewer has | |
-| **Its answer** | 6 | |
-| **A new name** | 12 | |
-| **A subagent** | 120 | |
-| **The end of a turn** | 6 | |
-| **A chat is closed** | 12 | |
+| **A new chat with its first turn** | 113 | 121 |
+| **A prompt for a person** | 1000, the second that a reviewer has | 1001 |
+| **Its answer** | 6 | 868, and 1001 at most |
+| **A new name** | 12 | 23 |
+| **A subagent** | 120 | 121 |
+| **The end of a turn** | 6 | 850, and 923 at most |
+| **A chat is closed** | 12 | 7 |
+
+**The times on Windows are from GitHub's runner,** Windows Server 2025 on a shared machine with few cores. No laptop was tried.
+
+**Windows does not say that a file grows while its writer has it open,** and Codex keeps it open. So an answer and the end of a turn are found by the read of each second. A prompt is not: the hook's note is a new file.
 
 The 0.1 seconds of a new thread are those for which `opsfloor-codex-live` waits, since Codex also takes a lock for a moment.
 
@@ -73,6 +78,8 @@ The 0.1 seconds of a new thread are those for which `opsfloor-codex-live` waits,
 | **The first report** | Under 1 ms | 116 ms, with an old thread open | 141 ms |
 | **Memory of the whole program, with two threads for Tokio** | 18 MB | 21 MB | 51 MB |
 | **Cores at rest, with one chat open** | Under 0.001 | 0.001 | Not measured |
+
+On that Windows, the first report with 1000 old threads came after 108 ms. The program needed 10 MB, and at rest 0.004 of a core.
 
 `cargo run --release -p opsfloor-codex-threads --example measure-codex -- 1000 60` measures it again. `--example watch-codex` prints what the source says of this machine.
 

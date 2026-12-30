@@ -13,7 +13,7 @@ use tokio::{
     task::{JoinSet, spawn_blocking},
 };
 
-use crate::chats::{Done, Read, prompt};
+use crate::chats::{Done, Read};
 
 /// How many files are read at a time. The disk gives no more than that at once, and each reader can need memory.
 const AT_A_TIME: usize = 8;
@@ -79,19 +79,26 @@ impl Reading {
                 // A reader that broke off in the middle is as good as any: it goes on where it was.
                 let mut reader = reader.lock().unwrap_or_else(PoisonError::into_inner);
                 let result = reader.read();
-                let over = prompts.into_iter();
-                let over = over.filter(|note| reader.is_over(&prompt(note)));
-                (result, over.collect())
+                let judged = prompts.into_iter().map(|asks| {
+                    let is_over = reader.is_over(&asks.prompt());
+                    (asks, is_over)
+                });
+                let judged = if result.is_ok() {
+                    judged.collect()
+                } else {
+                    Vec::new()
+                };
+                (result, judged)
             })
             .await;
             // The text of a panic could hold a line of the chat, so it is not passed on.
-            let (result, over) =
+            let (result, judged) =
                 done.unwrap_or_else(|_broke| (Err(Unreadable(ErrorKind::Other)), Vec::new()));
             Done {
                 thread,
                 visit,
                 result,
-                over,
+                judged,
             }
         });
     }

@@ -48,7 +48,7 @@ pub(crate) struct Read {
     pub(crate) visit: u64,
     pub(crate) file: PathBuf,
     /// The prompts of which it has to say whether they are over.
-    pub(crate) prompts: Vec<Note>,
+    pub(crate) prompts: Vec<Asks>,
 }
 
 /// What came of a read.
@@ -57,15 +57,26 @@ pub(crate) struct Done {
     pub(crate) thread: String,
     pub(crate) visit: u64,
     pub(crate) result: Result<Option<Thread>, Unreadable>,
-    /// Those of the prompts that are over.
-    pub(crate) over: Vec<Note>,
+    /// Each of the prompts, and whether it is over.
+    pub(crate) judged: Vec<(Asks, bool)>,
 }
 
-/// The prompt that a note tells of, for a reader.
-pub(crate) fn prompt(note: &Note) -> Prompt {
-    Prompt {
-        turn_id: note.turn.map(|turn| turn.to_string()),
-        asked_at: note.at,
+/// A prompt that a note tells of.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) struct Asks {
+    note: Note,
+    /// When the person was asked. That is after the note when Codex's reviewer had it first and failed. What the file said meanwhile is no answer:
+    /// Codex holds back what other commands say only while a person is asked.
+    asked_at: Timestamp,
+}
+
+impl Asks {
+    /// The same, for a reader.
+    pub(crate) fn prompt(&self) -> Prompt {
+        Prompt {
+            turn_id: self.note.turn.map(|turn| turn.to_string()),
+            asked_at: self.asked_at,
+        }
     }
 }
 
@@ -95,8 +106,8 @@ struct Chat {
     next_try: Option<Instant>,
     /// The last turn that a person started, and when its hook has had its time.
     hook_due: Option<(String, Instant)>,
-    /// The prompts that are over, by the file. A prompt never begins again.
-    over: BTreeSet<Note>,
+    /// Whether each prompt is over, by the last read. One that is stays so.
+    judged: BTreeMap<Asks, bool>,
 }
 
 impl Chat {
@@ -116,7 +127,7 @@ impl Chat {
             pause: FIRST_PAUSE,
             next_try: None,
             hook_due: None,
-            over: BTreeSet::new(),
+            judged: BTreeMap::new(),
         }
     }
 
@@ -483,14 +494,15 @@ impl Chats {
         self.asked = asked;
         for (id, chat) in &mut self.chats {
             let asked = self.asked.get(id);
-            chat.over
-                .retain(|note| asked.is_some_and(|asked| asked.contains_key(note)));
+            chat.judged
+                .retain(|asks, _| asked.is_some_and(|asked| asked.contains_key(&asks.note)));
         }
     }
 
     /// The reads that can begin now. Each of them MUST be done, and handed in with [`Self::take_read`].
     pub(crate) fn reads(&mut self, now: Now) -> Vec<Read> {
         let mut reads = Vec::new();
+        let mut prompts = self.prompts();
         for (id, chat) in &mut self.chats {
             let Some(file) = &chat.file else {
                 continue;
@@ -503,14 +515,13 @@ impl Chats {
             };
             chat.reading = Some((now.instant, wanted_since));
             chat.next_try = None;
-            let prompts = self.asked.get(id).into_iter().flat_map(BTreeMap::keys);
+            let prompts = prompts.remove(id).unwrap_or_default().into_iter();
             reads.push(Read {
                 thread: id.clone(),
                 visit: chat.visit,
                 file: file.clone(),
                 prompts: prompts
-                    .filter(|note| !chat.over.contains(note))
-                    .copied()
+                    .filter(|asks| chat.judged.get(asks) != Some(&true))
                     .collect(),
             });
         }
@@ -532,7 +543,7 @@ impl Chats {
             Ok(thread) => {
                 chat.read_from = Some(began);
                 chat.pause = FIRST_PAUSE;
-                chat.over.extend(done.over);
+                chat.judged.extend(done.judged);
                 if let Some(turn) = thread.as_ref().and_then(Thread::last_turn_of_a_person)
                     && chat.hook_due.as_ref().is_none_or(|(id, _)| *id != turn.id)
                 {
@@ -585,6 +596,15 @@ impl Chats {
                 chat.wanted_since = None;
                 chat.reading = None;
                 chat.visit = 0;
+            }
+        }
+        // A prompt of which the file was never asked, or not since the reviewer failed at it.
+        for (id, prompts) in self.prompts() {
+            if let Some(chat) = self.chats.get_mut(&id)
+                && prompts.iter().any(|asks| !chat.judged.contains_key(asks))
+                && chat.behind_since().is_none()
+            {
+                chat.want(now.instant);
             }
         }
         // A prompt that no reviewer has taken yet. One may have, in a line that nobody has read. So the files are read once more before it is a call.
@@ -644,10 +664,43 @@ impl Chats {
         })
     }
 
+    /// Every prompt that was noted, by the thread that asked.
+    fn prompts(&self) -> BTreeMap<String, Vec<Asks>> {
+        self.asked
+            .iter()
+            .filter(|(id, _)| self.chats.contains_key(*id))
+            .map(|(id, notes)| {
+                let prompts = notes.keys().map(|note| self.asks(id, note));
+                (id.clone(), prompts.collect())
+            })
+            .collect()
+    }
+
+    /// That prompt, with the moment at which the person was asked. A turn of the reviewer that answers it and failed moves that to its end.
+    fn asks(&self, id: &str, note: &Note) -> Asks {
+        let reviewers = self
+            .chats
+            .values()
+            .filter(|chat| chat.reviews() == Some(id));
+        let turns = reviewers
+            .filter_map(|chat| chat.known.as_ref())
+            .flat_map(|thread| &thread.turns);
+        let failed_at = turns
+            .filter(|turn| {
+                turn.failed && turn.began_at.duration_since(note.at) <= REVIEW_BEGINS_WITHIN
+            })
+            .filter_map(|turn| turn.ended_at)
+            .max();
+        Asks {
+            note: *note,
+            asked_at: failed_at.map_or(note.at, |failed_at| failed_at.max(note.at)),
+        }
+    }
+
     /// Whether this thread can still wait for that permission, by its own file.
     fn can_wait(&self, id: &str, note: &Note) -> bool {
         self.chats.get(id).is_some_and(|chat| {
-            !chat.over.contains(note)
+            chat.judged.get(&self.asks(id, note)) != Some(&true)
                 && chat
                     .known
                     .as_ref()
@@ -674,11 +727,17 @@ impl Chats {
                 is_open = true;
                 continue;
             }
+            let chat = self.chats.get(id);
+            let is_judged = chat.is_some_and(|chat| chat.judged.contains_key(&self.asks(id, note)));
             let is_sure = asked.is_checked
+                && is_judged
                 && self
                     .concerned(id)
                     .all(|(_, chat)| chat.is_seen_since(asked.due));
-            if is_sure || alarm.is_past(asked.due + CONFIRMS_WITHIN) {
+            // After a review that failed, the prompt's own second is long over. So the time counts for the read that is still to come.
+            let behind = chat.filter(|_| !is_judged).and_then(Chat::behind_since);
+            let given_up = behind.map_or(asked.due, |since| since.max(asked.due)) + CONFIRMS_WITHIN;
+            if is_sure || alarm.is_past(given_up) {
                 return Some(true);
             }
             is_open = true;
