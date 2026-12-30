@@ -18,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { afterEach, beforeEach, describe, it } from "node:test";
+import { after, afterEach, before, beforeEach, describe, it } from "node:test";
 import { keepHookUpToDate, placeIn, type Settings } from "../codex-hook.ts";
 import { need, type Options } from "../run.ts";
 import { Repository } from "./repository.ts";
@@ -40,25 +40,35 @@ async function powershell(
   folder: string,
   words: string,
 ): Promise<string> {
-  const before = `$ErrorActionPreference = 'Stop'; Set-Variable HOME '${folder}' -Force; function Set-Clipboard { param([Parameter(ValueFromPipeline)]$Text) process { $Text } }; function cargo { New-Item -ItemType Directory -Force target\\release | Out-Null; Copy-Item ..\\made.exe target\\release\\opsfloor-codex-hook.exe; $global:LASTEXITCODE = 0 };`;
+  const setUp = `$ErrorActionPreference = 'Stop'; Set-Variable HOME '${folder}' -Force; function Set-Clipboard { param([Parameter(ValueFromPipeline)]$Text) process { $Text } }; function cargo { New-Item -ItemType Directory -Force target\\release | Out-Null; Copy-Item ..\\made.exe target\\release\\opsfloor-codex-hook.exe; $global:LASTEXITCODE = 0 };`;
   const output = await need(
     shell,
-    ["-NoProfile", "-NonInteractive", "-Command", `${before} ${words}`],
+    ["-NoProfile", "-NonInteractive", "-Command", `${setUp} ${words}`],
     { cwd: folder },
   );
   return output.toString();
 }
 
+/** What each test gets a copy of. */
+let template: Repository;
 let repository: Repository;
 let home: string;
 let place: string;
 /** What the build gives. */
 let made: string;
 
-beforeEach(async () => {
-  repository = await Repository.create(false);
-  await repository.git("remote", "add", "origin", github);
-  await repository.git("update-ref", "refs/remotes/origin/main", "HEAD");
+before(async () => {
+  template = await Repository.small();
+  await template.git("remote", "add", "origin", github);
+  await template.git("update-ref", "refs/remotes/origin/main", "HEAD");
+});
+
+after(() => {
+  template.remove();
+});
+
+beforeEach(() => {
+  repository = template.copy();
   home = mkdtempSync(path.join(tmpdir(), "opsfloor-home-"));
   place = placeIn(home);
   mkdirSync(path.dirname(place), { recursive: true });
@@ -116,9 +126,9 @@ describe("The hook's program for Codex", () => {
     assertThere("new");
     // Throws when nobody can run it
     accessSync(place, constants.X_OK);
-    const before = statSync(place).mtimeMs;
+    const { mtimeMs } = statSync(place);
     assert.equal(await start(), undefined);
-    assert.equal(statSync(place).mtimeMs, before);
+    assert.equal(statSync(place).mtimeMs, mtimeMs);
   });
 
   it("Is replaced too while GitHub's main is further on", async () => {
@@ -152,7 +162,7 @@ describe("Code that nobody may have reviewed", () => {
     "In a worktree": [
       /a worktree/u,
       async (): Promise<Settings> => ({
-        repository: (await repository.worktree()).folder,
+        repository: (await repository.worktree(false)).folder,
       }),
     ],
     "On another branch": [
@@ -172,7 +182,7 @@ describe("Code that nobody may have reviewed", () => {
     "With a change that is not committed": [
       /not committed/u,
       async (): Promise<Settings> => {
-        repository.write("package.json", "{}\n");
+        repository.write("tools/some.ts", "// Changed\n");
         return {};
       },
     ],
