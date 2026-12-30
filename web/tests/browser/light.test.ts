@@ -22,6 +22,7 @@ import {
   all,
   at,
   exactly,
+  faintTexts,
   is,
   isBrokenInto,
   layout,
@@ -327,6 +328,23 @@ describe("The light in a browser", () => {
       const who = sign(page).getByRole("button", { name: "Show who below" });
       await who.waitFor();
       await expect(hasRoom(page)).resolves.toBe(true);
+    },
+  );
+
+  it.for(["light", "dark"] as const)(
+    "When nobody needs anybody it is white on a green that WCAG calls AAA, in %s",
+    async (colorScheme) => {
+      const { page } = await open({ colorScheme, floor: [lit()] });
+      await shows(page, "calm").waitFor();
+      const { fill, ink } = await lookOf(sign(page));
+      expect(ink).toBe("rgb(255, 255, 255)");
+      const [red = 0, green = 0, blue = 0] = (fill.match(/\d+/gu) ?? []).map(
+        Number,
+      );
+      expect(green).toBeGreaterThan(2 * Math.max(red, blue));
+      await expect(
+        page.evaluate(faintTexts, { within: "[data-light] .sign", limit: 7 }),
+      ).resolves.toStrictEqual([]);
     },
   );
 
