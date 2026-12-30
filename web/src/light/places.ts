@@ -1,6 +1,7 @@
 // What the light remembers from one piece of news to the next: the place of each call, and what a screen reader has heard.
 import type { Call, CallId, LightState } from "../api/types.ts";
 import { type Floor, seesEverything } from "../floor.ts";
+import { firstMissedWords, missedIn } from "./missed.ts";
 import { callWords, headings, summaryOf } from "./words.ts";
 
 /**
@@ -33,6 +34,8 @@ export interface Memory {
   readonly arrivals: number;
   /** Each call that a screen reader has heard of. */
   readonly heard: ReadonlySet<string>;
+  /** Whether a screen reader has heard of a chat whose prompts nobody would notice. Such chats come and go with each turn, so it hears of them once. */
+  readonly hasHeardOfMissed: boolean;
   readonly state: LightState;
   readonly seesAll: boolean;
 }
@@ -42,6 +45,7 @@ export const nothingYet: Memory = {
   said: { text: "", turn: 0 },
   arrivals: 0,
   heard: new Set(),
+  hasHeardOfMissed: false,
   state: "unknown",
   seesAll: false,
 };
@@ -144,15 +148,24 @@ export function after(
     (call) => !here.has(call.id) && !before.heard.has(keyOf(call)),
   );
   const isOtherwise = state !== before.state || seesAll !== before.seesAll;
-  const summary = summaryOf(state, calls.length, seesAll, isOld);
-  const text =
+  // What it could not notice when the last news came says nothing about now.
+  const missed = isOld ? [] : missedIn(floor);
+  const misses = missed.length > 0;
+  const isFirstMissed = misses && !before.hasHeardOfMissed;
+  const summary = summaryOf(state, calls.length, seesAll, isOld, misses);
+  const isNews = fresh.length > 0 || isOtherwise;
+  const news =
     fresh.length > 0
       ? `${callWords(fresh, floor.agents)} ${summary}`
       : `${headings[state]}. ${summary}`;
+  const text = [
+    ...(isNews ? [news] : []),
+    ...(isFirstMissed ? [firstMissedWords(missed)] : []),
+  ].join(" ");
   return {
     places: placesAfter(before.places, floor),
     said:
-      fresh.length > 0 || isOtherwise
+      isNews || isFirstMissed
         ? { text, turn: before.said.turn + 1 }
         : before.said,
     arrivals: before.arrivals + (fresh.length > 0 ? 1 : 0),
@@ -160,6 +173,7 @@ export function after(
       calls.length > 0
         ? new Set([...before.heard, ...calls.map((call) => keyOf(call))])
         : before.heard,
+    hasHeardOfMissed: before.hasHeardOfMissed || misses,
     state,
     seesAll,
   };

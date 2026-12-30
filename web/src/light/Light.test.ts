@@ -7,6 +7,7 @@ import {
   light,
   silentLaptop,
   storyUntil,
+  subagent,
 } from "../../tests/made-up.ts";
 import type { Event, Light as SentLight } from "../api/types.ts";
 import { after, emptyFloor, type Floor } from "../floor.ts";
@@ -202,6 +203,44 @@ describe("The light", () => {
       "Any card, since OpsFloor reads no board.",
       "What Lamp dev lead does.",
     ]);
+  });
+
+  it.for([
+    light(),
+    light({ calls: [call("1")] }),
+    light({ gaps: [silentLaptop] }),
+  ])(
+    "Says whose prompts it would miss, and stays as it is, when it is $state",
+    (last) => {
+      const without = draw(floorWith(last));
+      const { title } = document;
+      const shown = draw(floorWith({ ...last, prompts_unseen: ["a"] }));
+      expect(without.querySelector("[data-missed]")).toBeNull();
+      expect(textOf(shown.querySelector("[data-missed]"))).toBe(
+        "OpsFloor would miss prompts in 1 chat OpsFloor's hook for Anthropic does not run in them. Lamp dev lead",
+      );
+      expect(shown.dataset["light"]).toBe(last.state);
+      expect(textOf(shown.querySelector("h2"))).toBe(headings[last.state]);
+      expect(document.title).toBe(title);
+    },
+  );
+
+  it("Names a chat, and its subagents behind it", () => {
+    const floor = afterAll([
+      { type: "agent", agent: agent("a", { title: "Lamp dev lead" }) },
+      { type: "agent", agent: subagent("b", "a", { title: "Oil it" }) },
+      { type: "agent", agent: subagent("c", "a", { title: "Turn it" }) },
+      { type: "light", light: light({ prompts_unseen: ["a", "b", "c"] }) },
+    ]);
+    const shown = draw(floor);
+    expect(listOf(shown)).toStrictEqual([
+      "Lamp dev lead, with Oil it, Turn it",
+    ]);
+  });
+
+  it("Says nothing of prompts on a lost page, since that was before", () => {
+    const shown = draw(floorWith(light({ prompts_unseen: ["a"] })), lost);
+    expect(shown.querySelector("[data-missed]")).toBeNull();
   });
 
   it.for([light(), light({ calls: [call("a")] })])(

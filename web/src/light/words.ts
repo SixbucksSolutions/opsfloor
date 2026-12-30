@@ -22,12 +22,13 @@ export function countWords(calls: number, seesAll: boolean): string {
   return `${calls}${seesAll ? "" : "+"}`;
 }
 
-/** One sentence more. */
+/** One sentence more. `misses` is for when there are chats whose prompts OpsFloor would not notice, since it does not see everything then. */
 export function summaryOf(
   state: LightState,
   calls: number,
   seesAll: boolean,
   isOld: boolean,
+  misses = false,
 ): string {
   if (isOld) {
     const waited = calls === 1 ? "1 call waited" : `${calls} calls waited`;
@@ -40,9 +41,12 @@ export function summaryOf(
       calls === 1 ? "1 call waits for you" : `${calls} calls wait for you`;
     return seesAll ? `${who}.` : `${who}, and there may be more.`;
   }
-  return state === "calm"
-    ? "OpsFloor sees everything that it watches."
-    : "Somebody may need you.";
+  if (state === "calm") {
+    return misses
+      ? "As far as OpsFloor can see."
+      : "OpsFloor sees everything that it watches.";
+  }
+  return "Somebody may need you.";
 }
 
 /** What the sign offers when nobody who waits is in view, and where they are. Without a call, somebody only may wait. */
@@ -69,6 +73,16 @@ export function titleOf(agent: Agent | undefined): string {
   return agent === undefined
     ? "an agent that is not in the list"
     : (agent.title ?? "an agent with no title");
+}
+
+/** The same where it stands first. One with no title has its project behind it, since several can have none. */
+export function nameOf(agent: Agent | undefined): string {
+  if (agent === undefined) {
+    return "An agent that is not in the list";
+  }
+  const { title, project } = agent;
+  const where = project === null ? "" : `, in ${project}`;
+  return title ?? `An agent with no title${where}`;
 }
 
 /** Who calls. An agent's title is text from an agent. */

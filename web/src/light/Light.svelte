@@ -14,6 +14,8 @@
   import { timeWords } from "../words.ts";
   import { whenAlone } from "./alone.ts";
   import CallEntry from "./CallEntry.svelte";
+  import { missedIn, remediesFor } from "./missed.ts";
+  import MissedChats from "./MissedChats.svelte";
   import { after, nothingYet, tidied } from "./places.ts";
   import { clearTab, showInTab } from "./tab.ts";
   import { type Hidden, watchView } from "./view.ts";
@@ -36,11 +38,14 @@
   const count = $derived(light.calls.size);
   const seesAll = $derived(seesEverything(light));
   const number = $derived(countWords(count, seesAll));
+  /** What it could not notice when the last news came says nothing about now. */
+  const missed = $derived(isOld ? [] : missedIn(floor));
+  const remedies = $derived(remediesFor(missed));
   /** One word says it all when OpsFloor cannot tell, by Terry's decision. A page that has lost OpsFloor says that too. */
   const summary = $derived(
     shown === "unknown" && !isOld
       ? ""
-      : summaryOf(shown, count, seesAll, isOld),
+      : summaryOf(shown, count, seesAll, isOld, missed.length > 0),
   );
   /** What it could not see when the last news came says nothing about now. */
   const gaps = $derived(isOld ? [] : light.gaps);
@@ -63,6 +68,7 @@
   );
   /** Somebody has scrolled the list, and what is in it is held as long as that needs. */
   let isHeld = $state(false);
+  let rest: HTMLElement | undefined = $state();
   /** What is in the list MUST NOT get shorter than what somebody has scrolled to, or the browser would move all of it down. */
   function holdScroll(): void {
     const inside = list?.firstElementChild;
@@ -72,6 +78,25 @@
       inside.style.minBlockSize = isHeld ? `${scrollTop + clientHeight}px` : "";
     }
   }
+  // The list grows by what the words below it leave. At its end, the browser would then move the entries down.
+  const below = $derived(missed.length + remedies.length);
+  function leaveRoom(): void {
+    const inside = list?.firstElementChild;
+    if (
+      isHeld &&
+      list !== undefined &&
+      rest !== undefined &&
+      inside instanceof HTMLElement
+    ) {
+      inside.style.minBlockSize = `${list.scrollTop + rest.clientHeight}px`;
+    }
+  }
+  $effect.pre(() => {
+    // Before each change of that, whatever it is.
+    if (below >= 0) {
+      untrack(leaveRoom);
+    }
+  });
   /** Scrolls back to where something is, when the list has become shorter. */
   function fitScroll(): void {
     const inside = list?.firstElementChild;
@@ -223,48 +248,59 @@
     {#key memory.said.turn}<p>{memory.said.text}</p>{/key}
   </div>
 
-  <div class={["list", { old: isOld }]} bind:this={list} onscroll={holdScroll}>
-    {#if memory.places.length + gaps.length + unclear.length > 0}
-      <div>
-        {#if memory.places.length > 0}
-          <ul>
-            {#each memory.places as { call, presence } (call.id)}
-              <CallEntry
-                {call}
-                {presence}
-                agents={floor.agents}
-                sites={floor.sites}
-                {isOld}
-                {today}
-              />
-            {/each}
-          </ul>
-        {/if}
-
-        <!-- Under the calls, so that a source that falls silent does not move one that somebody is about to click. -->
-        {#if gaps.length + unclear.length > 0}
-          <div class="unseen">
-            <h3>OpsFloor cannot see</h3>
+  <!-- Two parts of one column: the list first, and below it what is always in view, so that nobody has to scroll for it. -->
+  <div class="rest" bind:this={rest}>
+    <div
+      class={["list", { old: isOld, calls: memory.places.length > 0 }]}
+      bind:this={list}
+      onscroll={holdScroll}
+    >
+      {#if memory.places.length + gaps.length + unclear.length > 0}
+        <div>
+          {#if memory.places.length > 0}
             <ul>
-              {#each gaps as { name, seen_at: seen, watched }, place (place)}
-                <li>
-                  {#if name === null}
-                    {gapWords[watched].nameless}
-                  {:else}
-                    {gapWords[watched].of} <bdi>{name}</bdi>.
-                    {seen === null
-                      ? "Not once since OpsFloor started."
-                      : `Last seen ${timeWords(seen, today)}.`}
-                  {/if}
-                </li>
-              {/each}
-              {#each unclear as id (id)}
-                <li>What <bdi>{titleOf(floor.agents.get(id))}</bdi> does.</li>
+              {#each memory.places as { call, presence } (call.id)}
+                <CallEntry
+                  {call}
+                  {presence}
+                  agents={floor.agents}
+                  sites={floor.sites}
+                  {isOld}
+                  {today}
+                />
               {/each}
             </ul>
-          </div>
-        {/if}
-      </div>
+          {/if}
+
+          <!-- Under the calls, so that a source that falls silent does not move one that somebody is about to click. -->
+          {#if gaps.length + unclear.length > 0}
+            <div class="unseen">
+              <h3>OpsFloor cannot see</h3>
+              <ul>
+                {#each gaps as { name, seen_at: seen, watched }, place (place)}
+                  <li>
+                    {#if name === null}
+                      {gapWords[watched].nameless}
+                    {:else}
+                      {gapWords[watched].of} <bdi>{name}</bdi>.
+                      {seen === null
+                        ? "Not once since OpsFloor started."
+                        : `Last seen ${timeWords(seen, today)}.`}
+                    {/if}
+                  </li>
+                {/each}
+                {#each unclear as id (id)}
+                  <li>What <bdi>{titleOf(floor.agents.get(id))}</bdi> does.</li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    {#if missed.length > 0}
+      <MissedChats {missed} {remedies} />
     {/if}
   </div>
 </section>
@@ -277,7 +313,8 @@
   section {
     --sign: 8rem;
 
-    block-size: 18rem;
+    /* The sign, one call, and the words about three chats. */
+    block-size: 24.75rem;
     border-block-end: 1px solid var(--line);
     box-sizing: border-box;
     display: flex;
@@ -402,10 +439,23 @@
     padding-block: 0.25rem;
   }
 
+  .rest {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-block-size: 0;
+    min-inline-size: 0;
+  }
+
   .list {
     min-block-size: 0;
     min-inline-size: 0;
     overflow-y: auto;
+  }
+
+  /* Calls come first: in the lowest window too, one has room. */
+  .calls {
+    min-block-size: 9.875rem;
   }
 
   button {
@@ -486,7 +536,7 @@
     section {
       --sign: 9.5rem;
 
-      block-size: 20rem;
+      block-size: 28.25rem;
     }
 
     .on .mark {
@@ -503,9 +553,9 @@
     section {
       --sign: 14rem;
 
-      block-size: var(--sign);
+      block-size: 16.75rem;
       display: grid;
-      grid-template-columns: 20rem minmax(0, 1fr);
+      grid-template: minmax(0, 1fr) / 20rem minmax(0, 1fr);
     }
 
     .on .sign {
