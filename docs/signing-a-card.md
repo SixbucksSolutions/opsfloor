@@ -57,11 +57,11 @@ An earlier wording did not ask for a comment of its own or for a capital. With i
 
 1. **Cut the text into lines** at each line feed. Take spaces, tabs and carriage returns off the end of each line, and then drop the empty lines at the start
    and at the end of the comment.
-2. **The first line is a call** when it begins with `Needs Terry:`, in exactly these letters. What follows, without the spaces around it, is what Terry has
-   to do.
+2. **The first line is a call** when it begins with `Needs Terry:`, in exactly these letters. What follows, without the spaces and tabs around it, is what Terry
+   has to do.
 3. **The last line is a signature** when it is `Signed:`, one space and a link of a [known form](#the-known-links), and nothing else.
 4. **The last line is a broken signature** when it is not a signature, and yet begins with `signed` and a colon. For this step alone, capitals do not matter,
-   nor do spaces, `*`, `_`, `` ` ``, `#` and `-` before the word, or spaces, `*`, `_` and `` ` `` between the word and the colon.
+   nor do spaces, tabs, `*`, `_`, `` ` ``, `#` and `-` before the word, or spaces, tabs, `*`, `_` and `` ` `` between the word and the colon.
 5. **Everything else is text.** A signature in the middle of a comment, in a quote or in a block of code does not count, and neither does a link alone.
 
 **A comment by a person neither signs nor calls,** whatever it says. localswim gives each user a `kind`, which is `human` for Terry. All agents are one user, so the author does
@@ -90,9 +90,11 @@ not say which agent it was.
 1. **Its call is the newest comment with a call that was posted after the card last left Needs Terry.** If it never left it, every comment counts. So a call that Terry has
    answered does not come back when the card does.
 2. **What is needed** is what the call says. **The agent** is the one that signed the call. If its signature is broken or missing, there is no agent.
-3. **Without such a call, or when it has no words, the card's title says what is needed.** Without a call, the agent is the one that works on the card, as below.
+3. **When the call has no words, the card's title says what is needed.** The agent is still the one that signed the call.
+4. **Without such a call, the card's title says what is needed, and there is no agent to answer.** The reader MUST NOT name the one that works on the card, since nothing says that this
+   agent asked.
 
-**Who works on a card,** for the tree and for step 3:
+**Who works on a card,** for the tree alone:
 
 1. **It is the newest comment that has a signature, or a broken one, and no call.** A call says whom to answer, and not who does the work.
 2. **If that signature is broken, nobody is known to work on the card.** An older one MUST NOT take its place, since somebody else may have taken over.
@@ -100,12 +102,15 @@ not say which agent it was.
 | Case | What counts |
 |---|---|
 | **Two agents signed** | The newer signature, for the call and for the work, each by itself |
+| **Two agents called** | The newer call alone. The older one is not shown, and it is lost when the card leaves the lane, even if Terry answered only the newer one |
+| **The card moved with no call** | The title, and no agent to answer, whoever works on the card |
 | **One agent signed twice** | The newer comment. The agent stays the same |
 | **Two signatures in one comment** | The last line |
 | **A subagent, or a chat started with `claude -p`** | It signs with the link of the chat that started it. [Why](#whose-link-an-agent-finds) |
 | **An agent without a link** | It calls with no signature. The light says what is needed, and names no agent |
 
 - **A signature does not run out.** Whether the work still goes on is for the card's lane to say, and an archived card has nobody who works on it.
+- **An archived card does not call,** also when it still stands in a Needs Terry lane.
 - **`localswim comment list` gives 50 comments unless told otherwise.** The reader MUST go on with `next_cursor` until it has what it looks for, or the list ends.
 - **What is needed is plain text,** and the page MUST show it as such.
 
@@ -115,14 +120,16 @@ not say which agent it was.
 comments of the trial on the laptop have the same `created_at`.
 
 1. **Each comment and each move has an entry in the activity,** with a `revision` that only grows. The `resource_id` of a comment's entry is the comment's `id`. The higher number is the
-   newer one, also between a comment and a move.
-2. **The reader MUST NOT order by `created_at` or by `id`.** To compare comments with each other, it MAY use the order of `localswim comment list` instead, which has the
+   newer one, also between a comment and a move. `localswim activity list` shows `resource_id` only with `--view full`, and its default view is `monitor`.
+2. **A move is an entry whose `field` is `lane_id`,** whatever its `operation` is. Most are `patch`, and an approval is `approve`.
+3. **The reader MUST NOT order by `created_at` or by `id`.** To compare comments with each other, it MAY use the order of `localswim comment list` instead, which has the
    newest first. To say whether a call came after the card left Needs Terry, it MUST use `revision`.
-3. **When a comment has no entry, the reader reads the activity once more,** since the comment can be newer than what it has read. If there is still none, the order is not known. Then the
+4. **When a comment has no entry, the reader reads the activity once more,** since the comment can be newer than what it has read. If there is still none, the order is not known. Then the
    card's title says what is needed, there is no agent to answer, and nobody is known to work on the card. The reader MUST NOT guess, and MUST say so in its log.
 
 **How we know it, tried on 2026-12-30:** we read all 9,229 comments on 27 open boards. Every one had its entry. 38 times, two comments that follow each other on a card had the same
 second, and the list had them in the order of `revision` each time. The `id` was in no order. We have not found this order of the list in localswim's help beyond the words "newest comments".
+The two views and the two operations were tried on the same day, the operations on four boards.
 
 ## Whose link an agent finds
 
@@ -177,6 +184,12 @@ Each block is JSON, so that a test can read it from this page. The IDs are made 
   {
     "case": "Empty lines around it, and spaces at the end of lines",
     "text": "\n \nNeeds Terry:   Pick a name.  \nSigned: claude://claude.ai/epitaxy/local_a-1 \t\n\n",
+    "needs": "Pick a name.",
+    "signature": "claude://claude.ai/epitaxy/local_a-1"
+  },
+  {
+    "case": "Tabs around the words",
+    "text": "Needs Terry:\t Pick a name.\t\nSigned: claude://claude.ai/epitaxy/local_a-1",
     "needs": "Pick a name.",
     "signature": "claude://claude.ai/epitaxy/local_a-1"
   },
@@ -359,9 +372,10 @@ Each block is JSON, so that a test can read it from this page. The IDs are made 
 
 ### A whole card
 
-`events` are in the order in which they happened. `agent` is a comment by an agent, `person` one by Terry, and `lane` the role of the lane that the card moves to. Each card starts
+`events` are in the order in which they happened. `agent` is a comment by an agent, `person` one by Terry, `lane` the role of the lane that the card moves to, and `archived` says that
+it is archived. Each card starts
 in a lane with the role `ordinary`. Of the results, `needs` is what the light says, with `"title"` for the card's title, `answer` is the link of the agent to answer, and `works` the link of the one that works on
-the card. `needs` and `answer` are `null` while the card is not in Needs Terry.
+the card. `needs` and `answer` are `null` while the card is not in Needs Terry, and when it is archived.
 
 ```json
 [
@@ -451,11 +465,144 @@ the card. `needs` and `answer` are `null` while the card is not in Needs Terry.
     "works": null
   },
   {
-    "case": "The card moved with no call",
-    "events": [{ "agent": "Signed: claude://claude.ai/epitaxy/local_a-1" }, { "lane": "needs_input" }],
+    "case": "The card moved with no call: nobody is named to answer",
+    "events": [
+      {
+        "agent": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "lane": "needs_input"
+      }
+    ],
     "needs": "title",
-    "answer": "claude://claude.ai/epitaxy/local_a-1",
+    "answer": null,
     "works": "claude://claude.ai/epitaxy/local_a-1"
+  },
+  {
+    "case": "Another agent writes free text and moves the card",
+    "events": [
+      {
+        "agent": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "agent": "The name is still open. I need a decision."
+      },
+      {
+        "lane": "needs_input"
+      }
+    ],
+    "needs": "title",
+    "answer": null,
+    "works": "claude://claude.ai/epitaxy/local_a-1"
+  },
+  {
+    "case": "Another agent calls in other letters and with no signature",
+    "events": [
+      {
+        "agent": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "agent": "**Needs Terry:** Pick a name."
+      },
+      {
+        "lane": "needs_input"
+      }
+    ],
+    "needs": "title",
+    "answer": null,
+    "works": "claude://claude.ai/epitaxy/local_a-1"
+  },
+  {
+    "case": "The old call is answered, and another agent moves the card back",
+    "events": [
+      {
+        "agent": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "agent": "Needs Terry: Pick a name.\nSigned: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "lane": "needs_input"
+      },
+      {
+        "lane": "ordinary"
+      },
+      {
+        "lane": "needs_input"
+      }
+    ],
+    "needs": "title",
+    "answer": null,
+    "works": "claude://claude.ai/epitaxy/local_a-1"
+  },
+  {
+    "case": "Two agents call, and the answer to one takes the card out",
+    "events": [
+      {
+        "agent": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "agent": "Needs Terry: Pick a name.\nSigned: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "agent": "Needs Terry: Pick a color.\nSigned: claude://claude.ai/epitaxy/local_b-2"
+      },
+      {
+        "lane": "needs_input"
+      },
+      {
+        "lane": "ordinary"
+      }
+    ],
+    "needs": null,
+    "answer": null,
+    "works": "claude://claude.ai/epitaxy/local_a-1"
+  },
+  {
+    "case": "Two agents called, both calls are gone, and the card comes back",
+    "events": [
+      {
+        "agent": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "agent": "Needs Terry: Pick a name.\nSigned: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "agent": "Needs Terry: Pick a color.\nSigned: claude://claude.ai/epitaxy/local_b-2"
+      },
+      {
+        "lane": "needs_input"
+      },
+      {
+        "lane": "ordinary"
+      },
+      {
+        "lane": "needs_input"
+      }
+    ],
+    "needs": "title",
+    "answer": null,
+    "works": "claude://claude.ai/epitaxy/local_a-1"
+  },
+  {
+    "case": "The card is archived in Needs Terry",
+    "events": [
+      {
+        "agent": "Signed: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "agent": "Needs Terry: Pick a name.\nSigned: claude://claude.ai/epitaxy/local_a-1"
+      },
+      {
+        "lane": "needs_input"
+      },
+      {
+        "archived": true
+      }
+    ],
+    "needs": null,
+    "answer": null,
+    "works": null
   },
   {
     "case": "The call has no signature: its agent is not known",
