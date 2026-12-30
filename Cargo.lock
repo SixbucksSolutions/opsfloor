@@ -902,6 +902,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "opsfloor-codex-live"
+version = "0.1.0"
+dependencies = [
+ "notify",
+ "rustix",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "opsfloor-codex-threads"
 version = "0.1.0"
 dependencies = [
