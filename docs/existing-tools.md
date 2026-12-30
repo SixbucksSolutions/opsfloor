@@ -209,7 +209,8 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **`PermissionRequest` ran for both prompts,** while the app showed "Needs approval". As a PowerShell script it came about 2 seconds after the command was on file.
 - **After "Deny"** the command's end was on file and no `PostToolUse` came. **After "Allow once"** the end came with that of the command.
 - **"Approve for me" is the automatic reviewer,** and says "Only ask for actions detected as potentially unsafe". So it can still ask Terry. What the app does then is not tried.
-- **The link `codex://threads/` and the thread's ID works.** Pasted into Chrome's address bar, it asked "Open ChatGPT?" and then went from another chat to that one. A click on a page is not tried.
+- **The link `codex://threads/` and the thread's ID works.** Pasted into Chrome's address bar, it asked "Open ChatGPT?" and then went from another chat to that one. A click on "Open" on OpsFloor's page did the same,
+  tried by Terry that day. Chrome asks each time, unless its box "Always allow" is ticked, which counts for that one address.
 - **Its list of chats shows no dot for a chat that has an open question.** Terry, 2026-12-30: "I am in chatgpt app and they don't give dots in chatgpt or codex mode". That chat's question had outlived its turn by almost a day.
 - **A chat that began in Codex's terminal program is in the app's list like any other,** seen in Terry's picture on 2026-12-30, with one chat. Nothing in the list set it apart, though its question was still open.
   `codex://threads/` and its ID, pasted into Chrome, opened it.
