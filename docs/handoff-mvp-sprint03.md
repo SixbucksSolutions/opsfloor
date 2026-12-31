@@ -6,6 +6,44 @@ now, what to do first, and what is not solved.** The rules are in [AGENTS.md](..
 **Sprint 03 is planned since 2026-12-30.** The turns, both plans, what Terry has to decide and the trial in the Codex app are on `#0032`, and each story is on its card. What was not known below, and was tried that day, is in
 [existing-tools.md](existing-tools.md#what-codex-writes-and-whether-a-waiting-chat-can-be-seen). **Terry gave the word to start on 2026-12-30.** The lanes on the board say how far it is. The scripts of those tries are in `/data/opsfloor-git-repo/kept/codex-trial`.
 
+## Where it stands since the evening of 2026-12-30
+
+**Read this part first. What follows it was written before the sprint, and its limits under "What you must not do" still hold.**
+
+- **All stories are merged,** up to pull request 40, and stand in Ready For Review. What is left is the demo, `#0033`, and Terry goes on with it on 2026-12-31. Terry, 2026-12-30: "we will finish the demo tomorrow".
+- **Steps 1, 2 and 3 have passed.** Step 4 had not: Codex asked for more access, and the light stayed green. `#0091` corrects that and is merged. **It was never tried with a real chat on Windows,** so step 4 is that try.
+- **Terry's checkout on the laptop, `D:\Projects\OpsFloor`, had pull request 40** at about 7:10pm Eastern on 2026-12-30. OpsFloor did not run there. The hook is set up and trusted, and needs nothing.
+- **The hosts were asked to be given back that evening,** by Terry's word, the Windows one with its disk, as the plan on `#0032` says. The demo needs neither. The disk `opsfloor-git-repo` stays.
+
+**What to do next, with one step for Terry in each turn.** Terry, 2026-12-30: "walk me one step per turn through the demo". Name the window for each step.
+
+1. **Start OpsFloor.** In a Command Prompt: `d:`, then `cd \Projects\OpsFloor`, then `npm start`. It builds first. It may say once that it replaced the hook's program. Then Chrome, at `http://opsfloor.localhost:8822`, with a green light.
+2. **Step 4 again.** In the Codex app, a new chat on "Ask for approval", with this text: "I want an empty file here. Use your shell tool to run this command once, and ask for escalated permissions for it: New-Item two.txt When it has ended, reply with the one word: done". Codex asks, and
+   the light has to turn yellow within a second or two and name that chat. Terry does not answer yet. A new file name matters, since `one.txt` is there already.
+3. **Step 5.** Terry clicks "Answer" under the light in Chrome, and Chrome asks whether to open ChatGPT. The Codex app shows that chat. Terry clicks "Allow once", and the light goes green, at the latest when the command has given output.
+4. **Write each result on `#0033`.** That card stands in In Progress during the demo, since a card in Needs Terry turns the light yellow by itself. Terry alone moves cards to Completed.
+
+**After the demo:**
+
+- **To decide with Terry:** whether a call that gives its output too late counts as a wait for a person (`#0092`), one command that sets up the hook, the half second that the hook costs with each message, yellow light for what was already approved for the session, and a way to wave off an old question.
+  A short Claude chat in fast mode, which costs usage credits, is still open on `#0087`.
+- **To clean up:** `C:\Projects\opsfloor-try` and `$env:TEMP\s0089-chat` on the laptop, by the keeper. On the disk, about 50 worktrees of merged stories, which are most of its 50 GiB, and their branches. Nothing in them is missing on `main`: looked at on 2026-12-30.
+- **Small findings** are on `#0053`, `#0089` and `#0091`. Notes for sprint 04 are on `#0034`, and for sprint 05 on `#0036`.
+- **Then the handoff for sprint 04,** as AGENTS.md says.
+
+**What a new host does not have:** everything outside of the disk, so also Codex's sign-in, unless agentspace sets it up again. In `/data/opsfloor-git-repo/kept/s03-2026-12-30` are the architect's scratch files and the records of the chats on the host. They are private and MUST NOT come into this
+repository. The briefs of the sprint are in `/data/opsfloor-git-repo`, and `kept/try-merge.sh` with a commit runs all checks on the newest `main`.
+
+**What sprint 03 measured,** on the host with 32 vCPUs and 128 GiB:
+
+| Turn | How long | Cores, average and most | Memory, most |
+|---|---|---|---|
+| T01 | 63 minutes | 2.5 and 31 | 47 GiB, 37 of them builds |
+| T02 | About 230 minutes | 1.7 and 30 | 43 GiB, 32 of them builds |
+| T03, with the correction from the demo | About 250 minutes | Not measured | Not measured |
+
+More than 28 cores were busy for less than 1% of the time. Reviews and corrections set the pace once more.
+
 ## The task
 
 **Plan sprint 03, "Codex joins the tree", show Terry the plan, and stop.** Terry, 2026-12-30: "update handoff, give me post-/clear prompt to plan out sprint03".
