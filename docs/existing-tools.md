@@ -165,7 +165,7 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 | **Whether it works** | `task_started`, and `task_complete` at the end of each turn, a subagent's too | At once |
 | **Model and effort** | `turn_context`. The effort is empty when nobody chose one | With the first message |
 | **Fast or Ultrafast** | `service_tier` in `thread_settings_applied`: `priority` is what Codex calls Fast. A subagent had that of its parent. `ultrafast` is read in the list of models | With the first message |
-| **That it waits for permission** | **Nowhere on disk.** The file has the tool call, as for any command that takes long | |
+| **That it waits for permission** | **Nowhere on disk.** The file has the tool call, as for any command that takes long. Only [two calls](contract.md#a-call-that-asks-by-its-name) say by their name that they ask | |
 
 - **After a kill the lock's file stays, and nobody holds it.** After an end in order it goes.
 - **On Windows, reading the lock's file is refused while Codex holds it,** so it can be told without taking it.
@@ -193,7 +193,7 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
 - **A question to Terry can outlive its turn.** The GPT-6 models ask with `request_user_input_async`. Its output is there at once, the turn ends and the chat is idle, with the question still open. An older model waits inside the turn.
 - **A connected tool that asks a person something runs no hook,** and the file has only an open tool call.
 - **A subagent's file can begin with a copy of its parent's history,** with a second `session_meta`. The first one is its own.
-- **A review can outlive the turn that asked.** That turn ended, the review failed 7 seconds later, and Codex asked nobody.
+- **A review can outlive the turn that asked.** That turn ended, the review failed 7 seconds later, and Codex asked nobody, since no turn ran. When one runs at that moment, it asks in that one.
 - **Going back to an earlier message in a chat makes a new file for the same thread,** `rollout-<time>-<thread>_<new id>.jsonl`, within 0.02 seconds. The old file is let go of and not written again. The new one names it in `history_base`
   and lacks the older messages.
 - **Windows does not say that a file grows while its writer has it open.** Measured with files of our own on GitHub's Windows Server 2025. A reader there has to look again by itself.
@@ -203,6 +203,36 @@ ran one `codex exec` chat with a subagent on the laptop too: Windows writes the 
   measured on 2026-12-30). A build had just ended on the laptop, so its times may be somewhat high.
 - **No `command` entry of `hooks.json` starts without PowerShell there,** unless Codex finds none. `commandWindows` is only another text for the same shell. An entry of the type `mcp_tool` starts nothing: it calls a tool of an MCP server that runs already (read in its source at `rust-v0.180.0` on 2026-12-30,
   not tried).
+
+#### Every way in which Codex waits for a person
+
+**All that we found in Codex's source at `rust-v0.180.0` on 2026-12-30,** by going through every place in its core that sends a prompt to the app or the terminal. A prompt that an app shows by itself is not in there. "The file" is what the thread's file has while it waits: a prompt itself is never written.
+
+| Codex waits because | Our hook runs | The file | OpsFloor sees it | Known by |
+|---|---|---|---|---|
+| **A command needs a yes** by its policy, or wants out of the sandbox | Yes | An open call | Yes | Tried |
+| **A running command wants into the network** | Yes | An open call | Yes, by the hook | Read |
+| **The model wants to type into a running command** that has more rights | Yes | An open call | Yes, by the hook | Read |
+| **A change to files needs a yes** | Yes | An open call | Yes, by the hook | Read |
+| **A call of a connected tool needs a yes** | Yes | An open call | Yes, by the hook | Read |
+| **The model asks for more access,** `request_permissions` | No | An open call that names it | Yes, by the file since `#0091` | Tried |
+| **The same, by a script that has given back output and runs on,** such as for its second prompt after a late answer | No | An open `wait` for that script | Yes, by the file since `#0091`, once the model waits for it. Late when the script does more than ask | Tried |
+| **A question that the chat goes on with,** `request_user_input_async` | No | The question, on a line of its own | Yes, by the file | Tried |
+| **A question inside the turn,** `request_user_input`, in Plan mode | No | An open call that names it | Yes, by the file since `#0091` | Tried |
+| **A connected tool asks for something itself** (an elicitation) | No | An open call | **No** | Tried |
+| **A connected app wants to be signed in to again** | No | An open call | **No** | Read |
+| **The model suggests a plugin to install** | No | An open call | **No** | Read |
+| **A skill needs an MCP server that is not installed** | No | A turn that has begun, and no call | **No** | Read |
+| **The model proposes other settings for the chat.** Switched off as Codex comes | No | An open call | **No** | Read |
+| **A tool that an app gave to Codex** has not answered. Whether that app asks a person is its own matter | No | An open call | **No** | Read |
+
+- **`request_permissions` is switched off as Codex comes** (`request_permissions_tool`, "under development"), and the Codex app had it on Windows on 2026-12-30. So what the app does cannot be told from Codex's defaults.
+- **In Plan mode a model can ask in both ways.** GPT-6 Luna asked with `request_user_input_async` and then slept until the answer, although it was told to use the other one. GPT-5.6 Luna used `request_user_input` by itself (each tried once on 2026-12-30). Outside of Plan mode Codex refuses that one at once.
+- **Most of what OpsFloor does not see could be told by the time.** That is built for one case alone, a `wait` for a script that asks by the name of a tool, where the time only says when to believe it ([the rule](contract.md#a-call-that-asks-by-its-name)). `exec` and `wait` give back what they have after a time that is known: what the call asks for, else 30 seconds and 10 seconds, and 1 second more from 10 seconds on. Codex holds them back beyond that only while a person is asked (read), and
+  a review does not. So a call that is open for longer would mean that somebody is asked, whatever for, but only after that time, and by a conclusion and not by a signal ([ADR 0004](adr/0004-needs-terry-is-an-active-signal.md)). It would catch these, all concluded and none measured:
+  - **Caught:** a question of a connected tool, a sign-in, and a plugin.
+  - **Not caught:** a skill's missing server, since no call is open, and a proposal of settings, since Codex holds nothing back for it. For a tool of an app it depends on whether that app tells Codex that it asks.
+  - **Nor for a model without scripts,** whose calls give nothing back before they are done.
 
 #### A chat in the Codex app
 

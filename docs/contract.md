@@ -198,7 +198,7 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 - **`approvals_reviewer` in the file MUST NOT be used.** After a switch it was wrong in both directions.
 - **`codex exec` answers by itself** (`answers_itself`), so such a thread never waits for permission.
 - **A question that waits and a prompt at the same moment** are one call, for `permission`.
-- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook. Our own hook gives up after 3 seconds and leaves no note then. Only an input or a disk that hangs should take so long: a release build read a command of 4 MB in about 0.1 seconds with four busy programs on each core (measured on 2026-12-30 on Linux and on GitHub's Windows). And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
+- **Known gaps:** a connected tool (an MCP server) that asks a person runs no such hook, and [neither do some others](existing-tools.md#every-way-in-which-codex-waits-for-a-person). Our own hook gives up after 3 seconds and leaves no note then. Only an input or a disk that hangs should take so long: a release build read a command of 4 MB in about 0.1 seconds with four busy programs on each core (measured on 2026-12-30 on Linux and on GitHub's Windows). And a prompt that comes while a review runs counts as reviewed, also when the reviewer was switched off in between.
 - **A prompt is over with the output of the call in which Codex asked,** and at the latest with the turn that was open when it was asked. While a person is asked, Codex holds back the output of each `exec` and `wait` of that thread (read in its
   source at 0.180.0, and tried on 2026-12-30 on Linux). So such an output that comes after the prompt says that nothing waits anymore. It comes at once after a denial. After a yes it comes when the command has ended, or when the call gives
   back what it has so far: 30 seconds after an `exec` began and 10 seconds after a `wait` did, unless the model asks for another time (read).
@@ -216,6 +216,38 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
   - **"Approve for this session"** makes Codex run the hook again for each such command, and ask nobody (tried once). So the light is yellow until the next output that is held back, which is as long as that command runs. Its own end is on file no
     sooner than that output.
 
+#### A call that asks by its name
+
+**The model can ask for more access than its sandbox gives, with the tool `request_permissions`, and no hook runs for that** (read in Codex's source at 0.180.0, and tried on 2026-12-30). The Codex app on Windows asked Terry so on that day, and the light stayed calm. So the
+file tells it: `Thread::asking` holds each such call that is open, and a source MUST treat one as it treats a note of the hook, with the call's time as the note's.
+
+**A question can keep a turn waiting in the same way,** by the tool `request_user_input`, which Codex 0.180.0 offers in Plan mode (read, and tried on 2026-12-30). The same list has it as `Asks::Question`, and such an agent is `waiting` for an `answer`. The rules below are for both, where they do not say otherwise.
+
+- **It is open from its line until its first output, or its turn's end.** The line is there 5 to 15 ms before Codex asks. While a person is asked, Codex holds the output back, and it came within 2 ms of a yes, a no and Esc (tried on 2026-12-30 with 0.180.0 on Linux). In the Windows app the output came with
+  the click too, and said only that the script still runs.
+- **Codex's reviewer answers a call for more access too,** and its turn began 6 ms after the call. A question it never answers. A script can do other things before it asks, and it can ask several times, so `access_asks_a_person_since` decides here: every review counts that began while the call is open, and one that failed for good is enough for a call to Terry, also when another one passed. That lasts until the next output, since no line says which prompt a review was for.
+- **The policy of the turn that asks MUST be used,** from its own `turn_context`, since it can change with each turn. Under `never`, and under a `granular` one whose `request_permissions` is `false`, Codex refuses at once and asks nobody. Such a call is not in `Thread::asking`. A policy that is not known counts as one that asks. No policy keeps Codex from asking a question.
+- **A script goes on when its call has an output.** That output then begins with `Script running with cell ID …`, and the model calls `wait` with that ID. Codex writes it with the first answer when that takes longer than the script's own time, 30 seconds unless the model asks for another one, and
+  a second prompt opens at the same moment (tried). So while a script asks by its name, each `wait` for it is in `Thread::asking` too, also after another "still running" and in a later turn. A `wait` for any other script never is. `sure_after` says how long such a call MUST be open before it counts:
+  - **No time,** when all that the script does with tools is to ask. After an answer it can then only ask again or end, and the next `wait` is over in some milliseconds. The light for the second prompt came on 1.7 to 1.8 seconds after it (tried): the model needs most of a second to call `wait`, and a call waits a second as any other.
+  - **The time of the `wait` itself,** when the script uses other tools too, or a timer. It may be at work, and only a `wait` that is held back beyond its time says that a person is asked. That is the time that the model asks for, else 10 seconds, and one more from 10 seconds up (read). OpsFloor adds its usual second. So the light for a second prompt came on 3 seconds after it with a
+    `wait` of 1 second, and 33 seconds after it with one of 30 (tried). One model asked for 60 seconds, was answered after 20, and the light stayed calm for all of that prompt. It cannot be sooner without yellow for nothing after a late answer, for as long as the script works: the file has a command of the script only when that has ended.
+- **A newer model uses the tool inside a script, and the reader looks for that in the code of the script.** A call counts, and so does the tool handed on: under another name, taken out of `tools`, or given to a function. GPT-6 Luna wrote `const p = tools.permissions__request_permissions` by itself. A name in a text, a comment or a pattern MUST NOT count, nor a
+  look at whether the tool is there: models do look for the tool by its name before they use it. A model without scripts makes a call of its own, `request_permissions` in the namespace `permissions`
+  or `request_user_input` in `message_user` (read, and not tried, since we met no such model).
+- **A source SHOULD wait a second before it reports one,** since Codex can refuse it at once: a call in a wrong form, or a question outside of Plan mode. That took up to 0.17 seconds (tried).
+- **A question that goes on without an answer after a time** ends with the output, as any other. Codex 0.180.0 has a field for that time (`auto_resolution_ms`) and always leaves it empty (read), so it was not tried.
+- **The hook and the file can tell of one wait.** The thread is `waiting` once, for as long as either says so, and for `permission` when it waits for an answer too.
+- **`prompts_unseen` stays as it is.** It is about the hook, and these calls need none.
+- **What cannot be told:**
+  - **When inside its script a call asks.** So the agent is `waiting` from the line on, also while the script still does something else first, and after the answer until the first output if it goes on. That output comes when the script ends or its time is over, and the model picks that time: the light was yellow for nothing for 20 to 50 seconds after a
+    yes when the script went on with commands (tried). It is not limited, since a model can ask for two minutes and more.
+  - **Whether the script gets there.** One that asks only under some condition counts as one that asks, until its output.
+- **Known gaps:**
+  - **A script that asks while no `wait` for it is open.** The light stays calm until the model waits for it, which was about a second in all our chats. If the model does something else first, or ends its turn, it stays calm for that long. [The list of all waits](existing-tools.md#every-way-in-which-codex-waits-for-a-person) has it.
+  - **A name that the script puts together,** or takes from the list of all tools, as in `tools[one.name](…)`. No model wrote that in our chats.
+  - **A policy that somebody changes inside a turn that runs.** Codex goes by the new one, and may not write it (read, not tried).
+
 ### A question to a person
 
 `Thread::questions` holds each question that is open. `#0081` tried on 2026-12-30 what begins and ends one, with 0.180.0 on Linux, and the reader of `#0085` MUST go by it:
@@ -223,17 +255,15 @@ A noted prompt that is still open (`can_wait_for` is `true`, and `is_over` is `f
 | The model | A question is open from | Until the first of these in the same file |
 |---|---|---|
 | **A newer one,** which asks and goes on or ends its turn | Its `AgentMessage` with the `delivery` `async` and a list `questions` that is not empty. The question's ID is the `call_id` | A later `UserMessage`, or a `turn_aborted` of the turn that asked |
-| **An older one,** which waits inside its turn | The call that asks | The call's output, or the end of its turn. A next turn's beginning is that end too, when none is on file |
+| **An older one,** or any in Plan mode, which waits inside its turn | The call that asks | The call's output, or the end of its turn. A next turn's beginning is that end too, when none is on file |
+
+**`Thread::questions` has the first row alone.** The second one is in `Thread::asking`, since a call decides about it: [see above](#a-call-that-asks-by-its-name).
 
 - **`delivery` alone is no question.** A second tool, `send_message_to_user_async`, writes the same kind of line for a message that wants no answer, and that one has no `questions` (read in Codex's source at 0.180.0 on 2026-12-30, not tried).
-- **Known gap: OpsFloor does not see an older model's question,** and shows the agent as `working`. The file has an `exec` call like any other, and only the text of its input names the question
-  tool. A reader MUST NOT search a command's text for that name: a command that only mentions it would be a false call. The GPT-6 models, the present ones, ask in the way that the reader sees.
-  So `#0085` leaves the second row out. It stands here for a day when Codex marks such a question.
 - **For a newer model, the start of the next turn MUST NOT end a question,** since a message can come inside a turn that runs. The call's output MUST NOT end it either: it is there at once, says `accepted`, and is no answer.
 - **OpsFloor does not claim that a question was answered.** Codex does not say whether it was answered or dropped, so all that is known is that it is over.
 - **No line marks a question whose chat was closed.** The chat leaves the list, and its question with it. When the chat is opened again, the question counts again.
-- **An older model's wait ends with its turn by our reasoning, and that is not tried.** A chat that is killed while it waits never writes the output, and would call Terry for good. When it is
-  opened again, the question counts until the next message, as any other one does.
+- **A wait inside the turn ends with that turn.** Esc ended both at once. A chat that is killed while it waits never writes the output, and was idle when it was opened again (each tried once on 2026-12-30 with 0.180.0 on Linux).
 
 ### Prompts that nobody would see
 

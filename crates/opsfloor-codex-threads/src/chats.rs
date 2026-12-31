@@ -18,7 +18,8 @@ use opsfloor_codex::{
     opening::Opening,
     read::{Prompt, Unreadable},
     thread::{
-        HOOK_SPEAKS_WITHIN, REVIEW_BEGINS_WITHIN, Sort, Thread, asks_a_person_since, was_reviewed,
+        Asking, Asks as AsksFor, HOOK_SPEAKS_WITHIN, REVIEW_BEGINS_WITHIN, Sort, Thread,
+        access_asks_a_person_since, asks_a_person_since, was_reviewed,
     },
 };
 use opsfloor_codex_hook::{Kind, Note};
@@ -183,11 +184,60 @@ impl Chat {
     }
 }
 
-/// A note that Codex was about to ask for permission.
+/// What tells of a prompt. Two can tell of the same one, and then the thread waits as long as either says so. Those that wait for permission MUST stand
+/// before the one that waits for an answer, since the first one that is sure decides.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Sign {
+    /// The hook noted that Codex was about to ask.
+    Note(Note),
+    /// A call for more access is open in the file, and was made at this moment. No hook runs for it.
+    Access(Timestamp),
+    /// A call with a question is, on which the turn waits.
+    Question(Timestamp),
+}
+
+impl Sign {
+    const fn of_a_call(call: &Asking) -> Self {
+        match call.what {
+            AsksFor::Access => Self::Access(call.asked_at),
+            AsksFor::Question => Self::Question(call.asked_at),
+        }
+    }
+
+    const fn waits_for(self) -> WaitingFor {
+        match self {
+            Self::Note(_) | Self::Access(_) => WaitingFor::Permission,
+            Self::Question(_) => WaitingFor::Answer,
+        }
+    }
+
+    /// Since when a person has to answer it. `None` when Codex's reviewer does or has. It is asked anew each time, since a review can fail later.
+    fn asks_since(self, id: &str, reviewers: &[&Thread]) -> Option<Timestamp> {
+        let own = || reviewers.iter().copied();
+        match self {
+            Self::Note(note) => asks_a_person_since(id, note.at, own()),
+            Self::Access(at) => access_asks_a_person_since(id, at, own()),
+            Self::Question(at) => Some(at),
+        }
+    }
+
+    /// Whether Codex's reviewer has answered it for good. A call can still ask for more, so it is never over by that.
+    fn was_reviewed(self, id: &str, reviewers: &[&Thread]) -> bool {
+        let own = || reviewers.iter().copied();
+        match self {
+            Self::Note(note) => was_reviewed(id, note.at, own()),
+            Self::Access(_) | Self::Question(_) => false,
+        }
+    }
+}
+
+/// What is known of a prompt.
 #[derive(Clone, Copy, Debug)]
 struct Asked {
-    /// When a reviewer has had its time to begin.
+    /// When a reviewer has had its time to begin, and the call has been open for long enough.
     due: Instant,
+    /// How long the call has to be open for that. The first report MUST NOT wait for it.
+    sure_after: SignedDuration,
     /// Whether another look at the files was asked for after that.
     is_checked: bool,
     /// Whether that look is done, and every file was seen. A thread that is opened later MUST NOT take a call back while nobody has read it.
@@ -196,8 +246,25 @@ struct Asked {
     is_reviewed: bool,
 }
 
+impl Asked {
+    fn new(at: Timestamp, sure_after: SignedDuration, now: Now) -> Self {
+        Self {
+            due: due(at, sure_after + REVIEW_BEGINS_WITHIN, now),
+            sure_after,
+            is_checked: false,
+            is_settled: false,
+            is_reviewed: false,
+        }
+    }
+}
+
 /// The reviewers of each thread.
 type Reviewers<'a> = BTreeMap<&'a str, Vec<&'a Thread>>;
+
+/// Those of this thread.
+fn own<'r, 't>(reviewers: &'r Reviewers<'t>, id: &str) -> &'r [&'t Thread] {
+    reviewers.get(id).map_or_default(Vec::as_slice)
+}
 
 /// Collects the next moment at which something has to be decided anew.
 #[derive(Debug)]
@@ -244,8 +311,8 @@ pub(crate) struct Chats {
     /// Since when no opening and no closing was missed.
     watched_since: Option<Timestamp>,
     names: BTreeMap<String, String>,
-    /// The prompts that were noted, by the thread that asked.
-    asked: BTreeMap<String, BTreeMap<Note, Asked>>,
+    /// The prompts that something tells of, by the thread that asked.
+    asked: BTreeMap<String, BTreeMap<Sign, Asked>>,
     /// When the hook noted the start of a turn, by the chat.
     turns: BTreeMap<String, BTreeSet<Timestamp>>,
     /// Whether the hook's notes can be read. Until the first look, nobody knows.
@@ -497,25 +564,26 @@ impl Chats {
     fn hear(&mut self, notes: &[Note], now: Now) {
         self.hears = true;
         self.turns.clear();
-        let mut asked = BTreeMap::<String, BTreeMap<Note, Asked>>::new();
+        // What the files tell stays as it is.
+        let mut asked = self.asked.clone();
+        for signs in asked.values_mut() {
+            signs.retain(|sign, _| !matches!(sign, Sign::Note(_)));
+        }
+        asked.retain(|id, signs| !signs.is_empty() && self.chats.contains_key(id));
         for note in notes {
             let thread = note.thread().to_string();
             match note.kind {
                 Kind::Asks => {
-                    let before = self.asked.get(&thread).and_then(|notes| notes.get(note));
+                    let sign = Sign::Note(*note);
+                    let before = self.asked.get(&thread).and_then(|signs| signs.get(&sign));
                     let known = before.copied().unwrap_or_else(|| {
                         // The file says when it is over, and may do so already.
                         if let Some(chat) = self.chats.get_mut(&thread) {
                             chat.want(now.instant);
                         }
-                        Asked {
-                            due: due(note.at, REVIEW_BEGINS_WITHIN, now),
-                            is_checked: false,
-                            is_settled: false,
-                            is_reviewed: false,
-                        }
+                        Asked::new(note.at, SignedDuration::ZERO, now)
                     });
-                    asked.entry(thread).or_default().insert(*note, known);
+                    asked.entry(thread).or_default().insert(sign, known);
                 }
                 Kind::Turn => {
                     self.turns.entry(thread).or_default().insert(note.at);
@@ -527,8 +595,9 @@ impl Chats {
         self.asked = asked;
         for (id, chat) in &mut self.chats {
             let asked = self.asked.get(id);
-            chat.judged
-                .retain(|asks, _| asked.is_some_and(|asked| asked.contains_key(&asks.note)));
+            chat.judged.retain(|asks, _| {
+                asked.is_some_and(|asked| asked.contains_key(&Sign::Note(asks.note)))
+            });
         }
     }
 
@@ -582,6 +651,16 @@ impl Chats {
                 {
                     let due = due(turn.began_at, HOOK_SPEAKS_WITHIN, now);
                     chat.hook_due = Some((turn.id.clone(), due));
+                }
+                let calls = thread.iter().flat_map(|thread| &thread.asking);
+                let calls: BTreeMap<Sign, &Asking> =
+                    calls.map(|call| (Sign::of_a_call(call), call)).collect();
+                let asked = self.asked.entry(done.thread.clone()).or_default();
+                asked.retain(|sign, _| matches!(sign, Sign::Note(_)) || calls.contains_key(sign));
+                for (sign, call) in calls {
+                    asked
+                        .entry(sign)
+                        .or_insert_with(|| Asked::new(call.asked_at, call.sure_after, now));
                 }
                 chat.known = thread;
                 chat.is_broken_off = false;
@@ -645,15 +724,15 @@ impl Chats {
             }
         }
         let mut settled = Vec::new();
-        for (id, notes) in &self.asked {
-            for (note, asked) in notes {
+        for (id, signs) in &self.asked {
+            for (sign, asked) in signs {
                 if asked.is_checked && !asked.is_settled && self.is_seen(id, asked) {
-                    settled.push((id.clone(), *note));
+                    settled.push((id.clone(), *sign));
                 }
             }
         }
-        for (id, note) in settled {
-            if let Some(asked) = self.asked.get_mut(&id).and_then(|all| all.get_mut(&note)) {
+        for (id, sign) in settled {
+            if let Some(asked) = self.asked.get_mut(&id).and_then(|all| all.get_mut(&sign)) {
                 asked.is_settled = true;
             }
         }
@@ -661,20 +740,20 @@ impl Chats {
         let mut check = BTreeSet::new();
         let mut checked = Vec::new();
         let reviewers = self.reviewers();
-        for (id, notes) in &self.asked {
-            for (note, asked) in notes {
+        for (id, signs) in &self.asked {
+            for (sign, asked) in signs {
                 if !asked.is_checked
                     && !asked.is_reviewed
                     && asked.due <= now.instant
-                    && self.is_open(id, note, &reviewers).is_some()
+                    && self.is_open(id, *sign, &reviewers).is_some()
                 {
                     check.extend(self.concerned(id).map(|(id, _)| id.clone()));
-                    checked.push((id.clone(), *note));
+                    checked.push((id.clone(), *sign));
                 }
             }
         }
-        for (id, note) in checked {
-            if let Some(asked) = self.asked.get_mut(&id).and_then(|all| all.get_mut(&note)) {
+        for (id, sign) in checked {
+            if let Some(asked) = self.asked.get_mut(&id).and_then(|all| all.get_mut(&sign)) {
                 asked.is_checked = true;
             }
         }
@@ -729,12 +808,12 @@ impl Chats {
     fn pass_over_reviewed(&mut self) {
         let mut asked = mem::take(&mut self.asked);
         let reviewers = self.reviewers_among(|chat| !chat.is_broken_off);
-        for (id, notes) in &mut asked {
+        for (id, signs) in &mut asked {
             let Some(own) = reviewers.get(id.as_str()) else {
                 continue;
             };
-            for (note, asked) in notes.iter_mut().filter(|(_, asked)| !asked.is_reviewed) {
-                asked.is_reviewed = was_reviewed(id, note.at, own.iter().copied());
+            for (sign, asked) in signs.iter_mut().filter(|(_, asked)| !asked.is_reviewed) {
+                asked.is_reviewed = sign.was_reviewed(id, own);
             }
         }
         self.asked = asked;
@@ -754,49 +833,56 @@ impl Chats {
         reviewers
     }
 
-    /// Every prompt that was noted and that a person has to answer, by the thread that asked.
+    /// Every prompt that was noted, that a person has to answer, and that the file has to be asked about, by the thread that asked.
     fn prompts(&self) -> BTreeMap<String, Vec<Asks>> {
         let reviewers = self.reviewers();
         self.asked
             .iter()
             .filter(|(id, _)| self.chats.contains_key(*id))
-            .map(|(id, notes)| {
-                let open = notes.iter().filter(|(_, asked)| !asked.is_reviewed);
-                let prompts = open.filter_map(|(note, _)| Self::asks(id, note, &reviewers));
+            .map(|(id, signs)| {
+                let own = own(&reviewers, id);
+                let open = signs.iter().filter(|(_, asked)| !asked.is_reviewed);
+                let prompts = open.filter_map(|(sign, _)| match sign {
+                    Sign::Note(note) => Some(Asks {
+                        note: *note,
+                        asked_at: sign.asks_since(id, own)?,
+                    }),
+                    // The file says by itself when that is over.
+                    Sign::Access(_) | Sign::Question(_) => None,
+                });
                 (id.clone(), prompts.collect())
             })
             .collect()
     }
 
-    /// That prompt, when a person has to answer it. `None` when Codex's reviewer does or has. It is asked anew each time, since a review can fail later.
-    fn asks(id: &str, note: &Note, reviewers: &Reviewers<'_>) -> Option<Asks> {
-        let own = reviewers.get(id).into_iter().flatten().copied();
-        let asked_at = asks_a_person_since(id, note.at, own)?;
-        Some(Asks {
-            note: *note,
-            asked_at,
-        })
-    }
-
     /// Whether the file was asked about that prompt already. `None` when nobody has to answer it, or not anymore.
-    fn is_open(&self, id: &str, note: &Note, reviewers: &Reviewers<'_>) -> Option<bool> {
-        let asks = Self::asks(id, note, reviewers)?;
+    fn is_open(&self, id: &str, sign: Sign, reviewers: &Reviewers<'_>) -> Option<bool> {
+        let asked_at = sign.asks_since(id, own(reviewers, id))?;
         let chat = self.chats.get(id)?;
-        let judged = chat.judged.get(&asks);
-        let can_wait = judged != Some(&true) && chat.known.as_ref()?.can_wait_for(asks.asked_at);
+        let judged = match sign {
+            Sign::Note(note) => chat.judged.get(&Asks { note, asked_at }).copied(),
+            // It is not in here anymore when it is over.
+            Sign::Access(_) | Sign::Question(_) => Some(false),
+        };
+        let can_wait = judged != Some(true) && chat.known.as_ref()?.can_wait_for(asked_at);
         can_wait.then_some(judged.is_some())
     }
 
-    /// Whether this thread waits for a person's permission. `None` while that is not decided yet.
-    fn waits(&self, id: &str, reviewers: &Reviewers<'_>, alarm: &mut Alarm) -> Option<bool> {
+    /// What this thread waits for by its prompts, and whether one is not decided yet that can change it.
+    fn waits(
+        &self,
+        id: &str,
+        reviewers: &Reviewers<'_>,
+        alarm: &mut Alarm,
+    ) -> (Option<WaitingFor>, bool) {
         let mut is_open = false;
         let all = self.asked.get(id).into_iter().flatten();
-        for (note, asked) in all.filter(|(_, asked)| !asked.is_reviewed) {
-            let Some(is_judged) = self.is_open(id, note, reviewers) else {
+        for (sign, asked) in all.filter(|(_, asked)| !asked.is_reviewed) {
+            let Some(is_judged) = self.is_open(id, *sign, reviewers) else {
                 continue;
             };
             if !alarm.is_past(asked.due) {
-                is_open = true;
+                is_open |= asked.sure_after.is_zero();
                 continue;
             }
             let is_sure =
@@ -806,11 +892,11 @@ impl Chats {
             let behind = chat.and_then(Chat::behind_since);
             let given_up = behind.map_or(asked.due, |since| since.max(asked.due)) + CONFIRMS_WITHIN;
             if is_sure || alarm.is_past(given_up) {
-                return Some(true);
+                return (Some(sign.waits_for()), is_open);
             }
             is_open = true;
         }
-        (!is_open).then_some(false)
+        (None, is_open)
     }
 
     /// Whether nobody would notice a prompt of this thread.
@@ -887,12 +973,12 @@ impl Chats {
                 },
                 (_, None) => continue,
             };
-            let waits = self.waits(id, &reviewers, &mut alarm);
-            is_settling |= waits.is_none();
+            let (waits_for, is_open) = self.waits(id, &reviewers, &mut alarm);
+            is_settling |= is_open;
             let state = if is_stuck {
                 Some(State::Unknown)
-            } else if waits == Some(true) {
-                Some(State::Waiting(Some(WaitingFor::Permission)))
+            } else if waits_for.is_some() {
+                Some(State::Waiting(waits_for))
             } else {
                 facts.state
             };

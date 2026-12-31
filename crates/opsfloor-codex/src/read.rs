@@ -4,6 +4,8 @@
 //! |---|---|
 //! | `lines` | Takes the file apart into lines, without holding more than one of them |
 //! | `line` | Says which fields of a line matter, and drops everything else |
+//! | `script` | Says which tools a script uses that ask a person |
+//! | `scripts` | Follows such a script while it runs, also when its call is over |
 //! | `said` | Knows what each line means, and keeps what all of them say together |
 //! | `calls` | Says whether a prompt was answered |
 //! | `before` | Finds the older file of a chat in which somebody went back to an earlier message |
@@ -15,6 +17,8 @@ mod kinds;
 mod line;
 mod lines;
 mod said;
+mod script;
+mod scripts;
 
 use std::{
     fs::File,

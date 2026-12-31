@@ -1,6 +1,6 @@
 # The hook for Codex
 
-RFC 2119 keywords; the capitals are load-bearing. For Terry, on Windows with PowerShell. **With it, OpsFloor sees when a Codex chat asks you for permission.** Without it, nothing on the computer says so, and OpsFloor
+RFC 2119 keywords; the capitals are load-bearing. For Terry, on Windows with PowerShell. **With it, OpsFloor sees when a Codex chat asks you for permission.** Without it, nothing on the computer says so for most prompts, and OpsFloor
 names the chats whose prompts it cannot see.
 
 **Only you set it up.** OpsFloor MUST NOT write Codex's `hooks.json` by itself, and no agent MAY.
@@ -150,7 +150,25 @@ In the other order nothing breaks, and Codex reports a failed hook each time.
 
 ## What it does not see
 
-- **A question from a connected tool,** such as an MCP server that asks you to fill something in. Codex runs no hook for it.
+Codex runs no hook for these, and OpsFloor does not see them, so the light stays calm. [The whole list](existing-tools.md#every-way-in-which-codex-waits-for-a-person) says how we know each.
+
+- **A question from a connected tool,** such as an MCP server that asks you to fill something in, or an app that you have to sign in to again.
+- **A plugin that Codex suggests to install,** and an MCP server that a skill needs and that is missing.
+- **A script that asks for something while the model does not wait for it.**
+
+**These run no hook either, and OpsFloor sees them all the same,** since the chat's own file names them (tried on Linux on 2026-12-30):
+
+- **Codex asks for more access than its sandbox gives,** such as for a file outside of its folder.
+- **The model asks you a question,** in Plan mode too.
+
+For these two, the light is not always on time (tried on Linux on 2026-12-30):
+
+- **It can stay yellow for nothing after your answer,** when the same script goes on to work. It goes calm when the script gives something back, and the model picks when that is: 20 to 50 seconds in our trials, and it can be longer. After a no, or when nothing is left to do, it goes calm at once.
+- **It can be yellow for nothing before you are asked,** when the script works first. It is on from the script's start.
+- **A second prompt of the same script can come late,** when your first answer took more than about 30 seconds, or longer than the time that the model picked. The light goes calm with your answer, and comes on again after about 2 seconds when the script does nothing else than ask. When it does other work too, the light waits for as long as the model said it would wait, and 2 seconds more: that was 3 to 33 seconds in our trials, and it can be a minute and more. When you answer within that time, it stays calm for all of that prompt.
+
+What the hook cannot say:
+
 - **Who answers.** With "Approve for me", Codex's own reviewer answers most prompts, and the hook runs for those too. OpsFloor tells them apart by the reviewer's own record, so the light stays calm for them. When a prompt is too large for the reviewer, Codex asks
   you after all, at once or up to 15 seconds later (tried on Linux on 2026-12-30). OpsFloor sees that too, and the light comes on then.
 

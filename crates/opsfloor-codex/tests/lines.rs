@@ -14,7 +14,7 @@ use std::{fs::OpenOptions, io::Write as _, path::PathBuf};
 use jiff::Timestamp;
 use opsfloor_codex::{
     read::{self, Prompt, Reader},
-    thread::{Failure, Sort, Thread, asks_a_person_since},
+    thread::{Asks, Failure, Sort, Thread, asks_a_person_since},
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -660,4 +660,278 @@ fn a_field_of_another_form_spoils_nothing_else() {
     let odd = json!({ "type": "item_completed", "item": [], "questions": 1, "turn_id": true });
     chat.add(40, "event_msg", odd);
     assert!(chat.end(50, "t1").open_turn().is_none());
+}
+
+const ASKS: &str = "text(await tools.permissions__request_permissions({ permissions: {} }))";
+
+impl Written {
+    /// The model runs this script.
+    fn script(&mut self, ms: i64, call: &str, script: &str) -> Thread {
+        let call =
+            json!({ "type": "custom_tool_call", "name": "exec", "call_id": call, "input": script });
+        self.add(ms, "response_item", call)
+    }
+
+    /// The model waits for a script, with these arguments.
+    fn wait(&mut self, ms: i64, call: &str, arguments: Value) -> Thread {
+        let arguments = arguments.to_string();
+        let call = json!({ "type": "function_call", "name": "wait", "call_id": call, "arguments": arguments });
+        self.add(ms, "response_item", call)
+    }
+
+    /// The output of an `exec` or a `wait`, in the form that Codex writes.
+    fn status(&mut self, ms: i64, call: &str, status: &str) -> Thread {
+        let output = json!([
+            { "type": "input_text", "text": format!("{status}\nWall time 30.0 seconds\nOutput:\n") },
+            { "type": "input_text", "text": "Script running with cell ID 99" },
+        ]);
+        let output =
+            json!({ "type": "custom_tool_call_output", "call_id": call, "output": output });
+        self.add(ms, "response_item", output)
+    }
+
+    fn policy(&mut self, ms: i64, policy: Value) -> Thread {
+        let context = json!({ "turn_id": "t1", "approval_policy": policy });
+        self.add(ms, "turn_context", context)
+    }
+}
+
+/// When each open call for more access was made, in milliseconds.
+fn access(thread: &Thread) -> Vec<i64> {
+    let calls = thread.asking.iter();
+    calls
+        .filter(|call| call.what == Asks::Access)
+        .map(|call| call.asked_at.duration_since(at(0)).as_millis())
+        .map(|ms| ms.try_into().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_call_for_more_access_is_open_until_its_first_output() {
+    let mut chat = at_work();
+    assert_eq!(access(&chat.script(1000, "a", ASKS)), [1000]);
+    // Another call beside it says nothing about it
+    assert_eq!(access(&chat.script(1001, "b", "text(1)")), [1000]);
+    let output = |call: &str| json!({ "type": "custom_tool_call_output", "call_id": call, "output": "Script completed" });
+    assert_eq!(
+        access(&chat.add(1100, "response_item", output("b"))),
+        [1000]
+    );
+    assert_eq!(access(&chat.script(2000, "c", ASKS)), [1000, 2000]);
+    assert_eq!(
+        access(&chat.add(9000, "response_item", output("a"))),
+        [2000]
+    );
+    // Only a script asks, and not what another tool was given
+    let patch =
+        json!({ "type": "custom_tool_call", "name": "apply_patch", "call_id": "d", "input": ASKS });
+    assert_eq!(access(&chat.add(9100, "response_item", patch)), [2000]);
+}
+
+#[test]
+fn a_call_for_more_access_ends_with_its_turn_however_that_ends() {
+    let kinds = ["task_complete", "turn_aborted", "task_started"];
+    for kind in kinds {
+        let mut chat = at_work();
+        assert_eq!(access(&chat.script(1000, "a", ASKS)), [1000]);
+        let turn = if kind == "task_started" { "t2" } else { "t1" };
+        let end = json!({ "type": kind, "turn_id": turn });
+        assert!(access(&chat.add(2000, "event_msg", end)).is_empty());
+    }
+    let mut chat = at_work();
+    chat.script(1000, "a", ASKS);
+    let end = failed("t1", json!("other"));
+    assert!(access(&chat.add(2000, "event_msg", end)).is_empty());
+}
+
+#[test]
+fn a_model_without_scripts_calls_for_more_access_by_itself() {
+    for (namespace, name, asks) in [
+        (json!("permissions"), "request_permissions", true),
+        (json!("permissions"), "another", false),
+        (json!("mcp__theirs"), "request_permissions", false),
+        (Value::Null, "request_permissions", false),
+    ] {
+        let mut chat = at_work();
+        let call = json!({ "type": "function_call", "namespace": namespace, "name": name, "call_id": "a", "arguments": "{}" });
+        let thread = chat.add(1000, "response_item", call);
+        assert_eq!(!access(&thread).is_empty(), asks, "{name}");
+        let output = json!({ "type": "function_call_output", "call_id": "a" });
+        assert!(access(&chat.add(2000, "response_item", output)).is_empty());
+    }
+}
+
+#[test]
+fn the_policy_of_its_own_turn_says_whether_more_access_is_asked_for() {
+    let granular = |asks: Value| json!({ "granular": { "sandbox_approval": false, "request_permissions": asks } });
+    for (policy, asks) in [
+        (json!("never"), false),
+        (granular(json!(false)), false),
+        (granular(json!(true)), true),
+        (json!("on-request"), true),
+        (json!("untrusted"), true),
+        // What is not known counts as one that asks
+        (json!("tomorrow"), true),
+        (json!({ "granular": 1 }), true),
+        (Value::Null, true),
+    ] {
+        let mut chat = at_work();
+        chat.policy(30, policy.clone());
+        let thread = chat.script(1000, "a", ASKS);
+        assert_eq!(!access(&thread).is_empty(), asks, "{policy}");
+    }
+    // The next turn has its own
+    let mut chat = at_work();
+    chat.policy(30, json!("never"));
+    chat.begin(2000, "t2");
+    assert_eq!(access(&chat.script(3000, "b", ASKS)), [3000]);
+    chat.policy(3100, json!("never"));
+    assert!(access(&chat.begin(4000, "t3")).is_empty());
+    chat.policy(4010, json!("on-request"));
+    assert_eq!(access(&chat.script(5000, "c", ASKS)), [5000]);
+}
+
+#[test]
+fn a_call_for_more_access_that_a_subagent_copied_is_not_its_own() {
+    let mut subagent = Written::new(json!({
+        "id": "lamp", "session_id": "lead", "thread_source": "subagent", "subagent_history_start_ordinal": 3,
+        "source": { "subagent": { "thread_spawn": { "parent_thread_id": "lead" } } },
+    }));
+    subagent.begin(10, "t1");
+    assert!(access(&subagent.script(20, "a", ASKS)).is_empty());
+    subagent.begin(30, "t2");
+    assert_eq!(access(&subagent.script(40, "b", ASKS)), [40]);
+}
+
+#[test]
+fn a_question_inside_the_turn_is_open_until_its_output() {
+    let script = "text(await tools.message_user__request_user_input({ questions: [] }))";
+    let asks = |thread: &Thread| -> Vec<Asks> {
+        let calls = thread.asking.iter();
+        calls.map(|call| call.what).collect()
+    };
+    let mut chat = at_work();
+    // No policy keeps Codex from asking this
+    chat.policy(30, json!("never"));
+    assert_eq!(asks(&chat.script(1000, "a", script)), [Asks::Question]);
+    // What a person writes meanwhile is no answer to it
+    let thread = chat.person_writes(1500, "Go on");
+    assert_eq!(asks(&thread), [Asks::Question]);
+    let output = json!({ "type": "custom_tool_call_output", "call_id": "a" });
+    assert!(asks(&chat.add(2000, "response_item", output)).is_empty());
+
+    let mut chat = at_work();
+    let call = json!({ "type": "function_call", "namespace": "message_user", "name": "request_user_input", "call_id": "b" });
+    let thread = chat.add(1000, "response_item", call);
+    assert_eq!(asks(&thread), [Asks::Question]);
+    assert!(asks(&chat.end(2000, "t1")).is_empty());
+
+    // One script can ask for both
+    let mut chat = at_work();
+    let thread = chat.script(1000, "c", &format!("{script}; {ASKS}"));
+    assert_eq!(asks(&thread), [Asks::Access, Asks::Question]);
+}
+
+const RUNS: &str = "Script running with cell ID 7";
+
+/// How long each open call has to be open before it is sure, in milliseconds.
+fn sure_after(thread: &Thread) -> Vec<i128> {
+    let calls = thread.asking.iter();
+    calls.map(|call| call.sure_after.as_millis()).collect()
+}
+
+#[test]
+fn a_script_that_goes_on_asks_while_the_model_waits_for_it() {
+    let mut chat = at_work();
+    let twice = "const p = tools.permissions__request_permissions; await p({}); await p({})";
+    assert_eq!(access(&chat.script(1000, "a", twice)), [1000]);
+    // The first answer came late, and nobody waits yet
+    assert!(access(&chat.status(41_000, "a", RUNS)).is_empty());
+    let cell = json!({ "cell_id": "7", "yield_time_ms": 30_000 });
+    let thread = chat.wait(43_000, "b", cell.clone());
+    assert_eq!(access(&thread), [43_000]);
+    // This script can do nothing else than ask or end
+    assert_eq!(sure_after(&thread), [0]);
+    // It goes on in the same way
+    assert!(access(&chat.status(80_000, "b", RUNS)).is_empty());
+    assert_eq!(access(&chat.wait(82_000, "c", cell)), [82_000]);
+    assert!(access(&chat.status(90_000, "c", "Script completed")).is_empty());
+}
+
+#[test]
+fn a_script_that_does_more_asks_once_the_wait_outlasts_its_own_time() {
+    let ask = "await tools.permissions__request_permissions({})";
+    let question = "await tools.message_user__request_user_input({})";
+    for (asks, what) in [(ask, Asks::Access), (question, Asks::Question)] {
+        for (time, sure) in [
+            // From ten seconds up, Codex gives it one more
+            (Value::Null, 11_000),
+            (json!(10_000), 11_000),
+            (json!(30_000), 31_000),
+            (json!(9999), 9999),
+            (json!(0), 0),
+            (json!(u64::MAX), 86_401_000),
+            // As Codex, which takes no such call at all
+            (json!("soon"), 11_000),
+        ] {
+            let mut chat = at_work();
+            let script = format!("{asks}; await tools.exec_command({{ cmd: 'make' }}); {asks}");
+            chat.script(1000, "a", &script);
+            chat.status(41_000, "a", RUNS);
+            let wait = json!({ "cell_id": "7", "yield_time_ms": time });
+            let thread = chat.wait(43_000, "b", wait);
+            let [asking] = thread.asking.as_slice() else {
+                panic!("{:?}", thread.asking)
+            };
+            assert_eq!(asking.what, what);
+            assert_eq!(asking.asked_at, at(43_000));
+            assert_eq!(asking.sure_after.as_millis(), sure, "{time}");
+        }
+    }
+}
+
+#[test]
+fn a_wait_for_another_script_asks_nothing() {
+    let cell = json!({ "cell_id": "7" });
+    let mut chat = at_work();
+    // The other script says in its own words what Codex says
+    chat.script(1000, "a", ASKS);
+    chat.status(2000, "a", "Script completed");
+    assert!(access(&chat.wait(3000, "b", json!({ "cell_id": "99" }))).is_empty());
+    chat.script(4000, "c", "await tools.exec_command({ cmd: 'make' })");
+    chat.status(34_000, "c", RUNS);
+    assert!(access(&chat.wait(35_000, "d", cell.clone())).is_empty());
+
+    // Codex counts anew when the chat is opened again
+    let mut chat = at_work();
+    chat.script(1000, "a", ASKS);
+    chat.status(41_000, "a", RUNS);
+    chat.script(50_000, "b", "await tools.exec_command({ cmd: 'make' })");
+    chat.status(80_000, "b", RUNS);
+    assert!(access(&chat.wait(81_000, "c", cell.clone())).is_empty());
+
+    // Codex answers by itself for this one
+    let mut chat = at_work();
+    chat.policy(30, json!("never"));
+    chat.script(1000, "a", ASKS);
+    chat.status(41_000, "a", RUNS);
+    assert!(access(&chat.wait(42_000, "b", cell.clone())).is_empty());
+
+    // Another tool can have the same name
+    let mut chat = at_work();
+    chat.script(1000, "a", ASKS);
+    chat.status(41_000, "a", RUNS);
+    let theirs = json!({ "type": "function_call", "namespace": "mcp__theirs", "name": "wait", "call_id": "b", "arguments": cell.to_string() });
+    assert!(access(&chat.add(42_000, "response_item", theirs)).is_empty());
+}
+
+#[test]
+fn a_script_goes_on_when_its_turn_is_over() {
+    let mut chat = at_work();
+    chat.script(1000, "a", ASKS);
+    chat.status(41_000, "a", RUNS);
+    chat.end(42_000, "t1");
+    chat.begin(50_000, "t2");
+    let thread = chat.wait(51_000, "b", json!({ "cell_id": "7" }));
+    assert_eq!(access(&thread), [51_000]);
 }

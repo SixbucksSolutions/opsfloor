@@ -19,6 +19,7 @@ from all that is known.
 |---|---|
 | **Is there an agent?** | Its thread is open, and its file's first line is whole. A subagent has to be in a turn too, or to ask something |
 | **Does it call for permission?** | The hook noted a prompt, the thread's turn is still open, the file says no answer, and no turn of Codex's reviewer answers it, one that failed not counted. Then, one second after the note, the files are read once more. If nobody has taken the prompt by then, it is a call |
+| **Does it ask by the name of a call?** | An open call asks for more access, or a question on which the turn waits. The file alone tells that, and no hook runs for it. A `wait` for a script that does so counts too, and when the script does more than ask, only once it is open for longer than its own time. The rest is as for a noted prompt, apart from two things: no reviewer answers a question, and one review that failed is enough for a call, since a script can ask several times |
 | **Was it opened again?** | Turns from before that are over: by the closing and opening that we saw, and by the start of the program that has it open. A thread that was made while we watched and never closed keeps all of its turns, however late the news of its opening comes |
 | **Would a prompt be missed?** | Its hook has not spoken 5 seconds after the last turn that a person started. Or the hook's notes cannot be read |
 
@@ -70,7 +71,7 @@ Measured on 2026-12-30 with a made-up Codex that writes and locks as the real on
 
 **The times on Windows are from GitHub's runner,** Windows Server 2025 on a shared machine with few cores. No laptop was tried.
 
-**Windows does not say that a file grows while its writer has it open,** and Codex keeps it open. So an answer and the end of a turn are found by the read of each second. A prompt is not: the hook's note is a new file.
+**Windows does not say that a file grows while its writer has it open,** and Codex keeps it open. So an answer and the end of a turn are found by the read of each second. A prompt that the hook notes is not, since the note is a new file. A call that asks by its name is found by that read too, so it can take a little longer there.
 
 The 0.1 seconds of a new thread are those for which `opsfloor-codex-live` waits, since Codex also takes a lock for a moment.
 
@@ -105,6 +106,10 @@ Tried on 2026-12-30 with throwaway chats of Codex 0.180.0 on Linux, each once or
 | **A new chat with a first message** | It works | 0.12 seconds |
 | **It asks a person for permission** | It calls | 1.0 seconds |
 | **The person answers** | It works | 0.02 seconds |
+| **It asks for more access, or a question in Plan mode,** both without any hook | It calls | 1.0 seconds after the call is on file |
+| **A yes, a no or Esc** | It works, or is idle | 0.02 seconds |
+| **A kill while it asks so,** and the chat is opened again | It leaves, and is idle | 0.05 seconds |
+| **The reviewer answers a call for more access** | It works, all the time | |
 | **A subagent begins, asks, is answered and ends** | The same for the subagent | 0.12, 1.0, 0.02 and 0.01 seconds |
 | **Codex's reviewer allows a command that takes 5 seconds** | It works, all the time | |
 | **The reviewer fails, 8 ms to 15 seconds after it began,** also while another command writes its output | It calls | 0.01 seconds after Codex asks the person |

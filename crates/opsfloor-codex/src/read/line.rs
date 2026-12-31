@@ -10,6 +10,7 @@ use serde::{
     de::{Error, IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
 
+use super::script::{self, Uses};
 use crate::thread::Failure;
 
 /// How many characters of a title are kept.
@@ -69,6 +70,8 @@ pub(super) struct Payload {
     pub(super) effort: Option<String>,
     #[serde(deserialize_with = "loose")]
     pub(super) thread_settings: Option<Settings>,
+    #[serde(deserialize_with = "loose")]
+    pub(super) approval_policy: Policy,
 
     // Of a turn
     #[serde(deserialize_with = "loose")]
@@ -85,6 +88,13 @@ pub(super) struct Payload {
     pub(super) name: Option<String>,
     #[serde(deserialize_with = "loose")]
     pub(super) namespace: Option<String>,
+    /// The script of an `exec`.
+    #[serde(deserialize_with = "loose")]
+    pub(super) input: Uses,
+    #[serde(deserialize_with = "loose")]
+    pub(super) arguments: Waits,
+    #[serde(deserialize_with = "loose")]
+    pub(super) output: Running,
 
     /// What is finished, in a thread of today.
     #[serde(deserialize_with = "loose")]
@@ -186,6 +196,47 @@ pub(super) struct Spawn {
     pub(super) agent_path: Option<String>,
 }
 
+/// What a `wait` was given. For every other call it is empty.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct Waits {
+    /// The script that it waits for.
+    #[serde(deserialize_with = "loose")]
+    pub(super) cell_id: Option<String>,
+    /// How long it waits.
+    #[serde(deserialize_with = "loose")]
+    pub(super) yield_time_ms: Option<u64>,
+}
+
+/// The cell of a script that still runs, as its output says. The rest of the output is not kept.
+#[derive(Default)]
+pub(super) struct Running(pub(super) Option<String>);
+
+/// What Codex puts in front of that ID (read in its source at 0.180.0, and seen on 2026-12-30).
+const RUNNING: &str = "Script running with cell ID ";
+
+/// When Codex asks for permission.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Policy {
+    /// Codex refuses more access by itself, and asks neither its reviewer nor a person. `false` for a policy that is not known.
+    pub(super) refuses_access: bool,
+}
+
+/// A policy that says for each sort of prompt whether Codex asks.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct EachSort {
+    #[serde(deserialize_with = "loose")]
+    granular: Granular,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Granular {
+    #[serde(deserialize_with = "loose")]
+    request_permissions: Option<bool>,
+}
+
 /// What the error of a turn means. Its text is not kept.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Failed(pub(super) Option<Failure>);
@@ -271,6 +322,14 @@ struct Piece {
     text: Title,
 }
 
+/// The first piece of an output.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Status {
+    #[serde(deserialize_with = "loose")]
+    text: Running,
+}
+
 /// What a value of any form is worth. Each form that a type does not name is worth nothing.
 trait Loose: Default {
     fn text(_text: &str) -> Self {
@@ -279,6 +338,10 @@ trait Loose: Default {
 
     fn number(_number: u64) -> Self {
         Self::default()
+    }
+
+    fn truth(_truth: bool) -> Self {
+        Self::other()
     }
 
     /// Any other value that is no list, no object and not `null`.
@@ -320,11 +383,11 @@ impl<'de, T: Loose> Visitor<'de> for AnyForm<T> {
         formatter.write_str("any value")
     }
 
-    fn visit_bool<E>(self, _value: bool) -> Result<T, E>
+    fn visit_bool<E>(self, value: bool) -> Result<T, E>
     where
         E: Error,
     {
-        Ok(T::other())
+        Ok(T::truth(value))
     }
 
     fn visit_i64<E>(self, _value: i64) -> Result<T, E>
@@ -387,6 +450,65 @@ impl Loose for Option<String> {
 impl Loose for Option<u64> {
     fn number(number: u64) -> Self {
         Some(number)
+    }
+}
+
+impl Loose for Option<bool> {
+    fn truth(truth: bool) -> Self {
+        Some(truth)
+    }
+}
+
+impl Loose for Uses {
+    fn text(text: &str) -> Self {
+        script::uses(text)
+    }
+}
+
+impl Loose for Waits {
+    /// The arguments of a call are JSON inside of a text.
+    fn text(text: &str) -> Self {
+        if text.contains("cell_id") {
+            serde_json::from_str(text).unwrap_or_default()
+        } else {
+            Self::default()
+        }
+    }
+}
+
+impl Loose for Running {
+    fn text(text: &str) -> Self {
+        let id = text.strip_prefix(RUNNING);
+        let id = id.and_then(|rest| rest.lines().next()).map(str::trim_end);
+        Self(id.filter(|id| !id.is_empty()).map(str::to_owned))
+    }
+
+    /// The first piece is Codex's own, and the others are what the script said.
+    fn list<'de, A>(mut list: A) -> Result<Self, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        let first = list.next_element::<One<Status>>()?;
+        while list.next_element::<IgnoredAny>()?.is_some() {}
+        Ok(first.map_or_default(|One(status)| status.text))
+    }
+}
+
+impl Loose for Policy {
+    fn text(text: &str) -> Self {
+        Self {
+            refuses_access: text == "never",
+        }
+    }
+
+    fn object<'de, A>(object: A) -> Result<Self, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let policy: EachSort = fields(object)?;
+        Ok(Self {
+            refuses_access: policy.granular.request_permissions == Some(false),
+        })
     }
 }
 
@@ -558,5 +680,7 @@ object!(
     Item,
     Spawn,
     Piece,
+    Status,
+    Granular,
     Connection
 );

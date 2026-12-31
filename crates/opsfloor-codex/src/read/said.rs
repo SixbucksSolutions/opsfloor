@@ -10,8 +10,9 @@ use super::{
     before::Base,
     calls::Calls,
     line::{Item, Line, Made, Payload, Settings, Source, Title},
+    scripts::Scripts,
 };
-use crate::thread::{Question, Sort, Thread};
+use crate::thread::{Asking, Question, Sort, Thread};
 
 /// The first line does not say which thread this is, so nothing that comes after it can be understood.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,6 +35,10 @@ pub(super) struct Said {
     begun_by: BegunBy,
     /// The calls of the last turn.
     calls: Calls,
+    /// The scripts that ask by the name of a tool.
+    scripts: Scripts,
+    /// Whether Codex refuses more access by itself in the turn that is open. It can change with each turn.
+    refuses_access: bool,
     /// In which turn each open question was asked, in the order of the thread's questions.
     asked_in: Vec<Option<String>>,
 }
@@ -100,6 +105,7 @@ impl Said {
                 keep(&mut thread.folder, said.cwd);
                 keep(&mut thread.model, said.model);
                 thread.effort = said.effort;
+                self.refuses_access = said.approval_policy.refuses_access;
             }
             (Some("token_usage_record"), _) => self.calls.answered(at),
             (Some("event_msg"), Some("thread_settings_applied")) => {
@@ -131,10 +137,21 @@ impl Said {
             }
             (Some("response_item"), Some("agent_message")) => self.begun_by = BegunBy::Known,
             (Some("response_item"), Some("function_call" | "custom_tool_call")) => {
+                if let Some(id) = &said.call_id {
+                    let (asks, sure_after) = self.scripts.begin(&said, self.refuses_access);
+                    thread.asking.extend(asks.into_iter().map(|what| Asking {
+                        id: id.clone(),
+                        asked_at: at,
+                        what,
+                        sure_after,
+                    }));
+                }
                 self.calls.begin(said, at);
             }
             (Some("response_item"), Some("function_call_output" | "custom_tool_call_output")) => {
                 if let Some(id) = said.call_id {
+                    thread.asking.retain(|asking| asking.id != id);
+                    self.scripts.end(&id, said.output.0);
                     self.calls.end(&id, at);
                 }
             }
@@ -206,6 +223,7 @@ impl Said {
             return;
         };
         self.calls.new_turn();
+        self.refuses_access = false;
         self.begun_by = BegunBy::NotSaid;
         if let Some(begun) = said.turn_attribution {
             // The first line of the file stays as it is when somebody opens a chat of `codex exec` in the app. This one says who runs it now.
