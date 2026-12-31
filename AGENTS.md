@@ -82,13 +82,21 @@ stories starts:
 ## The development host
 
 OpsFloor is a project in agentspace since 2026-12-29, for `linux/arm64`. This line takes its host, and is to be copied from here each
-time, since a mistyped disk name makes a second disk:
+time, since a mistyped host name makes a second, empty host and a mistyped disk name a second disk:
 
 ```
-agentspace lease create --project opsfloor --platform linux/arm64 --size 2xl --memory 128 --disk opsfloor-git-repo:64 --label 0032 --wait
+agentspace lease create --project opsfloor --host architect --platform linux/arm64 --size 2xl --memory 128 --disk opsfloor-git-repo:64 --label 0032 --wait
 ```
 
+- **Every lease MUST name its host with `--host`,** since agentspace v1.23 of 2026-12-30 (read in agentspace's guide,
+  [Changed in v1.23](https://github.com/SixbucksSolutions/agentspace/blob/main/docs/using-agentspace.md#changed-in-v123-name-the-host), that day). Without it there is no lease.
+- **The development host is `architect`.** It is the same host as before v1.23, with its disks. A lease for it MUST use that name.
+- **A second host MAY run beside it under another name,** which MUST say what it is for, such as `0089-win-test-01`. It has disks of its own, and
+  is new and empty. A Windows test host is asked for as `--host gpu-desktop --platform windows/amd64 --size xl --gpu l4`. The one of sprint 03 was retired on 2026-12-30.
+- **The size and the memory are the sprint's,** and change with its resource plan.
 - **It is run on Terry's laptop,** by the session that keeps OpsFloor's lease. `--label` is the ticket that the host is for.
+- **The keeper MAY add and remove hosts and leases as the architect directs,** without asking Terry each time. Terry, 2026-12-30: "Pre approved to add or remove resources
+  as directed by architect". It SHOULD say what changed, and MUST still confirm with Terry, by name, the deletion of a disk, which cannot be undone.
 - **A session MUST read agentspace's guide for projects, `docs/using-agentspace.md`, before it takes a lease.** A session MUST NOT run
   `agentspace-operator` or `aws`, and MUST NOT read agentspace's state files.
 - **A host with no work for an hour is given back by itself.** The disk stays, and so does the repository on it, at
