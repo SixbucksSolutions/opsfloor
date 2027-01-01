@@ -42,7 +42,7 @@ RFC 2119 keywords; the capitals are load-bearing. For any agent, of any lab, tha
   - It MUST be sized from measured use where there is some, and MUST say where there is none.
   - It MUST give a difference in price as a percent. agentspace's own rules for sizes and test hosts apply.
   - **A test host that nobody will use in the next 30 minutes or so SHOULD be stopped, and not retired.** Terry, 2026-12-30: "prudent-not-frugal with compute when stop/start is so time-cheap".
-    Stopping keeps its disk, and a start takes about a minute, read in agentspace's guide on 2026-12-30. The keeper does both, and SHOULD be asked 10 minutes ahead.
+    Stopping keeps its boot disk, and a data disk only if the release names it ([the release line](#the-development-host)). A start takes about a minute, read in agentspace's guide on 2026-12-30. The keeper does both, and SHOULD be asked 10 minutes ahead.
 
 ### The steps of laying out an epic
 
@@ -88,6 +88,20 @@ time, since a mistyped host name makes a second, empty host and a mistyped disk 
 agentspace lease create --project opsfloor --host architect --platform linux/arm64 --size 2xl --memory 128 --disk opsfloor-git-repo:64 --label 0032 --wait
 ```
 
+This line gives a lease back, and keeps the disk with the repository. `<id>` is the `id` that `lease create` answered with:
+
+```
+agentspace lease release <id> --retain-data-dir opsfloor-git-repo
+```
+
+Since agentspace v1.25, a data disk can end with its host's last lease. The rules of this list were read in `agentspace guide` on 2027-01-01. agentspace turns
+those terms on for a project when its keeper confirms; `agentspace project show opsfloor` says `end_with_lease: true` once they are on.
+
+- **Every release MUST name each data disk to keep,** with `--retain-data-dir` once for each, on the laptop and on a host alike. A disk that no release names is deleted,
+  with no backup and no way back. A release of the development host MUST name `opsfloor-git-repo`.
+- **A lease that runs out deletes every data disk of its host.** Whoever holds the lease MUST renew it (`agentspace lease renew <id>`) or release it with the names
+  before `expires_at`. Waiting for Terry's answer does not stop the clock, so the keeper MUST NOT wait for one past that time: it renews.
+- **A new data disk MUST be added to these rules,** with whether it is kept.
 - **Every lease MUST name its host with `--host`,** since agentspace v1.23 of 2026-12-30 (read in agentspace's guide,
   [Changed in v1.23](https://github.com/SixbucksSolutions/agentspace/blob/main/docs/using-agentspace.md#changed-in-v123-name-the-host), that day). Without it there is no lease.
 - **The development host is `architect`.** It is the same host as before v1.23, with its disks. A lease for it MUST use that name.
@@ -97,10 +111,10 @@ agentspace lease create --project opsfloor --host architect --platform linux/arm
 - **It is run on Terry's laptop,** by the session that keeps OpsFloor's lease. `--label` is the ticket that the host is for.
 - **The keeper MAY add and remove hosts and leases as the architect directs,** without asking Terry each time. Terry, 2026-12-30: "Pre approved to add or remove resources
   as directed by architect". It SHOULD say what changed, and MUST still confirm with Terry, by name, the deletion of a disk, which cannot be undone.
-- **A session MUST read agentspace's guide for projects, `docs/using-agentspace.md`, before it takes a lease.** A session MUST NOT run
+- **A session MUST run `agentspace guide` and read it whole before it asks for, changes or gives back a machine, or copies or deletes what is on its disks.** A session MUST NOT run
   `agentspace-operator` or `aws`, and MUST NOT read agentspace's state files.
-- **A host with no work for an hour is given back by itself.** The disk stays, and so does the repository on it, at
-  `/data/opsfloor-git-repo/opsfloor`.
+- **A host with no work for an hour is stopped, and its leases are released.** On the terms of v1.25 its data disks stay only until that lease's `expires_at`.
+  Before then a release that names them, or a new lease on the same host, saves them. The repository is at `/data/opsfloor-git-repo/opsfloor`.
 - **The disk MUST be asked for at 64 GiB until it is too small.** It can grow and never shrink.
 - **What cannot be made again MUST be pushed.** agentspace keeps no copy of a project's data.
 
